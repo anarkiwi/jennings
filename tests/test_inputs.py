@@ -15,7 +15,7 @@ from jennings.coverage import inputs as I
 from jennings.coverage import segments as S
 from jennings.memory import NATIVE
 
-pytestmark = pytest.mark.skipif(not NATIVE, reason="native core not built")
+native = pytest.mark.skipif(not NATIVE, reason="native core not built")
 
 PLAY = T.PLAY
 #: A counter of period 4 that indexes a table: every routine below has a cover of 4 calls.
@@ -90,6 +90,7 @@ def segmented(ram, **kw):
     return V.by_segments(ram, PLAY, 5000, learn=64, **kw)[0]
 
 
+@native
 @pytest.mark.parametrize("name", ROUTINES)
 def test_without_inputs_a_load_of_voice_3_is_assumed_or_refused_never_ram(name):
     ram = routine(name)
@@ -101,6 +102,7 @@ def test_without_inputs_a_load_of_voice_3_is_assumed_or_refused_never_ram(name):
         segmented(ram)
 
 
+@native
 @pytest.mark.parametrize("route", ["joint", "segments"])
 @pytest.mark.parametrize("name", ROUTINES)
 def test_a_load_of_an_input_is_given_only_where_it_reaches_only_volatile_stores(name, route):
@@ -138,6 +140,7 @@ def test_a_load_of_an_input_is_given_only_where_it_reaches_only_volatile_stores(
         assert any(not (a <= mine[0] and e <= mine[1]) for a, e in outside)
 
 
+@native
 def test_a_load_of_an_input_that_steers_a_later_call_makes_what_the_claim_lacks():
     ram = routine("state")
     cert = V.certify(ram, PLAY, 5000, learn=64, inputs=V.VOICE3)
@@ -167,6 +170,7 @@ tab !fill 32, 0
 """
 
 
+@native
 @pytest.mark.parametrize(
     "body, change",
     [
@@ -189,6 +193,7 @@ def test_a_load_of_an_input_in_a_segment_is_made_again_within_the_segment(body, 
         assert got.dependent[0].location in (s["skew"], s["skew"] + 1)
 
 
+@native
 def test_the_inputs_are_the_certificates_and_reads_are_never_accesses():
     ram = routine("store")
     cert = V.certify(ram, PLAY, 5000, learn=64, inputs=V.VOICE3)
@@ -208,6 +213,7 @@ def test_the_inputs_are_the_certificates_and_reads_are_never_accesses():
         V.closure(ram, cert, 1000, inputs=())
 
 
+@native
 def test_runs_made_again_past_their_bound_fail_the_replay(monkeypatch):
     ram = routine("store")
     cert = V.certify(ram, PLAY, 5000, learn=64, inputs=V.VOICE3)
@@ -248,6 +254,7 @@ def test_accesses_split_into_data_and_loads_of_inputs():
     assert len(I.addresses(V.VOICE3)) == 64
 
 
+@native
 @pytest.mark.parametrize("name", ["store", "branch"])
 def test_checking_in_parts_is_checking_in_one(name, monkeypatch):
     ram = routine(name)
@@ -299,6 +306,7 @@ def _examined(ram, calls, cuts, lead, given):
     )
 
 
+@native
 @pytest.mark.parametrize(
     "after, ok", [("    lda $d41b\n    sta $d40f\n    lda #0", True), (INPUT_W, False)]
 )
@@ -313,6 +321,7 @@ def test_an_input_that_reaches_a_driven_group_is_refused(after, ok):
         assert (first.change, first.location) == ("state", s["w"])
 
 
+@native
 def test_a_load_of_an_input_in_a_segment_made_again_with_free_values_is_dependent():
     body = " lda $d41b\n sta $d402,x\n lda skew\n eor #1\n sta skew\n lda #0"
     ram, s = T.image(VOICE_LOOP.format(body=body))
@@ -324,6 +333,7 @@ def test_a_load_of_an_input_in_a_segment_made_again_with_free_values_is_dependen
     assert "whose runs are made again" in got.detail
 
 
+@native
 def test_the_tool_certifies_with_voice_3_as_inputs(tmp_path, capsys):
     import cover_verify  # pylint: disable=import-outside-toplevel
 
@@ -333,3 +343,109 @@ def test_the_tool_certifies_with_voice_3_as_inputs(tmp_path, capsys):
     cover_verify.main([str(path), "--pc", "1000", "--inputs", "--segments", "--limit", "5000"])
     rows = [r for r in capsys.readouterr().out.splitlines() if str(path) in r]
     assert len(rows) == 2 and all("| ok |" in r for r in rows)
+
+
+def test_parts_join_each_site_at_its_first_call():
+    row = (0x1000, 0xD41B, 3, 0x80, "edge", 0x1003, 0x1005, 0x100A, 0)
+    later = (0x1000, 0xD41B, 1, 0x01, "state", 0, 0, 0, 0x10000)
+    base = {"reads": [(0x1000, 0xD41B)], "segments": [], "reached": [(0x1000, 0xD41B, 0xD40F)]}
+    more = {"forks": 255, "windows": 2, "alike": 1, "exhausted": False}
+    parts = [{**base, **more, "depends": [row]}, {**base, **more, "depends": [later]}]
+    got = I._joined(parts, [0, 10])
+    assert got.sites == ((0x1000, 0xD41B),) and got.reached == ((0x1000, 0xD41B, 0xD40F),)
+    assert (got.forks, got.windows, got.alike, got.exhausted) == (510, 4, 2, False)
+    first = got.dependent[0]
+    assert (first.call, first.change, first.at) == (3, "edge", 0x1003)
+    assert first.detail == (
+        "the read at $1000 of $D41B as $80: control goes from $1003 to $1005, not $100A"
+    )
+    got = I._joined([{**base, **more, "depends": [later]}], [5])
+    assert got.dependent[0].detail.endswith("A holds otherwise") and got.dependent[0].call == 6
+
+
+def test_load_keys_and_loads_of_inputs():
+    keys = I.load_keys(((0x1000, 0xD41B), (0x1003, 0xD43C)))
+    assert keys.tolist() == [0x1000 << 17 | 0xD41B, 0x1003 << 17 | 0xD43C]
+    acc = np.append(keys, 0x1006 << 17 | 1 << 16 | 0xD41C)
+    assert I.loads_of(acc, V.VOICE3).tolist() == [0xD41B, 0xD43C]
+    assert I.load_keys(()).size == 0
+
+
+def test_an_input_tainting_a_site_or_a_value_is_seen():
+    site = np.array([(0x1000 << 2) << C.SITE_BITS | 0xD41B], np.uint64).tobytes()
+    dep = np.array([0x2000 << 32 | 0xD41C], np.uint64).tobytes()
+    none = np.zeros(0, np.uint64).tobytes()
+    assert I.tainted({"sites": site, "deps": none}, V.VOICE3)
+    assert I.tainted({"sites": none, "deps": dep}, V.VOICE3)
+    assert not I.tainted({"sites": none, "deps": dep}, ((0xD000, 0xD100),))
+
+
+@pytest.mark.parametrize(
+    "found, failed",
+    [
+        ({}, None),
+        ({"exhausted": True}, "replay"),
+        ({"dependent": (I.Dependent(0x1000, 0xD41B, "edge", detail="why"),)}, "inputs"),
+    ],
+)
+def test_a_check_is_verdict_fields(found, failed, monkeypatch):
+    reads = I.Reads((), (), (), ((0x1000, 0xD41B, 0xD40F),), 255, 1, 0, False)
+    reads = dataclasses.replace(reads, **found)
+    calls = []
+
+    def check(*args, **kw):
+        calls.append((args, kw))
+        return reads
+
+    monkeypatch.setattr(I, "check", check)
+    cert = V.Certificate("", 0x1000, 0, 99, (), None, (), 0, 4, {}, (), inputs=V.VOICE3)
+    got, seen = I.verified(
+        b"", cert, (None, np.zeros(0, np.int64)), (((0xD000, 0xE000),), (), 0, ())
+    )
+    assert (got and got[0]) == failed and seen["forks"] == 255 and seen["reached"] == reads.reached
+    assert failed != "inputs" or got[1] == "why"
+    ((args, kw),) = calls
+    assert args[1:] == (0x1000, 4, V.VOICE3) and kw["volatile"] == ((0xD000, 0xE000),)
+    assert kw["max_cycles"] == 99
+
+
+def test_the_calls_are_checked_in_parts_each_with_its_share_of_the_lead(monkeypatch):
+    made, ran = [], []
+
+    class Part:  # pylint: disable=too-few-public-methods
+        """A core check that records what it is made with and what it runs."""
+
+        def __init__(self, *args):
+            made.append(args)
+            self.k = len(made) - 1
+
+        def checked(self):
+            row = (0x1000, 0xD41B, 2, 0x80, "access", 0x1006, 0, 0, 0)
+            reads = {"reads": [(0x1000, 0xD41B)], "segments": [(0x1000, 0xD41B, self.k)]}
+            more = {"reached": [], "forks": 7, "windows": 1, "alike": 0, "exhausted": False}
+            return {**reads, **more, "depends": [row] if self.k else []}
+
+    class Core:  # pylint: disable=too-few-public-methods
+        """A core that runs no call."""
+
+        def check_inputs(self, check, *args):
+            ran.append((check.k, args))
+            return "sp"
+
+    class Machine:  # pylint: disable=too-few-public-methods
+        """A machine of a part."""
+
+        _core = Core()
+
+    monkeypatch.setattr(I, "Inputs", Part)
+    monkeypatch.setattr(I.os, "sched_getaffinity", lambda _pid: range(3))
+    monkeypatch.setattr(
+        C, "starts", lambda state, pc, bounds, *run: [Machine() for _ in bounds[1:]]
+    )
+    got = I.check(b"", 0x1000, 3 * C.CHUNK, V.VOICE3, cuts=(0x1010,), lead=C.CHUNK + 5)
+    leads = [args[3] for args in made]
+    assert leads == [C.CHUNK + 5, 5, 0] and {args[4] for args in made} == {I.MAX_FORKS // 3}
+    assert all(args[2] == [0x1010] for args in made) and len(made[0][0]) == 64
+    assert sum(args[-2] for _, args in ran) == 3 * C.CHUNK
+    assert got.segments == tuple((0x1000, 0xD41B, k) for k in range(3)) and got.forks == 21
+    assert got.dependent[0].call == C.CHUNK + 2, "the earliest part showing it, its calls on"

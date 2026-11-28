@@ -150,3 +150,13 @@ def test_free_locations_widen_until_they_settle_or_a_run_refuses():
         return trace(values={0x40: tuple(range(n + 1))}), parts(frozenset({0x40}))
 
     assert S._freed(grows, (), 10, 0)[2].failed == "values"
+
+
+def test_an_input_is_no_feed_and_no_volatile_load_assumed():
+    loads = np.array([0x1000 << 17 | 0xD41B, 0x1003 << 17 | 0xD418], np.int64)
+    fed = trace([(1, 0xD41B, -1), (1, 0x30, 0)], accesses=loads)
+    assert S._unfed(fed, ()) is fed
+    got = S._unfed(fed, ((0xD41B, 0xD41D),))
+    assert got.feed.tolist() == [[1, 0x30, 0]] and got.fed == (0xD41B,)
+    assert got.inputs == ((0xD41B, 0xD41D),)
+    assert S._volatile(got, ((0xD000, 0xE000),)) == (0xD418,)
