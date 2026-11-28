@@ -19,6 +19,7 @@ from tqdm import tqdm
 from jennings import memo
 from jennings.coverage import components as C
 from jennings.coverage import driven as D
+from jennings.coverage import inputs as I
 from jennings.coverage import segments as S
 from jennings.devices.mpu6502 import REG, Census, Learner, periods_of
 
@@ -30,6 +31,7 @@ __all__ = [
     "Closure",
     "CARRIED",
     "REGISTERS",
+    "VOICE3",
     "TAINTS",
     "state_digest",
     "remap_digest",
@@ -57,6 +59,8 @@ _DRIVEN = 16 * C.CHUNK
 _LOAD, _STORE = C.ACCESSES.index("load"), C.ACCESSES.index("store")
 _SITE = {0: "address", 1: "address", 2: "control"}
 _WHAT = {0: "the address of the load", 1: "the address of the store", 2: "where control goes"}
+#: The SID's voice 3 readback and its mirrors, as ``inputs`` takes them.
+VOICE3 = I.VOICE3
 
 
 def _nested(value, kind):
@@ -100,6 +104,8 @@ class Certificate(_Claim):
             :data:`~jennings.coverage.components.STORE`) to the addresses the instruction's
             data accesses take, ascending, as it names them (before any remap).
         edges: ``(pc, next)`` of consecutive instructions within a call, ascending.
+        inputs: ``(lo, hi)`` ranges whose every load returns any byte, as from hardware.
+        reads: ``(pc, address)`` of the loads of ``inputs``, ascending: not in ``accesses``.
     """
 
     state: str
@@ -113,6 +119,8 @@ class Certificate(_Claim):
     period: int
     accesses: dict = field(repr=False)
     edges: tuple = field(repr=False)
+    inputs: tuple = ()
+    reads: tuple = field(default=(), repr=False)
 
     @property
     def calls(self):
@@ -125,7 +133,8 @@ class Segmented(_Claim):
     """What a cover claim by segments asserts for one state and entry.
 
     Attributes:
-        state, pc, acc, max_cycles, remap, accesses, edges: as :class:`Certificate` has them.
+        state, pc, acc, max_cycles, remap, accesses, edges, inputs, reads: as
+            :class:`Certificate` has them.
         volatile: ``(lo, hi)`` half-open address ranges no segment reads before writing.
         cuts: the PCs a call is cut at where it arrives at one after its first instruction.
         lead: the calls before the first one cut.
@@ -161,6 +170,8 @@ class Segmented(_Claim):
     edges: tuple = field(repr=False)
     driven: tuple = ()
     tuples: tuple = field(default=(), repr=False)
+    inputs: tuple = ()
+    reads: tuple = field(default=(), repr=False)
 
     @property
     def preperiod(self):
@@ -216,7 +227,9 @@ class Verdict:
             ``"autonomy"`` one not going on as its repeat has it, and there are
             ``"segments"`` (the calls are not cut alike, or not as certified), ``"volatile"``
             (a segment reads a volatile address before writing it) and ``"cycles"`` (the
-            segments' longest runs could together pass ``max_cycles``).
+            segments' longest runs could together pass ``max_cycles``). ``"inputs"``: a load
+            of ``inputs`` is not shown to reach only stores to volatile addresses
+            (``dependent`` names it).
         detail: that failure in words.
         calls: the calls replayed.
         accesses: ``(pc, kind)`` to the addresses the certificate lists that no replayed call
@@ -226,7 +239,13 @@ class Verdict:
             writing, some call writes, and that taint an address, a control transfer or a feed
             location: the claim holds where they carry no state. Of a :class:`Segmented`, the
             ``volatile`` addresses a segment loads after storing to them: the claim holds
-            where they read back what was stored.
+            where they read back what was stored. Of either, every other volatile address a
+            call loads that is not an input: the claim holds where it reads what flat RAM holds.
+        reads: ``(pc, address)`` of the replayed loads of inputs, ascending.
+        dependent: a :class:`~jennings.coverage.inputs.Dependent` per such load site shown
+            to reach more than stores to volatile addresses.
+        reached: ``(pc, address, volatile)``: a volatile address a load's value is left in.
+        forks: the runs made again with other bytes of the loads of inputs.
     """
 
     ok: bool
@@ -236,6 +255,10 @@ class Verdict:
     accesses: dict = field(default_factory=dict)
     edges: tuple = ()
     assumed: tuple = ()
+    reads: tuple = ()
+    dependent: tuple = ()
+    reached: tuple = ()
+    forks: int = 0
 
 
 @dataclass(frozen=True)
@@ -381,6 +404,7 @@ def by_segments(
     exclude=(C.STACK, C.IO),
     learn=C.CHUNK,
     afford=None,
+    inputs=(),
 ):
     """``(certificate, found)``: the :class:`Segmented` of the cuts
     :func:`~jennings.coverage.segments.propose` finds for ``pc`` called from ``state``, and
@@ -391,9 +415,17 @@ def by_segments(
         jennings.coverage.segments.Refused: no cuts are found within ``limit`` calls.
     """
     remap_id, volatile = _remap_id(remap, remap_id), _volatile(_spans(exclude))
-    kw = {"acc": acc, "max_cycles": max_cycles}
+    kw, inputs = {"acc": acc, "max_cycles": max_cycles}, _spans(inputs)
     cuts, free, values, found = S.propose(
-        state, pc, limit, volatile=volatile, learn=learn, remap=remap, afford=afford, **kw
+        state,
+        pc,
+        limit,
+        volatile=volatile,
+        learn=learn,
+        remap=remap,
+        afford=afford,
+        inputs=inputs,
+        **kw,
     )
     got = (cuts, free, values, (), (), found)
     return _segmented(state, pc, remap_id, volatile, kw, got), found
@@ -402,6 +434,7 @@ def by_segments(
 def _segmented(state, pc, remap_id, volatile, kw, got):
     """The :class:`Segmented` of ``got``: ``(cuts, free, values, driven, tuples, found)``."""
     cuts, free, values, driven, tuples, found = got
+    accesses, reads = I.split(_accesses(found.trace.accesses), found.trace.inputs)
     return Segmented(
         state=state_digest(state),
         pc=pc,
@@ -415,10 +448,12 @@ def _segmented(state, pc, remap_id, volatile, kw, got):
         cycles=found.cycles,
         feed=found.feed,
         calls=found.trace.lead + found.trace.calls,
-        accesses=_accesses(found.trace.accesses),
+        accesses=accesses,
         edges=_edges(found.trace.edges),
         driven=tuple(tuple(g) for g in driven),
         tuples=tuple(tuples),
+        inputs=found.trace.inputs,
+        reads=reads,
         **kw,
     )
 
@@ -440,10 +475,9 @@ def by_driven(state, pc, limit, *, comps=None, **kw):
     if comps is None:
         ranges = tuple(range(lo, hi) for lo, hi in spans)
         comps = C.learn(state, pc, min(learn, limit), exclude=ranges, remap=remap, **run)
-    volatile = _volatile(spans)
-    cuts, driven, tuples, found = D.propose(
-        state, pc, limit, comps, volatile=volatile, exclude=spans, learn=learn, remap=remap, **run
-    )
+    volatile, inputs = _volatile(spans), _spans(kw.get("inputs", ()))
+    more = {"volatile": volatile, "exclude": spans, "learn": learn, "inputs": inputs}
+    cuts, driven, tuples, found = D.propose(state, pc, limit, comps, remap=remap, **more, **run)
     got = (cuts, (), {}, driven, tuples, found)
     return _segmented(state, pc, remap_id, volatile, run, got), found
 
@@ -461,6 +495,7 @@ def certify(
     exclude=(C.STACK, C.IO),
     learn=C.CHUNK,
     driven=False,
+    inputs=(),
 ):
     """The :class:`Certificate` of the cover point of ``pc`` called from ``state``, as
     :func:`~jennings.coverage.components.cover` finds it. Where the feed locations do not
@@ -477,21 +512,30 @@ def certify(
         remap_id: the :func:`remap_digest` of ``remap``, given with it.
         learn: the calls the components are first learned over (``cover``'s ``first``).
         driven: whether to look for driven groups too (each costs runs made again).
+        inputs: ``(lo, hi)`` address ranges (as ``exclude``) whose every load returns any
+            byte: never a feed, and listed apart as ``reads`` (:data:`VOICE3`, say).
 
     Raises:
         RuntimeError: a call does not return or the feed locations do not settle.
     """
-    remap_id, spans = _remap_id(remap, remap_id), _spans(exclude)
+    remap_id, spans, inputs = _remap_id(remap, remap_id), _spans(exclude), _spans(inputs)
     kw = {"acc": acc, "max_cycles": max_cycles, "remap": remap}
-    cert, comps = _joint(
-        state, pc, limit, {"remap_id": remap_id, "spans": spans, "learn": learn, **kw}
-    )
+    how = {"remap_id": remap_id, "spans": spans, "learn": learn, "inputs": inputs}
+    cert, comps = _joint(state, pc, limit, {**how, **kw})
     calls = limit if isinstance(cert, Open) else cert.calls - 1
     if not driven or calls < _DRIVEN:
         return cert
     try:
         shorter, _found = by_driven(
-            state, pc, calls, remap_id=remap_id, exclude=spans, learn=learn, comps=comps, **kw
+            state,
+            pc,
+            calls,
+            remap_id=remap_id,
+            exclude=spans,
+            learn=learn,
+            comps=comps,
+            inputs=inputs,
+            **kw,
         )
     except S.Refused:
         return cert
@@ -500,7 +544,8 @@ def certify(
 
 def _joint(state, pc, limit, how):
     """``(certificate, comps)``: what :func:`certify` finds without driven groups, and the
-    components it learned; ``how`` its ``remap_id``, ``spans``, ``learn`` and run keywords."""
+    components it learned; ``how`` its ``remap_id``, ``spans``, ``learn``, ``inputs`` and run
+    keywords."""
     remap_id, spans, learn = how["remap_id"], how["spans"], how["learn"]
     kw = {k: how[k] for k in ("acc", "max_cycles", "remap")}
     acc, max_cycles = kw["acc"], kw["max_cycles"]
@@ -511,9 +556,8 @@ def _joint(state, pc, limit, how):
 
     def segmented(afford=None):
         try:
-            return by_segments(
-                state, pc, limit, remap_id=remap_id, exclude=spans, learn=learn, afford=afford, **kw
-            )
+            more = {"exclude": spans, "learn": learn, "afford": afford, "inputs": how["inputs"]}
+            return by_segments(state, pc, limit, remap_id=remap_id, **more, **kw)
         except S.Refused as e:
             return None if e.failed == "budget" else "%s: %s" % (e.failed, e.detail)
 
@@ -557,6 +601,7 @@ def _joint(state, pc, limit, how):
         return ended(cut[0])
     feed = tuple(sorted(comps.feed))
     preperiod = _first_repeat(ran.rows(calls + 1, feed), calls)
+    accesses, reads = I.split(_census_accesses(ran, calls), how["inputs"])
     cert = Certificate(
         state=state_digest(state),
         pc=pc,
@@ -567,18 +612,27 @@ def _joint(state, pc, limit, how):
         feed=feed,
         preperiod=preperiod,
         period=calls - preperiod,
-        accesses=_census_accesses(ran, calls),
+        accesses=accesses,
         edges=_edges(np.unique(ran.seen("edges", calls)[0])),
+        inputs=how["inputs"],
+        reads=reads,
     )
     return ended(cert)
 
 
-def _mismatch(state, cert, remap_id):
-    """What of ``state`` and ``remap_id`` is not ``cert``'s, None where all is."""
+def _mismatch(state, cert, remap_id, inputs=None):
+    """What of ``state``, ``remap_id`` and ``inputs`` (None: the certificate's) is not
+    ``cert``'s, None where all is."""
     if state_digest(state) != cert.state:
         return "the state is not the one certified"
     if remap_id != cert.remap:
         return "the remap is not the one certified"
+    if inputs is not None and _spans(inputs) != tuple(cert.inputs):
+        return "the inputs are not those certified"
+    if I.split(cert.accesses, cert.inputs)[1]:
+        return "a load of an input is among the accesses, not the reads"
+    if any(not C.excluded([a], cert.inputs)[0] for _, a in cert.reads):
+        return "a read is of an input"
     if isinstance(cert, Segmented):
         if len(cert.cycles) != len(cert.starts) or not 0 <= cert.lead < cert.calls:
             return "a cycle per segment, and a cut call"
@@ -646,11 +700,7 @@ def _taint_calls(state, cert, written, remap):
     args = (cert.pc, cert.acc, cert.max_cycles)
     jobs = max(1, min(len(os.sched_getaffinity(0)), cert.calls // C.CHUNK))
     cuts = [cert.calls * k // jobs for k in range(jobs + 1)]
-    m, starts = C.machine(state), []
-    for a, b in zip(cuts, cuts[1:]):
-        starts.append(C.machine(m))
-        if b < cert.calls:
-            C.drive(lambda n: m.trajectory(*args, n, [cert.pc], remap)[0], b - a, "replay")
+    starts = C.starts(state, cert.pc, cuts, cert.acc, cert.max_cycles, remap)
 
     with tqdm(
         total=cert.calls, desc="verify", unit="call", disable=cert.calls <= C.CHUNK, mininterval=1
@@ -811,12 +861,14 @@ def _verify_segments(state, cert, remap):
             max_cycles=cert.max_cycles,
             remap=remap,
             volatile=cert.volatile,
+            inputs=cert.inputs,
         )
     except RuntimeError as e:
         return Verdict(False, "replay", str(e), calls=cert.calls)
     except S.Refused as e:
         return Verdict(False, e.failed, e.detail, calls=cert.calls)
-    acc, edges = found.trace.accesses, found.trace.edges
+    trace = found.trace
+    acc, edges = trace.accesses, trace.edges
     mine, theirs = _access_keys(cert.accesses), _edge_keys(cert.edges)
     seen = {
         "calls": cert.calls,
@@ -824,11 +876,18 @@ def _verify_segments(state, cert, remap):
         "edges": _edges(np.setdiff1d(theirs, edges)),
         "assumed": found.assumed,
     }
+    mine = np.union1d(mine, I.load_keys(cert.reads))
     failure = _claimed(cert, found) or _lacking(acc, edges, mine, theirs)
+    if not failure and cert.inputs and (trace.fed or I.loads_of(acc, cert.inputs).size):
+        again = {seg for seg, runs in enumerate(trace.runs) if runs > trace.calls}
+        how = (cert.volatile, cert.cuts, cert.lead, again)
+        failure, more = I.verified(state, cert, (remap, acc), how)
+        seen.update(more)
     return Verdict(False, *failure, **seen) if failure else Verdict(True, **seen)
 
 
-def verify(state, certificate, *, remap=None, remap_id=None, taint="calls"):
+# pylint: disable-next=too-many-arguments,too-many-locals
+def verify(state, certificate, *, remap=None, remap_id=None, taint="calls", inputs=None):
     """The :class:`Verdict` on ``certificate`` for ``state``, by replay of its calls.
 
     Checked in the order :attr:`Verdict.failed` lists; the taint is by data alone, of every
@@ -839,9 +898,10 @@ def verify(state, certificate, *, remap=None, remap_id=None, taint="calls"):
         remap, remap_id: the remap certified under and its :func:`remap_digest`, if any.
         taint: ``"calls"`` taints every call, ``"classes"`` the first call of each class of a
             census of them.
+        inputs: the certificate's ``inputs``, None to take them from it.
     """
     cert = certificate
-    why = _mismatch(state, cert, _remap_id(remap, remap_id))
+    why = _mismatch(state, cert, _remap_id(remap, remap_id), inputs)
     if why:
         return Verdict(False, "input", why)
     if isinstance(cert, Segmented):
@@ -855,7 +915,7 @@ def verify(state, certificate, *, remap=None, remap_id=None, taint="calls"):
         "accesses": _accesses(np.setdiff1d(mine, acc)),
         "edges": _edges(np.setdiff1d(theirs, edges)),
     }
-    lacking = _lacking(acc, edges, mine, theirs)
+    lacking = _lacking(acc, edges, np.union1d(mine, I.load_keys(cert.reads)), theirs)
     if lacking:
         return Verdict(False, *lacking, **found)
     stores = acc[acc >> 16 & 1 == 1] & 0xFFFF
@@ -867,7 +927,13 @@ def verify(state, certificate, *, remap=None, remap_id=None, taint="calls"):
     ):
         return Verdict(False, "replay", "the tainted calls are not the calls replayed", **found)
     sites, deps, assumed = _outside(got, cert, wrote)
-    found["assumed"] = assumed
+    loads = np.union1d(np.asarray(assumed, np.int64), I.loads_of(acc, _volatile(cert.exclude)))
+    found["assumed"] = tuple(loads[~C.excluded(loads, cert.inputs)].tolist())
+    if cert.inputs and (I.loads_of(acc, cert.inputs).size or I.tainted(got, cert.inputs)):
+        failure, more = I.verified(state, cert, (remap, acc), (_volatile(cert.exclude), (), 0, ()))
+        found.update(more)
+        if failure:
+            return Verdict(False, *failure, **found)
     if sites:
         key, loc = min(sites, key=lambda s: (s[0] & 3 != 2, s))
         how = "%s at $%04X is tainted by %s, outside the feed set"
@@ -885,19 +951,21 @@ def _orbit(m, cert, limit, **state):
     return memo.orbit(m, cert.pc, cert.acc, cert.max_cycles, limit, **state)[:4]
 
 
-def closure(state, certificate, limit, *, remap=None, remap_id=None):
+def closure(state, certificate, limit, *, remap=None, remap_id=None, inputs=None):
     """The :class:`Closure` of ``certificate``'s calls from ``state`` within ``limit`` calls.
 
     The state is every register a call hands the next, the stack page and the memory the calls
     store to. The calls run in stages, each from ``state`` over more calls than the last; a
     stage that stores to an address not yet in the state is run again with it. Each stage is
     :func:`jennings.memo.orbit`, which gives what
-    :meth:`~jennings.devices.mpu6502.NativeMPU.orbit` gives."""
+    :meth:`~jennings.devices.mpu6502.NativeMPU.orbit` gives; ``inputs`` as :func:`verify`
+    takes them, the loads of inputs among what the certificate has."""
     cert = certificate
-    why = _mismatch(state, cert, _remap_id(remap, remap_id))
+    why = _mismatch(state, cert, _remap_id(remap, remap_id), inputs)
     if why:
         raise ValueError(why)
     mine, theirs = _access_keys(cert.accesses), _edge_keys(cert.edges)
+    mine = np.union1d(mine, I.load_keys(cert.reads))
     stores = mine[mine >> 16 & 1 == 1] & 0xFFFF
     n = min(limit, max(_STAGE * cert.calls, C.CHUNK))
     with tqdm(

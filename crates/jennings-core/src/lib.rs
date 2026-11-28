@@ -6,7 +6,8 @@
 //! seen; [`taint`] learns how a call's state depends on the
 //! state before it, from the classes of calls a [`census`] finds; [`period`] finds where a
 //! trajectory repeats; [`segments`] cuts calls at chosen PCs and says what each part reads
-//! before writing and what it leaves.
+//! before writing and what it leaves; [`inputs`] makes each load of an input address again
+//! with every other byte.
 
 pub mod access;
 pub mod bus;
@@ -18,6 +19,7 @@ mod cpu_gen;
 pub mod flat;
 #[rustfmt::skip]
 mod flow_gen;
+pub mod inputs;
 pub mod memo;
 pub mod orbit;
 pub mod period;
@@ -30,6 +32,7 @@ pub use bus::Bus;
 pub use census::Census;
 pub use cpu::Cpu;
 pub use flat::{Access, FlatBus, FlatMemory, Hooks, NoHooks, RamBus};
+pub use inputs::{Change, Check, Checked, Depends};
 pub use memo::{memo_orbit, memo_orbit_fibre, Grain, MemoStats};
 pub use orbit::{orbit, End, Orbit};
 pub use period::{periods, Period};

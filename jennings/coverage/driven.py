@@ -85,8 +85,9 @@ def _merged(tuples, seen):
 class _Search:
     """The calls of one entry from one state, cut and run again under driven groups."""
 
-    def __init__(self, state, pc, kw, volatile):
+    def __init__(self, state, pc, kw, volatile, inputs=()):
         self.state, self.pc, self.kw, self.volatile = state, pc, kw, volatile
+        self.inputs = inputs
 
     def look(self, calls, way, grow=False, forks=0):
         """``(trace, parts)`` of ``calls`` calls the :data:`Way` ``way``, at most ``forks`` runs
@@ -102,6 +103,7 @@ class _Search:
             tuples=tuples,
             grow=grow,
             forks=forks,
+            inputs=self.inputs,
             **self.kw,
         )
         if forks and trace.forks >= forks:
@@ -266,7 +268,8 @@ def propose(state, pc, limit, comps, **opts):
     """``(cuts, driven, tuples, found)``: driven groups among :func:`units` of ``comps``
     under which every segment's state repeats within ``limit`` calls, sooner than the
     persistent memory does, with the closed :class:`~jennings.coverage.segments.Found`;
-    ``opts`` ``acc``, ``max_cycles``, ``remap``, ``volatile``, ``exclude`` and ``learn``.
+    ``opts`` ``acc``, ``max_cycles``, ``remap``, ``volatile``, ``exclude``, ``learn`` and
+    ``inputs``.
 
     Raises:
         jennings.coverage.segments.Refused: no such groups are found.
@@ -279,7 +282,7 @@ def propose(state, pc, limit, comps, **opts):
     ]
     rows = C.trajectory(state, pc, cells, limit, **kw)
     sinks = list(units(comps, exclude))
-    search = _Search(state, pc, kw, opts.get("volatile", ()))
+    search = _Search(state, pc, kw, opts.get("volatile", ()), opts.get("inputs", ()))
     while True:
         got = _groups(rows, cells, sinks)
         if got is None:

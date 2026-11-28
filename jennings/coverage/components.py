@@ -189,6 +189,18 @@ def drive(run, calls, desc, update=None):
         chunks(progress.update)
 
 
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def starts(state, pc, bounds, acc, max_cycles, remap=None):
+    """A :func:`machine` per part of the calls of ``pc`` cut at ``bounds`` (from 0 to the last
+    call), each where a plain replay of the calls before it gets."""
+    m, out = machine(state), []
+    for a, b in zip(bounds, bounds[1:]):
+        out.append(machine(m))
+        if b < bounds[-1]:
+            drive(lambda n: m.trajectory(pc, acc, max_cycles, n, [pc], remap)[0], b - a, "replay")
+    return out
+
+
 def excluded(locs, bounds):
     """Whether each of the locations ``locs`` is an address in one of the half-open
     ``(lo, hi)`` ``bounds`` (as :func:`spans` gives them)."""

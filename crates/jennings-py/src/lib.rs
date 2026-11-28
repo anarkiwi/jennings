@@ -12,9 +12,9 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering}
 
 use jennings_core::{
     cells_digest, cut_calls_given, memo_orbit, memo_orbit_fibre, orbit, periods, run_to_rts,
-    run_until, trajectory, Access, Accesses, AddrSet, Bus, Census, Cpu, End, FlatBus, FlatMemory,
-    Given, Grain, Hooks, Learn, Periodic, RamBus, Remap, Segment, Stop, Trace, Until, BASE, CONST,
-    MAX_FORKS, MAX_SEGMENTS, REG,
+    run_until, trajectory, Access, Accesses, AddrSet, Bus, Census, Change, Check, Cpu, End,
+    FlatBus, FlatMemory, Given, Grain, Hooks, Learn, Periodic, RamBus, Remap, Segment, Stop, Trace,
+    Until, BASE, CONST, MAX_FORKS, MAX_SEGMENTS, REG,
 };
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
@@ -1563,6 +1563,38 @@ impl Core {
         Ok(reason(r))
     }
 
+    /// Run `calls` more calls of `pc` with `acc` (each as `run_to_rts`, `remap` applied) under
+    /// the input check `check` (`jennings_core::Check`); "sp" unless the last ended otherwise.
+    #[pyo3(signature = (check, pc, acc, max_cycles, calls, remap=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn check_inputs<'py>(
+        &self,
+        py: Python<'py>,
+        check: &Bound<'py, PyInputs>,
+        pc: u16,
+        acc: i64,
+        max_cycles: u64,
+        calls: usize,
+        remap: Option<&Bound<'py, PyRemap>>,
+    ) -> PyResult<&'static str> {
+        let rm = remap.map(|r| &r.get().0);
+        let mut c = check.borrow_mut();
+        let ch: &mut Check = &mut c.0;
+        let r = self.drive(py, true, |cpu, bus, stop| {
+            on_ram!(bus, |b| ch.run(
+                cpu,
+                b,
+                pc,
+                acc as u8,
+                max_cycles,
+                calls,
+                rm,
+                || stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed),
+            ))
+        })?;
+        Ok(reason(r))
+    }
+
     /// Set the registers and memory to the state the first call of `census` class `class`
     /// started from.
     fn restore(&self, py: Python<'_>, census: &Bound<'_, PyCensus>, class: usize) -> PyResult<()> {
@@ -1728,6 +1760,56 @@ impl PyLearner {
 ///
 /// ``Census(cells)``: ``cells`` (locations as `Core.orbit` takes them) recorded at each
 /// call's entry.
+/// ``Inputs(inputs, volatile, cuts, lead, budget)``: the check of the data loads of the
+/// addresses ``inputs`` that `Core.check_inputs` runs calls under (`jennings_core::Check`):
+/// ``volatile`` the addresses that hold no state, calls after the first ``lead`` cut at
+/// ``cuts``, at most ``budget`` runs made again.
+#[pyclass(module = "jennings._core", name = "Inputs")]
+pub struct PyInputs(Check);
+
+#[pymethods]
+impl PyInputs {
+    #[new]
+    fn new(inputs: Vec<u16>, volatile: Vec<u16>, cuts: Vec<u16>, lead: usize, budget: u64) -> Self {
+        let (i, v) = (inputs.into_iter().collect(), volatile.into_iter().collect());
+        PyInputs(Check::new(i, v, &cuts, lead, budget.min(MAX_FORKS)))
+    }
+
+    /// What the calls run so far found: ``calls``, ``reads`` (``(pc, address)``),
+    /// ``segments`` (``(pc, address, segment)``), ``depends`` (``(pc, address, call, value,
+    /// change, at, to, was, location)``, ``change`` one of "edge", "access", "ends", "read",
+    /// "state"), ``reached`` (``(pc, address, volatile)``), ``forks``, ``windows``,
+    /// ``alike`` and ``exhausted``.
+    fn checked<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let got = self.0.checked();
+        let depends: Vec<_> = got
+            .depends
+            .iter()
+            .map(|d| {
+                let (change, at, to, was, loc) = match d.change {
+                    Change::Edge { at, to, was } => ("edge", at, to, was, 0),
+                    Change::Access { at } => ("access", at, 0, 0, 0),
+                    Change::Ends { at } => ("ends", at, 0, 0, 0),
+                    Change::Read { at } => ("read", at, 0, 0, 0),
+                    Change::State { loc } => ("state", 0, 0, 0, loc),
+                };
+                (d.pc, d.addr, d.call, d.value, change, at, to, was, loc)
+            })
+            .collect();
+        let d = PyDict::new(py);
+        d.set_item("calls", got.calls)?;
+        d.set_item("reads", got.reads)?;
+        d.set_item("segments", got.segments)?;
+        d.set_item("depends", depends)?;
+        d.set_item("reached", got.reached)?;
+        d.set_item("forks", got.forks)?;
+        d.set_item("windows", got.windows)?;
+        d.set_item("alike", got.alike)?;
+        d.set_item("exhausted", got.exhausted)?;
+        Ok(d)
+    }
+}
+
 #[pyclass(module = "jennings._core", name = "Census")]
 pub struct PyCensus(Census);
 
@@ -1851,6 +1933,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRemap>()?;
     m.add_class::<PyLearner>()?;
     m.add_class::<PyCensus>()?;
+    m.add_class::<PyInputs>()?;
     m.add_function(wrap_pyfunction!(periods_of, m)?)?;
     m.add("REG", REG)?;
     m.add("CONST", CONST)?;

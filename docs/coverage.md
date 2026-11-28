@@ -682,6 +682,7 @@ returns that repeat and those feed locations. The `Certificate` holds only the c
 | `preperiod`, `period` | the feed locations at the entry of call `preperiod` are those at the entry of call `preperiod + period`; `calls` is their sum |
 | `accesses` | `{(pc, LOAD or STORE): addresses}` of the data accesses of those calls, as each instruction names them (before any remap) |
 | `edges` | `(pc, next)` of consecutive instructions within one of those calls |
+| `inputs`, `reads` | [input](#inputs) ranges, and `(pc, address)` of the loads of them, kept out of `accesses` |
 
 A `Remap` cannot be read back, so it is identified by the `remap_id` given with it.
 
@@ -696,6 +697,7 @@ condition that fails (`failed`, with `detail`):
 | `accesses`, `edges` | every data access and edge `orbit` records over the calls is in the certificate |
 | `address`, `control` | no state outside the feed set taints the address of a data load or store, or a control transfer (a branch's condition and offset, a jump's target, a return's frame, an opcode byte) |
 | `autonomy` | no state outside the feed set taints a feed location's (or SP's or B's) end-of-call value |
+| `inputs` | every load of an input reaches only stores to volatile addresses ([inputs](#inputs)) |
 
 The taint is a `Learner` with no control dependence over every one of the calls, started from
 the certified state without a census: each location tainted by data and by its instruction's
@@ -704,7 +706,10 @@ page; a tainting location is state where the learner's calls did write it (memor
 `written`, X, Y and the flags by its `persistent`), and otherwise holds one value at every
 entry. The learner's edges must be the replay's. `Verdict.accesses` and `Verdict.edges` list
 what the certificate has that no replayed call does; `Verdict.assumed` lists the state in
-`exclude` that taints an address, a control transfer or a feed location.
+`exclude` that taints an address, a control transfer or a feed location, and every address in
+`exclude` outside the stack page that a call loads and that is not an input: the claim holds
+where such a load reads what flat RAM holds. The `inputs` check runs where a call loads an
+input or an input taints anything; it comes before `address`, `control` and `autonomy`.
 
 Why these conditions give the claim. Take two calls whose feed locations, SP and B are equal
 at entry, the first of them among the calls tainted. Memory no tainted call writes is the same
@@ -720,8 +725,9 @@ call repeats one of the `period` before it, and writes no address they did not.
 
 What is assumed, not checked:
 
-- the routine has no input: a call is `run_to_rts` on flat RAM with `A = acc` (and `remap`),
-  so I/O registers read back what was stored and nothing changes between calls;
+- the routine has no input but those given as `inputs` ([inputs](#inputs)): a call is
+  `run_to_rts` on flat RAM with `A = acc` (and `remap`), so other I/O registers read back what
+  was stored and nothing changes between calls;
 - the native core is the machine, and `flow_gen.rs` names every input of each opcode's
   outputs and addresses (`tools/gen_flow.py` reads both off the P-Code the core is generated
   from);
@@ -861,9 +867,12 @@ certificate's `cuts`, `lead`, `free` and `values`, and returns the first conditi
 | `autonomy` | each state, from its first repeat on, goes on with that period to the last call |
 | `repeat` | each segment's state first repeats as `cycles` says, within `calls`; the state locations are `feed` |
 | `accesses`, `edges` | every access and edge of the calls is in the certificate |
+| `inputs` | every load of an input reaches only stores to volatile addresses ([inputs](#inputs)) |
 
 `Verdict.assumed` lists the `volatile` addresses a segment loads after storing to them: the
-claim holds where they read back what was stored, as flat RAM does.
+claim holds where they read back what was stored, as flat RAM does. A segment that loads a
+`volatile` address before writing it is refused (`volatile`) unless the address is an
+[input](#inputs): an input is never a feed, and its loads are checked as `inputs` last.
 
 **Why these conditions give the claim.** Say a run is *seen* if a call from `lead` to
 `calls` made it, or it was made again. The claim is that every run of every segment in every
@@ -1042,6 +1051,82 @@ shorter certificate is had for more time than the joint route takes. `tools/cove
 --driven` certifies so and prints the groups a certificate drives; `tools/cover_compare.py`
 certifies both ways and by segments alone and compares their claims.
 `python tools/break_check.py tools/breaks/driven.toml` breaks each check above on purpose.
+
+### Inputs
+
+Some hardware gives a byte the program does not determine: the SID's voice 3 oscillator and
+envelope readback, `$D41B` and `$D41C`, mirrored every `$20` through `$D7FF`
+(`certificate.VOICE3`). Such an address is an *input*: every load of it may return any byte. It
+is neither memory nor a reason to refuse a routine.
+
+```python
+cert = V.certify(ram, play, 2_000_000, inputs=V.VOICE3)  # either route
+cert.reads                      # (pc, address) of every load of an input, not in cert.accesses
+got = V.verify(ram, cert)       # inputs=None: the certificate's; others fail as "input"
+got.ok, got.reads, got.reached, got.forks
+got.failed == "inputs" and got.dependent[0]  # Dependent(pc, address, change, at, location, ...)
+```
+
+`inputs` are `(lo, hi)` ranges as `exclude` takes them, given to `certify`, `verify` and
+`closure` (default none: nothing changes). An input is never a feed location of either route,
+and its loads are kept apart from `accesses` as `reads`. `verify` checks:
+
+**Loads made again.** A load of an input is a *read*. Its *window* runs from its instruction to
+the next instruction that reads an input, the next arrival at a cut PC (in a call that is cut:
+from call `lead` on), or the call's return. For each of the 255 other bytes the read is made
+again from its instruction's start (`jennings_core::Check`, `inputs.check`), stepped beside the
+call's own run. The read is *dependent*, and named with what changed, where a run made again
+
+- arrives at another instruction (`edge`); makes another access, step by step, data, stack or
+  vector (`access`); returns, passes its cycles or jams otherwise (`ends`);
+- reads an input otherwise than by one data load: as code, a vector, twice in one instruction
+  (`read`);
+- holds another value where the window ends, in a register or a byte of memory but those of
+  inputs and volatile addresses (`state`): at the return A aside, at the next read the
+  registers that instruction writes and does not read aside. A run made again that holds all
+  the call's own run holds at some step is stopped there.
+
+Where the runs made again leave a volatile address otherwise, the read *reaches* it
+(`Verdict.reached`); a read that reaches an address some call loads is dependent (`reached`). Of
+a `Segmented`, a read in a segment whose runs are made again with other free values or tuples is
+dependent (`made again`): those runs are not made again with other bytes of the read. Every
+dependent read is in `Verdict.dependent`, the first gives `detail`, and `ok` is false. More than
+`MAX_FORKS` runs made again fail as `replay`.
+
+**Why one read at a time is enough.** Take any bytes `w1, w2, ...` for the reads of a call, and
+its own run `R` with the bytes flat RAM gave. Before the first read the call is `R`. At read `i`
+it is at `R`'s state there but in bytes of inputs, of volatile addresses no load reads and of
+registers the read's instruction overwrites, so it reads `w_i` and goes on as the run made again
+with `w_i`: the same instructions and accesses, and at the window's end the state `R` has there
+in all that a later step reads. By induction over the reads it makes `R`'s accesses and edges
+and ends as `R` does. Each window must settle before the next read, so two reads that only
+together change something (`lda $d41b / and $d41b`, each alone ANDed with the other's zero)
+fail at the first, whose A has not settled where the second reads.
+
+The claim then holds for every input sequence. *Segments*: a later run of a segment is a seen
+run (as [above](#certificates-by-segments)), matched on a feed with no input; its reads were
+made again within the segment, so with any bytes read it ends as that run did. *Joint*: a later
+call has the feed of a seen call `k'`, and the taint shows every address, control transfer and
+feed value a function of the feed and of constants (an input no call stores is a constant to
+the taint). Whatever the bytes read, each such value is the function of the feed and those
+bytes that `k'`'s runs made again computed, and they showed it the same for every byte. A
+location outside the feed set may in a later call keep a read's value where the runs made again
+did not see it do so; nothing the claim covers depends on it.
+
+**Cost.** Each read is made again 255 times, each run stopped where it settles. A window alike
+an earlier one of the same site in the registers it starts with and in the bytes the call's own
+run read before writing them, over as many steps as that one's runs made again took (and in how
+it ended, where they ran to its end), is not made again (`Checked::alike`): its runs would read
+the same bytes. The calls are checked in parts, one per CPU, as the taint is. A routine that
+loads no input runs no check.
+
+**Loads of other volatile addresses.** No route takes a load of an excluded address outside the
+stack page that is not an input as memory silently: the joint route lists it in `assumed`; a
+`Segmented` refuses it where a segment reads it before writing (`volatile`) and lists it in
+`assumed` otherwise.
+
+`python tools/break_check.py tools/breaks/inputs.toml` breaks each check above on purpose;
+`tools/cover_verify.py --inputs` certifies with `VOICE3` as inputs.
 
 ### Counters and state nothing follows
 
