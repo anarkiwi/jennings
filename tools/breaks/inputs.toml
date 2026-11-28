@@ -170,6 +170,45 @@ command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_
 [[break]]
 name = "a dependent site of a later part is taken over an earlier one"
 file = "jennings/coverage/inputs.py"
-old = "            if (d.pc, d.address) not in first or d.call < first[(d.pc, d.address)].call:"
-new = "            if True:"
+old = "        if (d.pc, d.address) not in first or d.call < first[(d.pc, d.address)].call:"
+new = "        if True:"
 command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_inputs.py"
+
+[[break]]
+name = "a register held otherwise at a return is never state"
+file = "jennings/coverage/inputs.py"
+old = "            if regs & live:"
+new = "            if False:"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_inputs.py"
+
+[[break]]
+name = "the registers segments read before writing are not given"
+file = "jennings/coverage/certificate.py"
+old = "        failure, more = I.verified(state, cert, (remap, acc), how, S.registers_fed(trace))"
+new = "        failure, more = I.verified(state, cert, (remap, acc), how)"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_inputs.py"
+
+[[break]]
+name = "the registers a call reads before writing are not noted"
+file = "crates/jennings-core/src/inputs.rs"
+old = "        self.live |= reads & !self.written;"
+new = "        let _ = reads;"
+
+[[break]]
+name = "the registers a window reads before writing are not noted"
+file = "crates/jennings-core/src/inputs.rs"
+old = "        found.live |= reads & !written;"
+new = "        let _ = reads;"
+
+[[break]]
+name = "a segment's run does not start afresh at its cut"
+file = "crates/jennings-core/src/inputs.rs"
+old = """                seg += 1;
+                found.written = 0;"""
+new = """                seg += 1;"""
+
+[[break]]
+name = "registers held otherwise at a return are not kept"
+file = "crates/jennings-core/src/inputs.rs"
+old = "                found.pend(site, ctx.call, v, returned);"
+new = "                found.pend(site, ctx.call, v, 0);"

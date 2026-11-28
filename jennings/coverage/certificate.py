@@ -881,7 +881,7 @@ def _verify_segments(state, cert, remap):
     if not failure and cert.inputs and (trace.fed or I.loads_of(acc, cert.inputs).size):
         again = {seg for seg, runs in enumerate(trace.runs) if runs > trace.calls}
         how = (cert.volatile, cert.cuts, cert.lead, again)
-        failure, more = I.verified(state, cert, (remap, acc), how)
+        failure, more = I.verified(state, cert, (remap, acc), how, S.registers_fed(trace))
         seen.update(more)
     return Verdict(False, *failure, **seen) if failure else Verdict(True, **seen)
 

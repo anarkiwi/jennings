@@ -449,3 +449,70 @@ def test_the_calls_are_checked_in_parts_each_with_its_share_of_the_lead(monkeypa
     assert sum(args[-2] for _, args in ran) == 3 * C.CHUNK
     assert got.segments == tuple((0x1000, 0xD41B, k) for k in range(3)) and got.forks == 21
     assert got.dependent[0].call == C.CHUNK + 2, "the earliest part showing it, its calls on"
+
+
+#: Per routine, a play leaving a register or flag of a hardware read otherwise at its return,
+#: and the one a later call reads before writing it (None: none does).
+RETURNS = {
+    "load": ("lda $dc04\n sta $d400\n rts", None),
+    "inc": ("inc $d020\n rts", None),
+    "asl": ("asl $d418\n lda #0\n rts", None),
+    "carry": ("bcc +\n inc $d401\n+ lda $dc04\n lsr\n sta $d400\n rts", "C"),
+    "x": ("stx $d401\n ldx $dc04\n stx $d400\n rts", "X"),
+}
+
+
+@native
+@pytest.mark.parametrize("name", RETURNS)
+def test_a_register_held_otherwise_at_the_return_is_state_only_where_a_call_reads_it(name):
+    body, live = RETURNS[name]
+    ram = T.image(" " + body)[0]
+    hardware = ((0xD000, 0xE000),)
+    cert = V.certify(ram, PLAY, 1000, inputs=hardware)
+    got = V.verify(ram, cert)
+    assert got.reads == cert.reads and cert.reads
+    if live is None:
+        assert got.ok and not got.dependent, got.detail
+        return
+    first = got.dependent[0]
+    assert not got.ok and got.failed == "inputs"
+    assert (first.change, C.location(first.location)) == ("state", live), got.detail
+
+
+def test_registers_held_otherwise_at_a_return_join_over_parts_where_some_part_reads_them():
+    base = {"reads": [], "segments": [], "reached": [], "forks": 0, "windows": 0, "alike": 0}
+    base["exhausted"] = False
+    held = {**base, "depends": [], "pending": [(0x1000, 0xD41B, 3, 0x80, 1 << 8 | 1 << 9)]}
+    reads = {**base, "depends": [], "pending": [], "live": 1 << 8}
+    got = I._joined([{**held, "live": 0}, reads], [0, 10])
+    ((d,),) = (got.dependent,)
+    assert (d.call, d.value, d.location, d.change) == (3, 0x80, C.REG + 8, "state")
+    assert not I._joined([{**held, "live": 0}], [0]).dependent
+    assert I._joined([{**held, "live": 0}], [0], 1 << 9).dependent[0].location == C.REG + 9
+
+
+@native
+def test_the_registers_segments_read_before_writing_are_those_of_their_feeds():
+    ram = T.image(" stx $d400\n lda #0\n rts")[0]
+    regs = S.registers_fed(S.cut(ram, PLAY, 8, ()))
+    assert regs & 1 << 1 and not regs & (1 | 1 << 9 | 1 << 14), "X, not A, Z or N"
+
+
+@native
+def test_a_register_only_a_segment_made_again_reads_before_writing_makes_a_return_state():
+    body = " lda skew\n beq +\n clv\n+ lda ctr\n beq +\n bvc +\n inc $d40f\n+ lda #0"
+    src = VOICE_LOOP.format(body=body)
+    src = src.replace(
+        "    ldx #1\n", "    lda ctr\n    eor #1\n    sta ctr\n    sta skew\n    ldx #1\n"
+    )
+    src = src.replace(
+        "    bpl loop\n    rts\n", "    bpl loop\n    bit $d41b\n    rts\nctr !byte 0\n"
+    )
+    ram, s = T.image(src)
+    free = {"free": ((1, s["skew"]),), "values": {s["skew"]: (0, 1)}}
+    cert = _examined(ram, 2000, (s["loop"],), 0, free)
+    assert S.registers_fed(S.cut(ram, PLAY, 8, (s["loop"],))) >> 13 & 1 == 0, "no call reads V"
+    got = V.verify(ram, cert)
+    assert got.failed == "inputs", got.detail
+    first = got.dependent[0]
+    assert (first.change, C.location(first.location)) == ("state", "V"), got.detail
