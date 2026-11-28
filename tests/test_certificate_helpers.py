@@ -8,6 +8,7 @@ import pytest
 
 from jennings.coverage import certificate as V
 from jennings.coverage import components as C
+from jennings.coverage import driven as D
 from jennings.coverage import segments as S
 
 RAM = bytes(0x10000)
@@ -142,3 +143,102 @@ def test_a_refusal_is_its_own_unclosed_reason():
     e = S.Refused("budget", "more", 3)
     assert (e.failed, e.detail, e.call, str(e)) == ("budget", "more", 3, "more")
     assert S._unclosed(e, 10) is e
+
+
+def test_driven_groups_are_checked_for_their_form():
+    seg = segmented(driven=((0x30, 0x31),), tuples=(((0, 1), (1, 2)),))
+    assert V._driven_mismatch(seg) is None
+    assert V.from_dict(seg.to_dict()) == seg
+    for bad, why in (
+        (((0x30, 0x30),), "none in another group"),
+        (((),), "has addresses and tuples"),
+    ):
+        assert why in V._driven_mismatch(segmented(driven=bad, tuples=((),)))
+    assert "bytes" in V._driven_mismatch(segmented(driven=((0x30,),), tuples=(((256,),),)))
+    assert "a value per" in V._driven_mismatch(segmented(driven=((0x30,),), tuples=(((1, 2),),)))
+    assert "not free" in V._driven_mismatch(segmented(driven=((0x2002,),), tuples=(((1,),),)))
+
+
+def test_tuples_are_held_together_merged_and_split_per_address():
+    rows = np.array([[1, 2, 9], [1, 3, 9], [1, 2, 8]], np.uint8)
+    got = D._tuples(rows, [0x30, 0x31, 0x32], [(0x30, 0x31), (0x32,)], 1)
+    assert got == (((1, 2), (1, 3)), ((9,),))
+    assert D._merged(got, (((0, 0),), ((8,), (9,)))) == (((0, 0), (1, 2), (1, 3)), ((8,), (9,)))
+    assert D._split(((1, 2), (1, 3), (4, 2))) == (((1,), (4,)), ((2,), (3,)))
+
+
+def test_the_groups_a_run_made_again_left_state_otherwise_by_are_its_culprits():
+    trace = SimpleNamespace(differs={(1, 0x30, 0x40), (1, 0x31, 0x99), (1, 0x50, 0x40)})
+    parts = SimpleNamespace(cells=((0x40,), ()))
+    groups = ((0x30,), (0x31, 0x32))
+    assert D._culprits(trace, parts, groups) == {(0x30,)}
+
+
+def _part(calls, starts=(0x1000, 0x1010), stop="sp", odd=None, **kw):
+    """A decoded part of ``calls`` calls, its items as given."""
+    held = {
+        "calls": calls,
+        "stop": stop,
+        "odd": odd,
+        "forks": 1,
+        "starts": starts,
+        "runs": np.array([calls, calls]),
+        "cycles": np.array([5, 7]),
+        "entry": np.zeros(1, np.uint8),
+        "feed": np.array([5 << 9 | 3], np.int64),
+        "stores": np.array([6 << 9 | 1], np.int64),
+        "stored": np.array([calls], np.int64),
+        "accesses": np.array([1], np.int64),
+        "edges": np.array([2], np.int64),
+        "again": (np.array([], np.int64), np.array([], np.int64)),
+        "arrivals": np.array([0x1010 << 32 | 2], np.int64),
+        "values": set(),
+        "tuples": set(),
+        "differs": set(),
+    }
+    return {**held, **kw}
+
+
+def test_parts_of_calls_join_as_one_run_of_them():
+    a = _part(3, values={(5, 3)}, tuples={(0, b"\x01")})
+    b = _part(4, feed=np.array([5 << 9 | 4], np.int64), accesses=np.array([1, 3], np.int64))
+    got = S._merge([a, b], [0, 3], [3, 4])
+    assert (got["calls"], got["forks"], got["runs"].tolist()) == (7, 2, [7, 7])
+    assert got["feed"].tolist() == [5 << 9 | 1 << 8], "a value the parts differ on varies"
+    assert got["stores"].tolist() == [6 << 9 | 1] and got["stored"].tolist() == [7]
+    assert got["accesses"].tolist() == [1, 3] and got["values"] == {(5, 3)}
+    assert S._merge([a], [0], [3]) == a
+    short = S._merge([_part(2), b], [0, 3], [3, 4])
+    assert short["calls"] == 2, "a part after one cut short is dropped"
+    other = S._merge([a, _part(4, starts=(0x1000, 0x1020))], [0, 3], [3, 4])
+    assert other["calls"] == 3 and other["odd"] == (3, 1, 0x1020, False)
+    assert S._odd_starts(_part(1, starts=(0x1000,)), a) == (1, None)
+    keys, counts = S._joined(np.array([7 << 9 | 2, 7 << 9 | 2], np.int64), np.array([1, 2]))
+    assert keys.tolist() == [7 << 9 | 2] and counts.tolist() == [3]
+
+
+def test_a_core_result_is_decoded_with_its_calls_counted_on():
+    raw = {
+        "calls": 2,
+        "stop": "sp",
+        "odd": (1, 1, None, True),
+        "forks": 3,
+        "starts": [0x1000],
+        "runs": [2],
+        "cycles": [9],
+        "entry": b"\x00",
+        "feed": np.array([5], np.uint64).tobytes(),
+        "stores": b"",
+        "stored": b"",
+        "accesses": b"",
+        "edges": b"",
+        "fork_accesses": b"",
+        "fork_edges": b"",
+        "arrivals": b"",
+        "values": [(5, 1)],
+        "tuples": [(0, [1, 2])],
+        "differs": [],
+    }
+    got = S._decoded(raw, 10)
+    assert got["odd"] == (11, 1, None, True) and got["tuples"] == {(0, b"\x01\x02")}
+    assert got["feed"].tolist() == [5] and got["values"] == {(5, 1)}

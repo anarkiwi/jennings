@@ -1,0 +1,122 @@
+# Deliberate breaks of driven groups in `crates/jennings-core/src/segments.rs`,
+# `jennings/coverage/segments.py`, `driven.py` and `certificate.py`, each caught by its tests:
+# `python tools/break_check.py tools/breaks/driven.toml` from the repository root, with the
+# extension built (the breaks of Python are tested against it as built).
+
+command = "cargo test --release -p jennings-core --lib segments"
+
+[[break]]
+name = "a driven address read is not made again"
+file = "crates/jennings-core/src/segments.rs"
+old = "(self.free.group[l] != 0 || s.free.binary_search(&loc).is_ok())"
+new = "s.free.binary_search(&loc).is_ok()"
+
+[[break]]
+name = "a run made again sets one address of its group"
+file = "crates/jennings-core/src/segments.rs"
+old = "            child.extend(group.iter().zip(&tuple).map(|(&c, &v)| (c as u32, v)));"
+new = "            child.extend(group.iter().zip(&tuple).take(1).map(|(&c, &v)| (c as u32, v)));"
+
+[[break]]
+name = "what a group holds where a run ends is not told"
+file = "crates/jennings-core/src/segments.rs"
+old = """            self.note(g, tuple);
+        }
+    }"""
+new = """            let _ = tuple;
+        }
+    }"""
+
+[[break]]
+name = "what a group holds at the first cut call is not told"
+file = "crates/jennings-core/src/segments.rs"
+old = "                    self.note(g, tuple);"
+new = "                    let _ = tuple;"
+
+[[break]]
+name = "tuples alike on the addresses a run made again read, not those made from it, are one"
+file = "crates/jennings-core/src/segments.rs"
+old = "            tried.add(&tuple, mask(&more));"
+new = "            tried.add(&tuple, mask(&theirs.iter().map(|r| r.0).collect::<Vec<u32>>()));"
+
+[[break]]
+name = "the bound on runs made again is not kept"
+file = "crates/jennings-core/src/segments.rs"
+old = "        *self.alike &= same && t.forks < t.free.budget;"
+new = "        *self.alike &= same && t.forks < MAX_FORKS;"
+
+[[break]]
+name = "tuples first seen are not taken in"
+file = "crates/jennings-core/src/segments.rs"
+old = "            if self.free.grow && !self.free.tuples[g].contains(&tuple) {"
+new = "            if false && !self.free.tuples[g].contains(&tuple) {"
+
+[[break]]
+name = "a run is not made again with what its own runs leave"
+file = "crates/jennings-core/src/segments.rs"
+old = "        if !t.free.grow || has == had || !*f.alike {"
+new = "        if true || has == had || !*f.alike {"
+
+[[break]]
+name = "a driven address its own segment alone stores is state"
+file = "jennings/coverage/segments.py"
+old = "        if loc in driven:"
+new = "        if loc in driven and len(by) > 1:"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_driven.py"
+
+[[break]]
+name = "a group may hold a tuple it is not given"
+file = "jennings/coverage/segments.py"
+old = "    for cells, held, known in zip(*driven, trace.tuples):"
+new = "    for cells, held, known in zip(*driven, ()):"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_driven.py"
+
+[[break]]
+name = "the verifier drops the groups"
+file = "jennings/coverage/certificate.py"
+old = "            driven=cert.driven,"
+new = "            driven=(),"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_driven.py"
+
+[[break]]
+name = "a driven address may be free too"
+file = "jennings/coverage/certificate.py"
+old = "    if set(cells) & {loc for _, loc in cert.free}:"
+new = "    if not cells:"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_driven.py"
+
+[[break]]
+name = "a run made again that leaves state otherwise does not set its group back"
+file = "jennings/coverage/driven.py"
+old = "    return {group[free] for _, free, loc in trace.differs if loc in state and free in group}"
+new = "    return set()"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_driven.py"
+
+[[break]]
+name = "parts join their arrivals as the first part's"
+file = "jennings/coverage/segments.py"
+old = "        arrivals = np.intersect1d(arrivals, u[\"arrivals\"])"
+new = "        arrivals = np.union1d(arrivals, u[\"arrivals\"])"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_driven.py"
+
+[[break]]
+name = "parts join a varying value as alike"
+file = "jennings/coverage/segments.py"
+old = "    alike = np.minimum.reduceat(keys, start) == np.maximum.reduceat(keys, start)"
+new = "    alike = np.ones(len(start), bool)"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_driven.py"
+
+[[break]]
+name = "a run is made again after the bound in another branch"
+file = "crates/jennings-core/src/segments.rs"
+old = """        if !*self.alike {
+            return None;
+        }
+        let (bus"""
+new = """        let (bus"""
+
+[[break]]
+name = "tuples are alike on any one address their runs read, not on all of them"
+file = "crates/jennings-core/src/segments.rs"
+old = "            seen.contains(on.as_slice())"
+new = "            on.iter().any(|v| seen.iter().any(|t| t.contains(v)))"

@@ -11,9 +11,9 @@ use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 
 use jennings_core::{
-    cells_digest, cut_calls_within, memo_orbit, memo_orbit_fibre, orbit, periods, run_to_rts,
+    cells_digest, cut_calls_given, memo_orbit, memo_orbit_fibre, orbit, periods, run_to_rts,
     run_until, trajectory, Access, Accesses, AddrSet, Bus, Census, Cpu, End, FlatBus, FlatMemory,
-    Grain, Hooks, Learn, Periodic, RamBus, Remap, Segment, Stop, Trace, Until, BASE, CONST,
+    Given, Grain, Hooks, Learn, Periodic, RamBus, Remap, Segment, Stop, Trace, Until, BASE, CONST,
     MAX_FORKS, MAX_SEGMENTS, REG,
 };
 use pyo3::buffer::PyBuffer;
@@ -1313,16 +1313,18 @@ impl Core {
 
     /// `calls` calls of `pc` with `acc` (each as `run_to_rts`, `remap` applied), after `lead`
     /// calls of it, cut into segments where they arrive at a PC of `cuts`, runs reading a
-    /// `free` `(segment, location)` made again with each of its `values`
-    /// (`jennings_core::cut_calls`). A dict of `stop` ("sp" unless the last call run ended
+    /// `free` `(segment, location)` made again with each of its `values`, and runs reading an
+    /// address of a `driven` group with each of its `tuples` (`(group, bytes)`), those first
+    /// seen where a run ends taken among them where `grow`, at most `forks` runs made again
+    /// (0: `MAX_FORKS`) (`jennings_core::cut_calls`). A dict of `stop` ("sp" unless the last call run ended
     /// otherwise), `calls`, `odd` (None or `(call, segment, pc, fork)`), `forks`, per segment
     /// `starts`, `runs` and `cycles`, `entry` (a byte per location), little-endian uint64
     /// `feed` and `stores` (`segment << 32 | loc << 9 | varies << 8 | value`), uint32 `stored`
     /// (the runs storing each of `stores`), `accesses`, `edges`, `fork_accesses`, `fork_edges`
     /// (as `orbit` gives them), `arrivals` (`pc << 32 | n`), and lists `values`
-    /// (`(location, value)`) and `differs` (`(segment, free, location)`). Runs are made again
-    /// until `forks` are (0: `MAX_FORKS`).
-    #[pyo3(signature = (pc, acc, max_cycles, calls, cuts, remap=None, lead=0, free=None, values=None, forks=0))]
+    /// (`(location, value)`), `tuples` (`(group, bytes)`) and `differs` (`(segment, free,
+    /// location)`).
+    #[pyo3(signature = (pc, acc, max_cycles, calls, cuts, remap=None, lead=0, free=None, values=None, forks=0, driven=None, tuples=None, grow=false))]
     #[allow(clippy::too_many_arguments)]
     fn cut_calls<'py>(
         &self,
@@ -1337,11 +1339,37 @@ impl Core {
         free: Option<Vec<(usize, u32)>>,
         values: Option<Vec<(u32, u8)>>,
         forks: u64,
+        driven: Option<Vec<Vec<u16>>>,
+        tuples: Option<Vec<(usize, Vec<u8>)>>,
+        grow: bool,
     ) -> PyResult<Bound<'py, PyDict>> {
         let (free, values) = (free.unwrap_or_default(), values.unwrap_or_default());
-        let forks = if forks == 0 { MAX_FORKS } else { forks };
+        let (driven, tuples) = (driven.unwrap_or_default(), tuples.unwrap_or_default());
         locations(free.iter().map(|f| f.1).collect())?;
         locations(values.iter().map(|v| v.0).collect())?;
+        let mut cells: Vec<u16> = driven.iter().flatten().copied().collect();
+        cells.sort_unstable();
+        let n = cells.len();
+        cells.dedup();
+        if cells.len() != n || driven.iter().any(|g| g.is_empty()) {
+            return Err(PyValueError::new_err(
+                "a driven group has addresses, none in another group",
+            ));
+        }
+        if free
+            .iter()
+            .any(|f| cells.binary_search(&(f.1 as u16)).is_ok() && f.1 < REG)
+        {
+            return Err(PyValueError::new_err("a driven address is not free"));
+        }
+        if tuples
+            .iter()
+            .any(|(g, t)| driven.get(*g).is_none_or(|c| c.len() != t.len()))
+        {
+            return Err(PyValueError::new_err(
+                "a tuple is of a driven group, a value per address",
+            ));
+        }
         if free.iter().any(|f| f.0 >= MAX_SEGMENTS) {
             return Err(PyValueError::new_err(
                 "a segment is numbered below MAX_SEGMENTS",
@@ -1350,7 +1378,7 @@ impl Core {
         let cuts: AddrSet = cuts.into_iter().collect();
         let rm = remap.map(|r| &r.get().0);
         let (cut, stop) = self.drive(py, true, |cpu, bus, stop| {
-            on_ram!(bus, |b| cut_calls_within(
+            on_ram!(bus, |b| cut_calls_given(
                 cpu,
                 b,
                 pc,
@@ -1359,10 +1387,15 @@ impl Core {
                 lead,
                 calls,
                 &cuts,
-                &free,
-                &values,
+                Given {
+                    free: &free,
+                    values: &values,
+                    driven: &driven,
+                    tuples: &tuples,
+                    grow,
+                    forks,
+                },
                 rm,
-                forks,
                 || stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed),
             ))
         })?;
@@ -1406,6 +1439,9 @@ impl Core {
         d.set_item("fork_edges", PyBytes::new(py, &le(&cut.fork_edges)))?;
         d.set_item("arrivals", PyBytes::new(py, &le(&arrivals)))?;
         d.set_item("values", cut.values)?;
+        let tuples = cut.tuples.iter();
+        let tuples: Vec<_> = tuples.map(|(g, t)| (*g, PyBytes::new(py, t))).collect();
+        d.set_item("tuples", tuples)?;
         d.set_item("differs", differs.collect::<Vec<_>>())?;
         Ok(d)
     }
