@@ -5,6 +5,8 @@ readback): :func:`check` runs calls with every data load of one made again with 
 byte, and :func:`dependent` names each read shown to reach more than volatile stores.
 """
 
+import functools
+import operator
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -28,6 +30,7 @@ __all__ = [
     "load_keys",
     "loads_of",
     "tainted",
+    "returned",
 ]
 
 #: The SID's voice 3 readback ``$D41B``-``$D41C`` and its mirrors to ``$D7FF``, as ranges.
@@ -131,12 +134,13 @@ def check(
     acc=0,
     max_cycles=C.MAX_CYCLES,
     remap=None,
+    live=0,
 ):
     """The :class:`Reads` of ``calls`` calls of ``pc`` from ``state``, every data load of an
     address of the ``(lo, hi)`` ranges ``inputs`` made again with each other byte; calls after
     the first ``lead`` cut at ``cuts``, ``volatile`` the ranges that hold no state.
 
-    The calls run in parts, one per CPU, each from where a plain replay gets."""
+    The calls run in parts, one per CPU; ``live`` adds registers some run reads unwritten."""
     ins, vol = addresses(inputs), addresses(volatile)
     jobs = max(1, min(len(os.sched_getaffinity(0)), calls // C.CHUNK))
     bounds = [calls * k // jobs for k in range(jobs + 1)]
@@ -149,7 +153,7 @@ def check(
                 progress.update(n)
 
         def part(k):
-            got = Inputs(ins, vol, sorted(cuts), max(0, lead - bounds[k]), MAX_FORKS // jobs)
+            got = Inputs(ins, vol, sorted(cuts), max(0, lead - bounds[k]), MAX_FORKS // jobs, True)
             m, n = starts[k], bounds[k + 1] - bounds[k]
             C.drive(
                 lambda c: m._core.check_inputs(got, pc, acc, max_cycles, c, remap), n, "", update
@@ -158,17 +162,30 @@ def check(
 
         with ThreadPoolExecutor(jobs) as pool:
             parts = list(pool.map(part, range(jobs)))
-    return _joined(parts, bounds)
+    return _joined(parts, bounds, live)
 
 
-def _joined(parts, bounds):
+def returned(parts, live=0):
+    """Core ``depends`` rows, each with its part's index, of the registers ``pending`` in the
+    core results ``parts`` that some run reads before writing (``live`` and each part's)."""
+    live = functools.reduce(operator.or_, (got.get("live", 0) for got in parts), live)
+    rows = []
+    for k, got in enumerate(parts):
+        for pc, address, call, value, regs in got.get("pending", ()):
+            if regs & live:
+                r = (regs & live & -(regs & live)).bit_length() - 1
+                rows.append((k, (pc, address, call, value, "state", 0, 0, 0, C.REG + r)))
+    return rows
+
+
+def _joined(parts, bounds, live=0):
     """The :class:`Reads` of the core results ``parts`` of the calls from each of ``bounds``."""
     first = {}
-    for offset, got in zip(bounds, parts):
-        for row in got["depends"]:
-            d = _dependent(row, offset)
-            if (d.pc, d.address) not in first or d.call < first[(d.pc, d.address)].call:
-                first[(d.pc, d.address)] = d
+    rows = [(k, row) for k, got in enumerate(parts) for row in got["depends"]]
+    for k, row in rows + returned(parts, live):
+        d = _dependent(row, bounds[k])
+        if (d.pc, d.address) not in first or d.call < first[(d.pc, d.address)].call:
+            first[(d.pc, d.address)] = d
     joined = {k: sorted({tuple(x) for got in parts for x in got[k]}) for k in ("reads", "segments")}
     return Reads(
         sites=tuple(joined["reads"]),
@@ -204,12 +221,14 @@ def dependent(reads, accesses, again=()):
     return tuple(out[k] for k in sorted(out))
 
 
-def verified(state, cert, run, how):
+def verified(state, cert, run, how, live=0):
     """``(failure, seen)``: :func:`check` of the calls of the certificate ``cert`` as Verdict
     fields, ``failure`` ``(condition, detail)`` or None; ``run`` is ``(remap, access keys of
-    the replay)``, ``how`` ``(volatile, cuts, lead, segments made again)``."""
+    the replay)``, ``how`` ``(volatile, cuts, lead, segments made again)``, ``live`` as check's."""
     (remap, acc), (volatile, cuts, lead, again) = run, how
     kw = {"acc": cert.acc, "max_cycles": cert.max_cycles, "remap": remap}
+    if live:
+        kw["live"] = live
     got = check(
         state, cert.pc, cert.calls, cert.inputs, volatile=volatile, cuts=cuts, lead=lead, **kw
     )

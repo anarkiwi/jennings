@@ -29,6 +29,7 @@ __all__ = [
     "candidates",
     "propose",
     "never_repeats",
+    "registers_fed",
 ]
 
 _JSR = 0x20
@@ -335,6 +336,14 @@ def cut(
     wanted = [bounds[k + 1] - bounds[k] for k in range(jobs)]
     trace = _traced(_merge(parts, [lead + b for b in bounds], wanted), lead, len(groups))
     return _unfed(trace, tuple(inputs))
+
+
+def registers_fed(trace):
+    """The registers (bit ``r`` for :data:`~jennings.coverage.components.REG` + ``r``) some
+    run of some segment of ``trace`` reads before writing, :data:`BASE` aside."""
+    loc = trace.feed[:, 1]
+    regs = np.unique(loc[(loc >= C.REG) & (loc < C.REG + 15)] - C.REG)
+    return int(np.bitwise_or.reduce(np.left_shift(1, regs), initial=0))
 
 
 def _unfed(trace, inputs):

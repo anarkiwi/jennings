@@ -1760,26 +1760,37 @@ impl PyLearner {
 ///
 /// ``Census(cells)``: ``cells`` (locations as `Core.orbit` takes them) recorded at each
 /// call's entry.
-/// ``Inputs(inputs, volatile, cuts, lead, budget)``: the check of the data loads of the
-/// addresses ``inputs`` that `Core.check_inputs` runs calls under (`jennings_core::Check`):
-/// ``volatile`` the addresses that hold no state, calls after the first ``lead`` cut at
-/// ``cuts``, at most ``budget`` runs made again.
+/// ``Inputs(inputs, volatile, cuts, lead, budget, returns=False)``: the check of the data
+/// loads of the addresses ``inputs`` that `Core.check_inputs` runs calls under
+/// (`jennings_core::Check`): ``volatile`` the addresses that hold no state, calls after the
+/// first ``lead`` cut at ``cuts``, at most ``budget`` runs made again; ``returns`` keeps X, Y
+/// and the flags held otherwise at a return apart (`Check::returns`).
 #[pyclass(module = "jennings._core", name = "Inputs")]
 pub struct PyInputs(Check);
 
 #[pymethods]
 impl PyInputs {
     #[new]
-    fn new(inputs: Vec<u16>, volatile: Vec<u16>, cuts: Vec<u16>, lead: usize, budget: u64) -> Self {
+    #[pyo3(signature = (inputs, volatile, cuts, lead, budget, returns=false))]
+    fn new(
+        inputs: Vec<u16>,
+        volatile: Vec<u16>,
+        cuts: Vec<u16>,
+        lead: usize,
+        budget: u64,
+        returns: bool,
+    ) -> Self {
         let (i, v) = (inputs.into_iter().collect(), volatile.into_iter().collect());
-        PyInputs(Check::new(i, v, &cuts, lead, budget.min(MAX_FORKS)))
+        let check = Check::new(i, v, &cuts, lead, budget.min(MAX_FORKS));
+        PyInputs(if returns { check.returns() } else { check })
     }
 
     /// What the calls run so far found: ``calls``, ``reads`` (``(pc, address)``),
     /// ``segments`` (``(pc, address, segment)``), ``depends`` (``(pc, address, call, value,
     /// change, at, to, was, location)``, ``change`` one of "edge", "access", "ends", "read",
     /// "state"), ``reached`` (``(pc, address, volatile)``), ``forks``, ``windows``,
-    /// ``alike`` and ``exhausted``.
+    /// ``alike``, ``exhausted``, ``pending`` (``(pc, address, call, value, registers)``) and
+    /// ``live`` (a register mask).
     fn checked<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let got = self.0.checked();
         let depends: Vec<_> = got
@@ -1806,6 +1817,8 @@ impl PyInputs {
         d.set_item("windows", got.windows)?;
         d.set_item("alike", got.alike)?;
         d.set_item("exhausted", got.exhausted)?;
+        d.set_item("pending", got.pending)?;
+        d.set_item("live", got.live)?;
         Ok(d)
     }
 }

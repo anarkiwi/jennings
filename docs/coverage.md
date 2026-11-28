@@ -1086,6 +1086,12 @@ call's own run. The read is *dependent*, and named with what changed, where a ru
   registers that instruction writes and does not read aside. A run made again that holds all
   the call's own run holds at some step is stopped there.
 
+At the return, X, Y and each flag (N, V, Z, C, D, I, each its own location) held otherwise are
+kept apart (`Check::returns`) and are `state` only where some *run* reads that register before
+writing it: a whole call, or in a cut call each segment's run from its start (the check's own
+runs, and every run of a segment's feed, runs made again with free values or tuples among
+them). The registers each run reads are those `flow_gen.rs` names for each opcode.
+
 Where the runs made again leave a volatile address otherwise, the read *reaches* it
 (`Verdict.reached`); a read that reaches an address some call loads is dependent (`reached`). Of
 a `Segmented`, a read in a segment whose runs are made again with other free values or tuples is
@@ -1099,7 +1105,11 @@ it is at `R`'s state there but in bytes of inputs, of volatile addresses no load
 registers the read's instruction overwrites, so it reads `w_i` and goes on as the run made again
 with `w_i`: the same instructions and accesses, and at the window's end the state `R` has there
 in all that a later step reads. By induction over the reads it makes `R`'s accesses and edges
-and ends as `R` does. Each window must settle before the next read, so two reads that only
+and ends as `R` does. A register kept apart at the return is not read before written by any
+run seen; every later call (or segment run) is a seen one on everything it reads before writing
+([certificates](#certificates-and-their-verification), [segments](#certificates-by-segments)),
+so it writes that register before any read of it, and the value the read left there is never
+read: the next call is the call it would be with the bytes flat RAM gave. Each window must settle before the next read, so two reads that only
 together change something (`lda $d41b / and $d41b`, each alone ANDed with the other's zero)
 fail at the first, whose A has not settled where the second reads.
 

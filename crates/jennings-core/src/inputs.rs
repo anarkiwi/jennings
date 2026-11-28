@@ -8,8 +8,13 @@
 //! run: it must arrive at the same instructions and make the same accesses step by step, and
 //! come to hold what the call's own run holds (every register, and every byte of memory but
 //! those of input and volatile addresses) within the window, but the registers the next
-//! instruction writes before reading where the window ends at it (A at the return). What differs first is told with the read's site ([`Change`]), and so are the
-//! volatile addresses a read's value is left in ([`Checked::reached`]).
+//! instruction writes before reading where the window ends at it (A at the return). What
+//! differs first is told with the read's site ([`Change`]), and so are the volatile addresses
+//! a read's value is left in ([`Checked::reached`]).
+//!
+//! With [`Check::returns`], X, Y and the flags held otherwise at a return are kept apart
+//! ([`Checked::pending`]) with the registers some run reads before writing them
+//! ([`Checked::live`]): they are state only where those meet.
 //!
 //! The runs made again of a window are a function of the registers where it starts and the
 //! bytes the call's own run reads before writing them in the steps those runs took; a window
@@ -33,6 +38,9 @@ const READ: u32 = 2;
 const WRITE: u32 = 3;
 const PULL: u32 = 4;
 const PUSH: u32 = 5;
+
+/// The registers a run made again may hold otherwise at a return, kept apart: X, Y, the flags.
+const RETURNED: u16 = 1 << 1 | 1 << 2 | 0x6F00;
 
 /// Runs made again settled within the window.
 const WITHIN: u8 = 0;
@@ -89,6 +97,11 @@ pub struct Checked {
     pub alike: u64,
     /// Whether the runs made again reached the bound and the rest were not made.
     pub exhausted: bool,
+    /// `(pc, address, call, value, registers)` per read site whose runs made again held the
+    /// registers (bit `r` for index `r`) otherwise at a return, with the first such run.
+    pub pending: Vec<(u16, u16, usize, u8, u16)>,
+    /// The registers some call (some segment's run, in a cut call) reads before writing.
+    pub live: u16,
 }
 
 /// What every call is checked with.
@@ -99,6 +112,7 @@ struct Setup {
     cut: bool,
     lead: usize,
     budget: u64,
+    returns: bool,
 }
 
 /// The call's own run through one window, step by step.
@@ -178,6 +192,9 @@ struct Found {
     windows: u64,
     alike: u64,
     exhausted: bool,
+    pending: FxMap<(u16, u16), (usize, u8, u16)>,
+    live: u16,
+    written: u16,
     memo: FxSet<((u16, u16), Vec<u8>)>,
     lengths: FxMap<(u16, u16), Vec<(usize, u8)>>,
     window: Window,
@@ -193,6 +210,20 @@ impl Found {
             value,
             change,
         });
+    }
+
+    fn pend(&mut self, site: (u16, u16), call: usize, value: u8, regs: u16) {
+        if regs != 0 {
+            self.pending.entry(site).or_insert((call, value, 0)).2 |= regs;
+        }
+    }
+
+    /// Note the registers the instruction `op` reads before the run wrote them.
+    #[inline(always)]
+    fn used(&mut self, op: u8) {
+        let (reads, writes) = reg_use(op);
+        self.live |= reads & !self.written;
+        self.written |= writes;
     }
 }
 
@@ -425,9 +456,17 @@ impl Check {
                 cut: !cuts.is_empty(),
                 lead,
                 budget,
+                returns: false,
             },
             found: Found::default(),
         }
+    }
+
+    /// The check with X, Y and the flags held otherwise at a return kept apart as
+    /// [`Checked::pending`] rather than told as a change.
+    pub fn returns(mut self) -> Self {
+        self.setup.returns = true;
+        self
     }
 
     /// Run `calls` more calls of `pc` with `A = acc` (each as [`crate::run_to_rts`], `remap`
@@ -480,6 +519,13 @@ impl Check {
             windows: f.windows,
             alike: f.alike,
             exhausted: f.exhausted,
+            pending: sorted(
+                f.pending
+                    .iter()
+                    .map(|(&(pc, addr), &(call, value, regs))| (pc, addr, call, value, regs))
+                    .collect(),
+            ),
+            live: f.live,
         }
     }
 
@@ -508,6 +554,7 @@ impl Check {
         cpu.pc = entry.pc;
         let mut rec = Rec::new(bus, &setup.inputs);
         let (mut seg, mut first) = (0u32, true);
+        found.written = 0;
         loop {
             if cpu.sp as i32 > ctx.base as i32 - 1 {
                 return Stop::Sp;
@@ -517,9 +564,12 @@ impl Check {
             }
             if ctx.cut && !first && setup.cuts.contains(cpu.pc) {
                 seg += 1;
+                found.written = 0;
             }
             first = false;
             let before = cpu.clone();
+            let (op, written) = (rec.inner.peek(cpu.pc), found.written);
+            found.used(op);
             rec.begin();
             cpu.step(&mut rec);
             if stopped() {
@@ -544,6 +594,7 @@ impl Check {
             }
             rec.undo();
             *cpu = before;
+            found.written = written;
             if !window(setup, found, cpu, &mut rec, ctx, stopped) {
                 return Stop::Stopped;
             }
@@ -583,11 +634,16 @@ fn window<B: Bus>(
             }
         }
         let before = cpu.clone();
+        let (op, written) = (rec.inner.peek(cpu.pc), found.written);
+        let (reads, writes) = reg_use(op);
+        found.live |= reads & !written;
+        found.written |= writes;
         rec.begin();
         cpu.step(rec);
         if j > 0 && (rec.loads > 0 || rec.other.is_some()) {
             rec.undo();
             *cpu = before;
+            found.written = written;
             break;
         }
         if j == 0 {
@@ -699,9 +755,10 @@ fn made<B: Bus>(
         }
         found.forks += 1;
         match fork(setup, found, start, rec, ctx, (v, kind)) {
-            Ok((steps, end, reached)) => {
+            Ok((steps, end, reached, returned)) => {
                 most = most.max(steps);
                 whole |= end;
+                found.pend(site, ctx.call, v, returned);
                 for a in reached {
                     found.reached.insert((site.0, site.1, a));
                 }
@@ -724,8 +781,8 @@ fn made<B: Bus>(
 }
 
 /// The read of the window kept in `found` made again with `v` (`how` is `(v, kind)`): the
-/// steps it took to settle, whether it ran to the window's end, and the volatile addresses
-/// it left otherwise; else what changed. The bus is left as it was.
+/// steps it took to settle, whether it ran to the window's end, the volatile addresses it
+/// left otherwise and the registers held otherwise at a return; else what changed.
 fn fork<B: Bus>(
     setup: &Setup,
     found: &mut Found,
@@ -733,7 +790,7 @@ fn fork<B: Bus>(
     rec: &mut Rec<B>,
     ctx: Ctx,
     how: (u8, u8),
-) -> Result<(usize, bool, Vec<u16>), Change> {
+) -> Result<(usize, bool, Vec<u16>, u16), Change> {
     let (v, kind) = how;
     let (w, s) = (&found.window, &mut found.scratch);
     s.clear();
@@ -799,6 +856,7 @@ fn fork<B: Bus>(
     let got = got.unwrap_or_else(|| {
         let theirs = &w.after[n - 1];
         let dead = match kind {
+            RETURN if setup.returns => 1 | RETURNED,
             RETURN => 1,
             NEXT => {
                 let (reads, writes) = reg_use(rec.inner.peek(theirs.pc));
@@ -834,7 +892,16 @@ fn fork<B: Bus>(
     for &(a, old) in s.log.iter().rev() {
         rec.inner.poke(a, old);
     }
-    got.map(|(steps, end)| (steps, end, reached))
+    let returned = match (&got, kind) {
+        (Ok((_, true)), RETURN) if setup.returns => {
+            let (x, y) = (regs(&c), regs(&w.after[n - 1]));
+            (0..16)
+                .filter(|&r| RETURNED >> r & 1 != 0 && x[r] != y[r])
+                .fold(0u16, |m, r| m | 1 << r)
+        }
+        _ => 0,
+    };
+    got.map(|(steps, end)| (steps, end, reached, returned))
 }
 
 #[cfg(test)]
@@ -1010,6 +1077,67 @@ mod tests {
         let got = checked(&mut ram, 1, &[], 0);
         assert_eq!(got.depends[0].change, Change::Read { at: INPUT });
         assert_eq!((got.depends[0].pc, got.depends[0].addr), (INPUT, INPUT));
+    }
+
+    fn returning(code: &[u8]) -> Checked {
+        let mut ram = image(code);
+        let inputs: AddrSet = [INPUT].into_iter().collect();
+        let mut check = Check::new(inputs, io(), &[], 0, 1 << 20).returns();
+        let stop = check.run(&mut Cpu::new(), &mut *ram, PLAY, 0, 10_000, 3, None, || {
+            false
+        });
+        assert_eq!(stop, Stop::Sp);
+        check.checked()
+    }
+
+    #[test]
+    fn registers_held_otherwise_at_a_return_are_kept_apart_with_those_read_unwritten() {
+        // lda $d41b / sta $d40f / rts: N and Z otherwise, and no call reads them unwritten
+        let got = returning(&[0xAD, 0x1B, 0xD4, 0x8D, 0x0F, 0xD4, 0x60]);
+        assert!(got.depends.is_empty() && got.forks == 510 && got.alike == 1);
+        let (n, z) = (1u16 << 14, 1u16 << 9);
+        assert_eq!(got.pending, [(PLAY, INPUT, 0, 0x01, n | z)]);
+        assert_eq!(got.live & (n | z), 0);
+        // bcc +3 / inc $d401 / lda $d41b / lsr / sta $d40f / rts: C read before written
+        let code = [
+            0x90, 0x03, 0xEE, 0x01, 0xD4, 0xAD, 0x1B, 0xD4, 0x4A, 0x8D, 0x0F, 0xD4, 0x60,
+        ];
+        let got = returning(&code);
+        assert!(got.depends.is_empty() && got.pending[0].4 & 1 << 8 != 0);
+        assert_ne!(got.live & 1 << 8, 0);
+        // stx $d401 / ldx $d41b / stx $d40f / rts: X read before written
+        let code = [0x8E, 0x01, 0xD4, 0xAE, 0x1B, 0xD4, 0x8E, 0x0F, 0xD4, 0x60];
+        let got = returning(&code);
+        assert_eq!((got.pending[0].4 & 2, got.live & 2), (2, 2));
+        // lda $d41b / stx $d401 / tax / stx $d40f / rts: X read before written in the window
+        let got = returning(&[
+            0xAD, 0x1B, 0xD4, 0x8E, 0x01, 0xD4, 0xAA, 0x8E, 0x0F, 0xD4, 0x60,
+        ]);
+        assert_eq!((got.pending[0].4 & 2, got.live & 2), (2, 2));
+    }
+
+    #[test]
+    fn a_register_kept_apart_is_read_unwritten_from_a_segment_start() {
+        // lda $d41b / sta $d40f / ldx #0 / nop / stx $d401 / rts: X read unwritten past the nop
+        let code = [
+            0xAD, 0x1B, 0xD4, 0x8D, 0x0F, 0xD4, 0xA2, 0x00, 0xEA, 0x8E, 0x01, 0xD4, 0x60,
+        ];
+        let live = |cuts: &[u16]| {
+            let inputs: AddrSet = [INPUT].into_iter().collect();
+            let mut check = Check::new(inputs, io(), cuts, 0, 1 << 20).returns();
+            check.run(
+                &mut Cpu::new(),
+                &mut *image(&code),
+                PLAY,
+                0,
+                10_000,
+                1,
+                None,
+                || false,
+            );
+            check.checked().live
+        };
+        assert_eq!((live(&[]) & 2, live(&[PLAY + 8]) & 2), (0, 2));
     }
 
     #[test]
