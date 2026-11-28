@@ -18,6 +18,7 @@ from tqdm import tqdm
 
 from jennings import memo
 from jennings.coverage import components as C
+from jennings.coverage import driven as D
 from jennings.coverage import segments as S
 from jennings.devices.mpu6502 import REG, Census, Learner, periods_of
 
@@ -34,6 +35,7 @@ __all__ = [
     "remap_digest",
     "from_dict",
     "by_segments",
+    "by_driven",
     "certify",
     "verify",
     "closure",
@@ -50,6 +52,8 @@ _PROBE = 4
 #: The calls segments may be cut and made again over, in those the feed locations have been
 #: looked for a repeat in; past them, the repeat is looked for in twice as many.
 _SPEND = 1
+#: The calls a cover point takes at least before driven groups are looked for.
+_DRIVEN = 16 * C.CHUNK
 _LOAD, _STORE = C.ACCESSES.index("load"), C.ACCESSES.index("store")
 _SITE = {0: "address", 1: "address", 2: "control"}
 _WHAT = {0: "the address of the load", 1: "the address of the store", 2: "where control goes"}
@@ -135,6 +139,8 @@ class Segmented(_Claim):
         feed: the locations of any segment's state, ascending.
         calls: the calls claimed to make every access and take every edge: every segment's
             state has repeated within them.
+        driven: groups of addresses free for every segment, each group's together.
+        tuples: per group, every tuple of values its addresses hold where a segment ends.
     """
 
     state: str
@@ -153,6 +159,8 @@ class Segmented(_Claim):
     calls: int
     accesses: dict = field(repr=False)
     edges: tuple = field(repr=False)
+    driven: tuple = ()
+    tuples: tuple = field(default=(), repr=False)
 
     @property
     def preperiod(self):
@@ -387,7 +395,14 @@ def by_segments(
     cuts, free, values, found = S.propose(
         state, pc, limit, volatile=volatile, learn=learn, remap=remap, afford=afford, **kw
     )
-    cert = Segmented(
+    got = (cuts, free, values, (), (), found)
+    return _segmented(state, pc, remap_id, volatile, kw, got), found
+
+
+def _segmented(state, pc, remap_id, volatile, kw, got):
+    """The :class:`Segmented` of ``got``: ``(cuts, free, values, driven, tuples, found)``."""
+    cuts, free, values, driven, tuples, found = got
+    return Segmented(
         state=state_digest(state),
         pc=pc,
         remap=remap_id,
@@ -402,9 +417,35 @@ def by_segments(
         calls=found.trace.lead + found.trace.calls,
         accesses=_accesses(found.trace.accesses),
         edges=_edges(found.trace.edges),
+        driven=tuple(tuple(g) for g in driven),
+        tuples=tuple(tuples),
         **kw,
     )
-    return cert, found
+
+
+def by_driven(state, pc, limit, *, comps=None, **kw):
+    """``(certificate, found)``: the :class:`Segmented` of the driven groups, cuts and tuples
+    :func:`~jennings.coverage.driven.propose` finds for ``pc`` called from ``state``, and
+    their :class:`~jennings.coverage.segments.Found`; ``comps`` the components to propose
+    from (learned over ``learn`` calls where None), ``kw`` as :func:`by_segments` takes them.
+
+    Raises:
+        jennings.coverage.segments.Refused: no driven groups are found within ``limit`` calls.
+    """
+    remap, learn = kw.get("remap"), kw.get("learn", C.CHUNK)
+    remap_id, spans = _remap_id(remap, kw.get("remap_id")), _spans(
+        kw.get("exclude", (C.STACK, C.IO))
+    )
+    run = {"acc": kw.get("acc", 0), "max_cycles": kw.get("max_cycles", C.MAX_CYCLES)}
+    if comps is None:
+        ranges = tuple(range(lo, hi) for lo, hi in spans)
+        comps = C.learn(state, pc, min(learn, limit), exclude=ranges, remap=remap, **run)
+    volatile = _volatile(spans)
+    cuts, driven, tuples, found = D.propose(
+        state, pc, limit, comps, volatile=volatile, exclude=spans, learn=learn, remap=remap, **run
+    )
+    got = (cuts, (), {}, driven, tuples, found)
+    return _segmented(state, pc, remap_id, volatile, run, got), found
 
 
 # pylint: disable-next=too-many-arguments
@@ -419,11 +460,14 @@ def certify(
     remap_id=None,
     exclude=(C.STACK, C.IO),
     learn=C.CHUNK,
+    driven=False,
 ):
     """The :class:`Certificate` of the cover point of ``pc`` called from ``state``, as
     :func:`~jennings.coverage.components.cover` finds it. Where the feed locations do not
     repeat within ``limit`` calls, the :class:`Segmented` of the cuts
-    :func:`~jennings.coverage.segments.propose` finds, else an :class:`Open`.
+    :func:`~jennings.coverage.segments.propose` finds, else an :class:`Open`; one of
+    :data:`_DRIVEN` calls or more replaced by the :class:`Segmented` of :func:`by_driven` if
+    shorter.
 
     Args:
         state: as :func:`~jennings.coverage.components.machine` takes it.
@@ -432,12 +476,34 @@ def certify(
             the ranges of ``exclude`` outside the stack page are its ``volatile``.
         remap_id: the :func:`remap_digest` of ``remap``, given with it.
         learn: the calls the components are first learned over (``cover``'s ``first``).
+        driven: whether to look for driven groups too (each costs runs made again).
 
     Raises:
         RuntimeError: a call does not return or the feed locations do not settle.
     """
     remap_id, spans = _remap_id(remap, remap_id), _spans(exclude)
     kw = {"acc": acc, "max_cycles": max_cycles, "remap": remap}
+    cert, comps = _joint(
+        state, pc, limit, {"remap_id": remap_id, "spans": spans, "learn": learn, **kw}
+    )
+    calls = limit if isinstance(cert, Open) else cert.calls - 1
+    if not driven or calls < _DRIVEN:
+        return cert
+    try:
+        shorter, _found = by_driven(
+            state, pc, calls, remap_id=remap_id, exclude=spans, learn=learn, comps=comps, **kw
+        )
+    except S.Refused:
+        return cert
+    return shorter if isinstance(cert, Open) or shorter.calls < cert.calls else cert
+
+
+def _joint(state, pc, limit, how):
+    """``(certificate, comps)``: what :func:`certify` finds without driven groups, and the
+    components it learned; ``how`` its ``remap_id``, ``spans``, ``learn`` and run keywords."""
+    remap_id, spans, learn = how["remap_id"], how["spans"], how["learn"]
+    kw = {k: how[k] for k in ("acc", "max_cycles", "remap")}
+    acc, max_cycles = kw["acc"], kw["max_cycles"]
     exclude = tuple(range(lo, hi) for lo, hi in spans)
     learned = min(learn, limit)
     comps = C.learn(state, pc, learned, exclude=exclude, **kw)
@@ -450,6 +516,9 @@ def certify(
             )
         except S.Refused as e:
             return None if e.failed == "budget" else "%s: %s" % (e.failed, e.detail)
+
+    def ended(cert):
+        return cert, comps
 
     bound, repeats = min(limit, _PROBE * learned), [False]
 
@@ -470,7 +539,7 @@ def certify(
     if bound < limit and ran.repeat(comps.feed, bound, learned) is None and ran.failed is None:
         cut = segmented(afford)
         if isinstance(cut, tuple) and S.never_repeats(cut[1], comps.feed, limit):
-            return cut[0]
+            return ended(cut[0])
     calls, comps, ran = C.cover(
         state,
         pc,
@@ -484,11 +553,11 @@ def certify(
     if calls is None:
         cut = cut or segmented()
         if isinstance(cut, str):
-            return replace(_open(comps, ran), segments=cut)
-        return cut[0]
+            return ended(replace(_open(comps, ran), segments=cut))
+        return ended(cut[0])
     feed = tuple(sorted(comps.feed))
     preperiod = _first_repeat(ran.rows(calls + 1, feed), calls)
-    return Certificate(
+    cert = Certificate(
         state=state_digest(state),
         pc=pc,
         acc=acc,
@@ -501,6 +570,7 @@ def certify(
         accesses=_census_accesses(ran, calls),
         edges=_edges(np.unique(ran.seen("edges", calls)[0])),
     )
+    return ended(cert)
 
 
 def _mismatch(state, cert, remap_id):
@@ -514,8 +584,25 @@ def _mismatch(state, cert, remap_id):
             return "a cycle per segment, and a cut call"
         if any(mu < cert.lead or lam < 1 for mu, lam in cert.cycles):
             return "a preperiod is at least the leading calls and a period at least 1"
-    elif cert.preperiod < 0 or cert.period < 1:
+        return _driven_mismatch(cert)
+    if cert.preperiod < 0 or cert.period < 1:
         return "a preperiod is at least 0 and a period at least 1"
+    return None
+
+
+def _driven_mismatch(cert):
+    """What of ``cert``'s driven groups and their tuples is malformed, None where none is."""
+    cells = [c for g in cert.driven for c in g]
+    if len(set(cells)) != len(cells) or not all(0 <= c < REG for c in cells):
+        return "a driven group is of addresses, none in another group"
+    if any(not g for g in cert.driven) or len(cert.tuples) != len(cert.driven):
+        return "a driven group has addresses and tuples"
+    if not all(0 <= v < 256 for held in cert.tuples for t in held for v in t):
+        return "a driven group's values are bytes"
+    if any(len(t) != len(g) for g, held in zip(cert.driven, cert.tuples) for t in held):
+        return "a driven group's tuples have a value per address"
+    if set(cells) & {loc for _, loc in cert.free}:
+        return "a driven address is not free"
     return None
 
 
@@ -718,6 +805,8 @@ def _verify_segments(state, cert, remap):
             lead=cert.lead,
             free=cert.free,
             values=dict(cert.values),
+            driven=cert.driven,
+            tuples=cert.tuples,
             acc=cert.acc,
             max_cycles=cert.max_cycles,
             remap=remap,

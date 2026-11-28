@@ -5,6 +5,8 @@ values held and dependences, :func:`examine` checks that the states repeat and
 :func:`propose` looks for cuts under which they do (``docs/coverage.md``).
 """
 
+import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from itertools import chain
 
@@ -72,6 +74,8 @@ class Trace:
         arrivals: ``{pc: n}``: the instructions every cut call arrived at ``n`` times.
         values: ``{location: values}``: what each free location held at the entry of call
             ``lead`` and wherever a run ended, ascending.
+        tuples: per driven group, the tuples of values its addresses held together there,
+            ascending.
         differs: ``(segment, free, location)``: a run of the segment made again, the free
             location last given another value, left the location otherwise than the call's.
     """
@@ -93,6 +97,7 @@ class Trace:
     arrivals: dict = field(repr=False)
     values: dict
     differs: tuple
+    tuples: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -162,6 +167,101 @@ def _keys(raw):
     return np.frombuffer(raw, np.uint64).astype(np.int64)
 
 
+def _decoded(got, offset):
+    """The arrays of one ``cut_calls`` result, its calls counted from ``offset``."""
+    feed, stores = _keys(got["feed"]), _keys(got["stores"])
+    odd = got["odd"]
+    return {
+        "calls": got["calls"],
+        "stop": got["stop"],
+        "odd": odd and (offset + odd[0], *odd[1:]),
+        "forks": got["forks"],
+        "starts": tuple(got["starts"]),
+        "runs": np.asarray(got["runs"], np.int64),
+        "cycles": np.asarray(got["cycles"], np.int64),
+        "entry": np.frombuffer(got["entry"], np.uint8),
+        "feed": feed,
+        "stores": stores,
+        "stored": np.frombuffer(got["stored"], np.uint32).astype(np.int64),
+        "accesses": _keys(got["accesses"]),
+        "edges": _keys(got["edges"]),
+        "again": (_keys(got["fork_accesses"]), _keys(got["fork_edges"])),
+        "arrivals": _keys(got["arrivals"]),
+        "values": set(got["values"]),
+        "tuples": {(g, bytes(t)) for g, t in got["tuples"]},
+        "differs": set(got["differs"]),
+    }
+
+
+def _joined(keys, counts=None):
+    """Packed feed or store keys of several runs of calls as one: a location's value varies
+    where it does in one or they differ; ``counts`` (runs per key) summed alike."""
+    order = np.argsort(keys >> 9, kind="stable")
+    keys = keys[order]
+    head = keys >> 9
+    start = np.flatnonzero(np.diff(head, prepend=-1))
+    first = keys[start]
+    alike = np.minimum.reduceat(keys, start) == np.maximum.reduceat(keys, start)
+    out = np.where(alike, first, (head[start] << 9) | 1 << 8)
+    if counts is None:
+        return out, None
+    return out, np.add.reduceat(counts[order], start)
+
+
+def _odd_starts(part, first):
+    """``(segment, pc)`` of the first segment ``part``'s calls start otherwise than ``first``'s,
+    None where they start alike."""
+    a, b = first["starts"], part["starts"]
+    if a == b:
+        return None
+    at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    return at, (b[at] if at < len(b) else None)
+
+
+def _merge(parts, offsets, wanted):
+    """The decoded results ``parts`` of consecutive runs of calls, from call ``offsets[k]`` on
+    each, as one run of them; a run after one that ended early or ``wanted[k]`` short is
+    dropped, as is one whose calls are cut otherwise than the first's."""
+    used = [parts[0]]
+    for k in range(1, len(parts)):
+        last = used[-1]
+        if last["odd"] or last["stop"] != "sp" or last["calls"] != wanted[k - 1]:
+            break
+        odd = _odd_starts(parts[k], parts[0])
+        if odd is not None:
+            used.append({**_empty(parts[k]), "odd": (offsets[k], *odd, False)})
+            break
+        used.append(parts[k])
+    out = dict(used[0])
+    if len(used) == 1:
+        return out
+    full = [u for u in used if "feed" in u]
+    out["calls"] = sum(u["calls"] for u in used)
+    out["stop"], out["odd"] = used[-1]["stop"], used[-1]["odd"]
+    out["forks"] = sum(u["forks"] for u in used)
+    out["runs"] = np.sum([u["runs"] for u in full], axis=0)
+    out["cycles"] = np.max([u["cycles"] for u in full], axis=0)
+    out["feed"] = _joined(np.concatenate([u["feed"] for u in full]))[0]
+    out["stores"], out["stored"] = _joined(
+        np.concatenate([u["stores"] for u in full]), np.concatenate([u["stored"] for u in full])
+    )
+    for name in ("accesses", "edges"):
+        out[name] = np.unique(np.concatenate([u[name] for u in full]))
+    out["again"] = tuple(np.unique(np.concatenate([u["again"][i] for u in full])) for i in (0, 1))
+    arrivals = full[0]["arrivals"]
+    for u in full[1:]:
+        arrivals = np.intersect1d(arrivals, u["arrivals"])
+    out["arrivals"] = arrivals
+    for name in ("values", "tuples", "differs"):
+        out[name] = set().union(*(u[name] for u in full))
+    return out
+
+
+def _empty(part):
+    """``part`` with nothing of its calls kept: what precedes the first of them."""
+    return {"calls": 0, "stop": "sp", "forks": 0, "starts": part["starts"]}
+
+
 # pylint: disable-next=too-many-arguments
 def cut(
     state,
@@ -172,9 +272,13 @@ def cut(
     lead=0,
     free=(),
     values=None,
+    driven=(),
+    tuples=(),
     acc=0,
     max_cycles=C.MAX_CYCLES,
     remap=None,
+    grow=False,
+    jobs=None,
     forks=0,
 ):
     """The :class:`Trace` of ``calls`` calls of ``pc`` with ``A = acc`` from ``state`` (see
@@ -183,38 +287,78 @@ def cut(
 
     A run that reads a location of ``free`` (``(segment, location)`` pairs) of its segment
     before writing it is made again with each other of its ``values`` (``{location:
-    values}``), and so on for what those runs read, until ``forks`` runs are made again
-    (0: :data:`MAX_FORKS`)."""
+    values}``), one reading an address of a ``driven`` group with each of its ``tuples``
+    (per group, tuples of values; with ``grow`` those first seen where a run ends too), and so
+    on for what those runs read, each part at most ``forks`` of them (0: :data:`MAX_FORKS`).
+    The cut calls run in ``jobs`` parts (default: per CPU), each from where a replay gets."""
     if not 0 <= lead <= calls:
         raise ValueError("the leading calls are among the calls")
     known = [(loc, v) for loc, vals in sorted((values or {}).items()) for v in vals]
-    core = C.machine(state)._core
-    got = core.cut_calls(
-        pc, acc, max_cycles, calls - lead, sorted(cuts), remap, lead, sorted(free), known, forks
-    )
-    stored = np.frombuffer(got["stored"], np.uint32).astype(np.int64)
-    seg, loc, value = _unpack(got["stores"])
-    arrivals, odd, held = _keys(got["arrivals"]), got["odd"], {}
-    for cell, v in got["values"]:
+    rows = [(g, bytes(t)) for g, held in enumerate(tuples) for t in held]
+    groups = [list(g) for g in driven]
+    n = calls - lead
+    jobs = max(1, min(jobs or len(os.sched_getaffinity(0)), n // C.CHUNK))
+    bounds = [n * k // jobs for k in range(jobs + 1)]
+    machines, m = [], C.machine(state)
+    for k in range(jobs):
+        machines.append(C.machine(m))
+        if k + 1 < jobs:
+            ahead = bounds[k + 1] - bounds[k] + (lead if k == 0 else 0)
+            C.drive(lambda c: m.trajectory(pc, acc, max_cycles, c, [pc], remap)[0], ahead, "replay")
+
+    def part(k):
+        got = machines[k]._core.cut_calls(
+            pc,
+            acc,
+            max_cycles,
+            bounds[k + 1] - bounds[k],
+            sorted(cuts),
+            remap,
+            lead if k == 0 else 0,
+            sorted(free),
+            known,
+            forks,
+            groups,
+            rows,
+            grow,
+        )
+        return _decoded(got, lead + bounds[k])
+
+    with ThreadPoolExecutor(jobs) as pool:
+        parts = list(pool.map(part, range(jobs)))
+    wanted = [bounds[k + 1] - bounds[k] for k in range(jobs)]
+    return _traced(_merge(parts, [lead + b for b in bounds], wanted), lead, len(groups))
+
+
+def _traced(got, lead, groups):
+    """The :class:`Trace` of ``got``, :func:`_merge`'s result of calls after ``lead`` whole
+    ones run with ``groups`` driven groups."""
+    seg, loc, value = _unpack(got["stores"].astype(np.uint64).tobytes())
+    held, seen = {}, [[] for _ in range(groups)]
+    for cell, v in sorted(got["values"]):
         held.setdefault(cell, []).append(v)
+    for g, t in sorted(got["tuples"]):
+        seen[g].append(tuple(t))
+    arrivals = got["arrivals"]
     return Trace(
         lead=lead,
         calls=got["calls"],
         stop=got["stop"],
-        odd=odd and (lead + odd[0], *odd[1:]),
+        odd=got["odd"],
         forks=got["forks"],
-        starts=tuple(got["starts"]),
-        runs=tuple(got["runs"]),
-        cycles=tuple(got["cycles"]),
-        entry=np.frombuffer(got["entry"], np.uint8),
-        feed=np.stack(_unpack(got["feed"]), axis=1),
-        stores=np.stack((seg, loc, stored, value), axis=1),
-        accesses=_keys(got["accesses"]),
-        edges=_keys(got["edges"]),
-        again=(_keys(got["fork_accesses"]), _keys(got["fork_edges"])),
+        starts=got["starts"],
+        runs=tuple(got["runs"].tolist()),
+        cycles=tuple(got["cycles"].tolist()),
+        entry=got["entry"],
+        feed=np.stack(_unpack(got["feed"].astype(np.uint64).tobytes()), axis=1),
+        stores=np.stack((seg, loc, got["stored"], value), axis=1),
+        accesses=got["accesses"],
+        edges=got["edges"],
+        again=got["again"],
         arrivals=dict(zip((arrivals >> 32).tolist(), (arrivals & 0xFFFFFFFF).tolist())),
         values={cell: tuple(vals) for cell, vals in held.items()},
-        differs=tuple(got["differs"]),
+        differs=tuple(sorted(got["differs"])),
+        tuples=tuple(tuple(t) for t in seen),
     )
 
 
@@ -250,13 +394,14 @@ def _reach(deps):
     return tuple(out)
 
 
-def classify(trace, free=()):
-    """The :class:`Parts` of ``trace``, ``free`` the ``(segment, location)`` pairs it ran with.
+def classify(trace, free=(), driven=()):
+    """The :class:`Parts` of ``trace``, ``free`` the ``(segment, location)`` pairs and
+    ``driven`` the groups it ran with; an address of a driven group is free for every segment.
 
     A feed location no segment stores is constant and in none of them. :data:`BASE` is
     stored at each call's start before anything reads it, so it is state at no call's entry
     and is left out of ``cells``."""
-    count, free = len(trace.starts), set(free)
+    count, free, driven = len(trace.starts), set(free), set().union(*driven)
     storers = {}
     for seg, loc, runs, value in trace.stores.tolist():
         storers.setdefault(loc, {})[seg] = (runs, value)
@@ -265,7 +410,9 @@ def classify(trace, free=()):
     fed = trace.feed[np.isin(trace.feed[:, 1], np.fromiter(storers, np.int64, len(storers)))]
     for seg, loc, value in fed.tolist():
         by = storers[loc]
-        if set(by) <= {seg}:
+        if loc in driven:
+            loose[seg].add(loc)
+        elif set(by) <= {seg}:
             own[seg].add(loc)
         elif value != _VARIES and _holds(seg, loc, value, by, trace):
             held[seg][loc] = value
@@ -326,16 +473,22 @@ def _replayed(trace, calls, max_cycles):
         raise Refused("cycles", how % (sum(trace.cycles), max_cycles))
 
 
-def _loose(trace, parts, values):
-    """Raises :class:`Refused` unless the runs made again bear out the free locations:
-    each holds one of its ``values`` wherever a run ends, no such run leaves a location of a
-    segment's state otherwise than the call's own, and none makes an access or edge no call
-    does."""
+def _loose(trace, parts, values, driven=((), ())):
+    """Raises :class:`Refused` unless the runs made again bear out the free locations and
+    driven groups (``(groups, tuples)``): each holds one of its ``values`` wherever a run ends,
+    no such run leaves a location of a segment's state otherwise than the call's own, and none
+    makes an access or edge no call does."""
     for loc, held in sorted(trace.values.items()):
         more = sorted(set(held) - set(values.get(loc, ())))
         if more:
             how = "%s holds $%02X where a run ends, not one of its values"
             raise Refused("values", how % (C.location(loc), more[0]))
+    for cells, held, known in zip(*driven, trace.tuples):
+        more = sorted(set(known) - set(map(tuple, held)))
+        if more:
+            how = "%s hold %s where a run ends, not one of their values"
+            names = " ".join(C.location(c) for c in cells)
+            raise Refused("values", how % (names, " ".join("$%02X" % v for v in more[0])))
     state = set().union(*parts.cells)
     for seg, free, loc in trace.differs:
         if loc in state:
@@ -360,14 +513,17 @@ def examine(
     lead=0,
     free=(),
     values=None,
+    driven=(),
+    tuples=(),
     acc=0,
     max_cycles=C.MAX_CYCLES,
     remap=None,
     volatile=(),
 ):
     """The :class:`Found` of ``calls`` calls of ``pc`` from ``state``, all but the first
-    ``lead`` cut at ``cuts`` with ``free`` and ``values`` as :func:`cut` takes them, no
-    segment reading an address of ``volatile`` (``(lo, hi)`` pairs) before writing it.
+    ``lead`` cut at ``cuts`` with ``free``, ``values``, ``driven`` and ``tuples`` as
+    :func:`cut` takes them, no segment reading an address of ``volatile`` (``(lo, hi)``
+    pairs) before writing it.
 
     Raises:
         Refused: ``"replay"`` (a call does not return), ``"segments"`` (the calls are not cut
@@ -378,19 +534,20 @@ def examine(
             leaves one otherwise).
     """
     kw = {"acc": acc, "max_cycles": max_cycles, "remap": remap}
-    trace = cut(state, pc, calls, cuts, lead=lead, free=free, values=values, **kw)
+    more = {"free": free, "values": values, "driven": driven, "tuples": tuples}
+    trace = cut(state, pc, calls, cuts, lead=lead, **more, **kw)
     _replayed(trace, calls, max_cycles)
-    parts = classify(trace, free)
-    return _examined(state, pc, trace, parts, (values or {}, volatile), kw)
+    parts = classify(trace, free, driven)
+    return _examined(state, pc, trace, parts, (values or {}, volatile, (driven, tuples)), kw)
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def _examined(state, pc, trace, parts, given, kw):
     """The :class:`Found` of a ``trace`` that :func:`_replayed` passes and its ``parts``,
-    ``given`` the ``(values, volatile)`` it is held to; raises :class:`Refused` as
-    :func:`examine` does."""
+    ``given`` the ``(values, volatile)`` it is held to, and ``(driven, tuples)`` if any;
+    raises :class:`Refused` as :func:`examine` does."""
     assumed = _volatile(trace, given[1])
-    _loose(trace, parts, given[0])
+    _loose(trace, parts, given[0], *given[2:])
     return _found(state, pc, trace, parts, assumed, kw)
 
 

@@ -2,8 +2,8 @@
 
     python tools/cover_compare.py STATE --pc ENTRY [--limit N] [--orbit CALLS]
 
-Certifies ``STATE`` (the whole RAM the entry is first called from) as ``certify`` does and by
-segments alone, and prints each certificate's calls with the accesses and edges it claims.
+Certifies ``STATE`` (the whole RAM the entry is first called from) as ``certify`` does, with
+driven groups, and by segments alone, and prints each certificate's calls, accesses and edges.
 With ``--orbit``, the calls are also run plainly to the whole state's first repeat (or that
 many calls) and what they add to each certificate is counted.
 """
@@ -44,7 +44,10 @@ def main(argv=None):
     args = ap.parse_args(argv)
     with open(args.state, "rb") as f:
         state = f.read()
-    certs = {"certify": V.certify(state, args.pc, args.limit)}
+    certs = {
+        "certify": V.certify(state, args.pc, args.limit),
+        "driven": V.certify(state, args.pc, args.limit, driven=True),
+    }
     try:
         certs["segments"] = V.by_segments(state, args.pc, args.limit)[0]
     except S.Refused as e:
@@ -53,9 +56,10 @@ def main(argv=None):
     for name, cert in certs.items():
         acc, edges = claimed(cert)
         kind = type(cert).__name__
+        groups = " ".join("+".join("%04X" % c for c in g) for g in getattr(cert, "driven", ()))
         print(
-            "%s: %s, %d calls, %d accesses, %d edges"
-            % (name, kind, cert.calls, len(acc), len(edges))
+            "%s: %s, %d calls, %d accesses, %d edges%s"
+            % (name, kind, cert.calls, len(acc), len(edges), groups and ", driven " + groups)
         )
     alike = len({tuple(map(frozenset, claimed(c))) for c in certs.values()}) <= 1
     print("the certificates claim %s" % ("the same" if alike else "different accesses or edges"))

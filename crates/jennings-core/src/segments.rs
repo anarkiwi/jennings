@@ -13,6 +13,10 @@
 //! for what those runs read: every run the segment can make from that state, whatever the
 //! free locations hold, is made, and where it leaves a location otherwise than the call's own
 //! run did is told ([`Cut::differs`]).
+//!
+//! Driven groups are free in every segment, each group's addresses together: a run that reads
+//! an address of a group before writing it is run again with the group holding each of its
+//! tuples of values, all its addresses set at once ([`Given`]).
 
 use crate::access::{access_key, Accesses, Remap, ZERO};
 use crate::bus::Bus;
@@ -115,6 +119,8 @@ pub struct Cut {
     pub fork_edges: Vec<u64>,
     /// `(location, value)` each free location held where a cut call or a run ended, ascending.
     pub values: Vec<(u32, u8)>,
+    /// `(group, values)` each driven group held where a cut call or a run ended, ascending.
+    pub tuples: Vec<(usize, Vec<u8>)>,
     /// Ascending.
     pub differs: Vec<Differs>,
 }
@@ -198,22 +204,70 @@ enum Exit {
     Stop(Stop),
 }
 
-/// The free locations and the values each may hold, as [`cut_calls`] is given them.
+/// What [`cut_calls_given`] takes to hold other values than it holds.
+#[derive(Clone, Copy, Default)]
+pub struct Given<'a> {
+    /// `(segment, location)`: a location free for a segment.
+    pub free: &'a [(usize, u32)],
+    /// `(location, value)`: the values a free location may hold.
+    pub values: &'a [(u32, u8)],
+    /// Driven groups of memory addresses, none in two groups and none free.
+    pub driven: &'a [Vec<u16>],
+    /// `(group, values)`: the values a driven group's addresses may hold together, in order.
+    pub tuples: &'a [(usize, Vec<u8>)],
+    /// Whether a tuple a driven group is first seen to hold where a run ends is taken among
+    /// its values from then on.
+    pub grow: bool,
+    /// The runs made again at most, below [`MAX_FORKS`]; 0 for [`MAX_FORKS`].
+    pub forks: u64,
+}
+
+/// The free locations and driven groups with the values each may hold, as [`cut_calls`] is
+/// given them.
 #[derive(Default)]
 struct Free {
     /// Per segment, ascending.
     of: Vec<Vec<u32>>,
     any: Vec<u32>,
+    /// Whether a location is free for some segment or of a driven group.
     is: Box<[bool]>,
     known: FxMap<u32, Vec<u8>>,
+    /// Per location, its driven group plus one, 0 for none.
+    group: Box<[u32]>,
+    groups: Vec<Vec<u16>>,
+    /// Per driven group, the tuples it may hold.
+    tuples: Vec<Vec<Vec<u8>>>,
+    grow: bool,
+    /// The runs made again at most.
+    budget: u64,
 }
 
 impl Free {
-    fn new(free: &[(usize, u32)], values: &[(u32, u8)]) -> Self {
+    fn new(given: Given) -> Self {
+        let (free, values) = (given.free, given.values);
         let mut f = Free {
             is: vec![false; LOCS].into_boxed_slice(),
+            group: vec![0; LOCS].into_boxed_slice(),
+            groups: given.driven.to_vec(),
+            tuples: vec![Vec::new(); given.driven.len()],
+            grow: given.grow,
+            budget: match given.forks {
+                0 => MAX_FORKS,
+                n => n.min(MAX_FORKS),
+            },
             ..Free::default()
         };
+        for (g, cells) in given.driven.iter().enumerate() {
+            for &c in cells {
+                f.is[c as usize] = true;
+                f.group[c as usize] = g as u32 + 1;
+            }
+        }
+        for (g, tuple) in given.tuples {
+            if *g < f.tuples.len() && tuple.len() == f.groups[*g].len() {
+                f.tuples[*g].push(tuple.clone());
+            }
+        }
         for &(seg, loc) in free {
             if f.of.len() <= seg {
                 f.of.resize(seg + 1, Vec::new());
@@ -267,8 +321,13 @@ struct Tracker<'c> {
     fork_accesses: FxSet<u64>,
     fork_edges: FxSet<u64>,
     forks: u64,
-    budget: u64,
     values: FxSet<(u32, u8)>,
+    tuples: FxSet<(usize, Vec<u8>)>,
+    /// Per driven group, what it held where the current run's segment started.
+    entry_tuples: Vec<Vec<u8>>,
+    /// Per driven group, the tuples the current run was made again with at its first read of
+    /// the group, with the group's addresses those runs read.
+    root: Vec<Tried>,
     differs: FxSet<Differs>,
     first: Option<Vec<u8>>,
     count: Box<[u32]>,
@@ -282,6 +341,7 @@ impl<'c> Tracker<'c> {
         for (op, u) in uses.iter_mut().enumerate() {
             *u = reg_use(op as u8);
         }
+        let entry_tuples = free.groups.iter().map(|g| vec![0; g.len()]).collect();
         Tracker {
             cuts,
             uses,
@@ -311,8 +371,10 @@ impl<'c> Tracker<'c> {
             fork_accesses: FxSet::default(),
             fork_edges: FxSet::default(),
             forks: 0,
-            budget: MAX_FORKS,
             values: FxSet::default(),
+            tuples: FxSet::default(),
+            entry_tuples,
+            root: Vec::new(),
             differs: FxSet::default(),
             first: None,
             count: vec![0; 0x10000].into_boxed_slice(),
@@ -334,7 +396,7 @@ impl<'c> Tracker<'c> {
         if seen(&mut s.fed, &mut s.fed_value, l, v) {
             s.feeds.push(loc);
         }
-        if self.free.is[l] && s.free.binary_search(&loc).is_ok() {
+        if self.free.is[l] && (self.free.group[l] != 0 || s.free.binary_search(&loc).is_ok()) {
             self.free_read.push((loc, v));
         }
     }
@@ -396,8 +458,9 @@ impl<'c> Tracker<'c> {
         self.log.clear();
     }
 
-    /// The segment the call goes on with: the `cur`th of its call, at `pc`, from `cpu`.
-    fn open(&mut self, pc: u16, cpu: &Cpu) {
+    /// The segment the call goes on with: the `cur`th of its call, at `pc`, from `cpu` and
+    /// `bus`.
+    fn open<B: Bus>(&mut self, pc: u16, cpu: &Cpu, bus: &mut B) {
         if self.calls == 0 && self.cur == self.segs.len() && self.cur < MAX_SEGMENTS {
             let free = self.free.of.get(self.cur).cloned().unwrap_or_default();
             self.segs.push(Stats::new(pc, free));
@@ -405,7 +468,12 @@ impl<'c> Tracker<'c> {
         if self.segs.get(self.cur).is_none_or(|s| s.pc != pc) {
             return self.fail(Some(pc));
         }
-        self.logs = !self.segs[self.cur].free.is_empty();
+        self.logs = !self.segs[self.cur].free.is_empty() || !self.free.groups.is_empty();
+        for (held, cells) in self.entry_tuples.iter_mut().zip(&self.free.groups) {
+            for (v, &c) in held.iter_mut().zip(cells) {
+                *v = bus.peek(c);
+            }
+        }
         self.entry = cpu.clone();
         self.entry_prev = self.prev;
         self.start();
@@ -437,6 +505,24 @@ impl<'c> Tracker<'c> {
         for &loc in &self.free.any {
             self.values.insert((loc, value(loc)));
         }
+        for g in 0..self.free.groups.len() {
+            let tuple = self.free.groups[g]
+                .iter()
+                .map(|&c| value(c as u32))
+                .collect();
+            self.note(g, tuple);
+        }
+    }
+
+    /// Note that driven group `g` held `tuple` where a run ended; with [`Given::grow`] a new
+    /// one is among those the group's later runs are made again with.
+    fn note(&mut self, g: usize, tuple: Vec<u8>) {
+        if !self.tuples.contains(&(g, tuple.clone())) {
+            if self.free.grow && !self.free.tuples[g].contains(&tuple) {
+                self.free.tuples[g].push(tuple.clone());
+            }
+            self.tuples.insert((g, tuple));
+        }
     }
 
     /// A call starts at `cpu`, its segments kept if `on`.
@@ -452,8 +538,12 @@ impl<'c> Tracker<'c> {
                 for &loc in &self.free.any {
                     self.values.insert((loc, held(cpu, bus, 0, loc)));
                 }
+                for g in 0..self.free.groups.len() {
+                    let tuple = self.free.groups[g].iter().map(|&c| bus.peek(c)).collect();
+                    self.note(g, tuple);
+                }
             }
-            self.open(pc, cpu);
+            self.open(pc, cpu, bus);
         }
     }
 
@@ -489,6 +579,8 @@ impl<'c> Tracker<'c> {
         values.sort_unstable();
         let mut differs: Vec<Differs> = self.differs.into_iter().collect();
         differs.sort_unstable();
+        let mut tuples: Vec<(usize, Vec<u8>)> = self.tuples.into_iter().collect();
+        tuples.sort_unstable();
         Cut {
             calls: self.calls,
             segments: self.segs.into_iter().map(Stats::segment).collect(),
@@ -501,6 +593,7 @@ impl<'c> Tracker<'c> {
             fork_accesses: sorted(self.fork_accesses),
             fork_edges: sorted(self.fork_edges),
             values,
+            tuples,
             differs,
         }
     }
@@ -772,8 +865,9 @@ fn fork<B: Bus>(
 }
 
 /// Make every run the current segment can make from its entry state, whatever its free
-/// locations hold of the values known for them, after its own run ended at `cpu` by `exit`;
-/// memory is left as that run left it. False where one ends otherwise than it did.
+/// locations and driven groups hold of the values known for them, after its own run ended at
+/// `cpu` by `exit`; memory is left as that run left it. False where one ends otherwise than it
+/// did.
 fn explore<B: Bus>(
     cpu: &Cpu,
     bus: &mut B,
@@ -797,23 +891,21 @@ fn explore<B: Bus>(
     };
     let (prev, mut alike) = (t.prev, true);
     t.fork = true;
-    let mut todo = vec![(0, t.free_read.clone())];
-    while let Some((fixed, read)) = todo.pop() {
-        for at in fixed..read.len() {
-            let (loc, held) = read[at];
-            let known = t.free.known.get(&loc).cloned().unwrap_or_default();
-            for v in known.into_iter().filter(|&v| v != held) {
-                let mut given = read[..at].to_vec();
-                given.push((loc, v));
-                let (theirs, same) = fork(bus, t, &own, &given, entry, end, stopped);
-                alike &= same && t.forks < t.budget;
-                if !alike {
-                    break;
-                }
-                todo.push((at + 1, theirs));
-            }
-        }
-        if !alike {
+    let read = t.free_read.clone();
+    let mut f = Fork {
+        bus,
+        own: &own,
+        entry,
+        end,
+        stopped,
+        alike: &mut alike,
+    };
+    t.root = vec![Tried::default(); t.free.groups.len()];
+    loop {
+        let had: usize = t.free.tuples.iter().map(Vec::len).sum();
+        branch(&mut f, t, &[], &read, 0);
+        let has: usize = t.free.tuples.iter().map(Vec::len).sum();
+        if !t.free.grow || has == had || !*f.alike {
             break;
         }
     }
@@ -824,6 +916,157 @@ fn explore<B: Bus>(
     t.fork = false;
     t.prev = prev;
     alike
+}
+
+/// What every run made again by [`branch`] shares.
+struct Fork<'a, B: Bus, S: FnMut() -> bool> {
+    bus: &'a mut B,
+    own: &'a Own,
+    entry: Entry,
+    end: u64,
+    stopped: &'a mut S,
+    alike: &'a mut bool,
+}
+
+impl<B: Bus, S: FnMut() -> bool> Fork<'_, B, S> {
+    /// The free reads of the run made with `given`, None once one ends otherwise.
+    fn made(&mut self, t: &mut Tracker, given: &[(u32, u8)]) -> Option<Vec<(u32, u8)>> {
+        if !*self.alike {
+            return None;
+        }
+        let (bus, own, entry, end) = (&mut *self.bus, self.own, self.entry, self.end);
+        let (theirs, same) = fork(bus, t, own, given, entry, end, &mut *self.stopped);
+        *self.alike &= same && t.forks < t.free.budget;
+        self.alike.then_some(theirs)
+    }
+}
+
+/// The driven group of `loc`, if any.
+fn group_of(t: &Tracker, loc: u32) -> Option<usize> {
+    (t.free.group[loc as usize] as usize).checked_sub(1)
+}
+
+/// `given` with what a run made with it read at `read`: each free location at the value read,
+/// each driven group not in `given` whole, at what it held where the segment started.
+fn pinned(t: &Tracker, given: &[(u32, u8)], read: &[(u32, u8)]) -> Vec<(u32, u8)> {
+    let mut out = given.to_vec();
+    for &(loc, v) in read {
+        match group_of(t, loc) {
+            None => out.push((loc, v)),
+            Some(g) => {
+                let cells = &t.free.groups[g];
+                if out.iter().all(|p| p.0 != cells[0] as u32) {
+                    let held = &t.entry_tuples[g];
+                    out.extend(cells.iter().zip(held).map(|(&c, &v)| (c as u32, v)));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Make the runs that differ from the run made with `given`, whose free reads were `read`, in
+/// what a read of `read[fixed..]` finds: each other value of a free location, each other tuple
+/// of a driven group at its first read, and so on for the runs made. The addresses of driven
+/// groups that run and those made read before writing.
+fn branch<B: Bus, S: FnMut() -> bool>(
+    f: &mut Fork<B, S>,
+    t: &mut Tracker,
+    given: &[(u32, u8)],
+    read: &[(u32, u8)],
+    fixed: usize,
+) -> Vec<u32> {
+    let mut cells: Vec<u32> = read
+        .iter()
+        .map(|r| r.0)
+        .filter(|&l| group_of(t, l).is_some())
+        .collect();
+    for at in (fixed..read.len()).rev() {
+        if !*f.alike {
+            break;
+        }
+        let (loc, held) = read[at];
+        let base = pinned(t, given, &read[fixed..at]);
+        let Some(g) = group_of(t, loc) else {
+            let known = t.free.known.get(&loc).cloned().unwrap_or_default();
+            for v in known.into_iter().filter(|&v| v != held) {
+                let mut child = base.clone();
+                child.push((loc, v));
+                let Some(theirs) = f.made(t, &child) else {
+                    break;
+                };
+                cells.extend(branch(f, t, &child, &theirs, at + 1));
+            }
+            continue;
+        };
+        let group = t.free.groups[g].clone();
+        if base.iter().any(|p| p.0 == group[0] as u32) {
+            continue;
+        }
+        let mask = |cells: &[u32]| -> Vec<usize> {
+            let at = |c: &u16| cells.contains(&(*c as u32));
+            (0..group.len()).filter(|&i| at(&group[i])).collect()
+        };
+        let root = given.is_empty();
+        let mut tried = match root {
+            true => std::mem::take(&mut t.root[g]),
+            false => Tried::default(),
+        };
+        let natural = mask(&cells);
+        let held = t.entry_tuples[g].clone();
+        let mut on = Vec::with_capacity(group.len());
+        for k in 0..t.free.tuples[g].len() {
+            let tuple = &t.free.tuples[g][k];
+            if natural.iter().all(|&i| held[i] == tuple[i]) || tried.has(tuple, &mut on) {
+                continue;
+            }
+            let tuple = tuple.clone();
+            let mut child = base.clone();
+            child.extend(group.iter().zip(&tuple).map(|(&c, &v)| (c as u32, v)));
+            let Some(theirs) = f.made(t, &child) else {
+                break;
+            };
+            let more = branch(f, t, &child, &theirs, at + 1);
+            tried.add(&tuple, mask(&more));
+            cells.extend(more);
+        }
+        if root {
+            t.root[g] = tried;
+        }
+    }
+    cells
+}
+
+/// Tuples runs were made again with, each with the addresses of its group those runs read: a
+/// tuple alike one of them on its addresses would be made again alike.
+#[derive(Clone, Default)]
+struct Tried {
+    by: Vec<(Vec<usize>, FxSet<Vec<u8>>)>,
+}
+
+impl Tried {
+    /// Whether `tuple` is alike one tried on its addresses, `on` a buffer to project it into.
+    fn has(&self, tuple: &[u8], on: &mut Vec<u8>) -> bool {
+        self.by.iter().any(|(m, seen)| {
+            on.clear();
+            on.extend(m.iter().map(|&i| tuple[i]));
+            seen.contains(on.as_slice())
+        })
+    }
+
+    fn add(&mut self, tuple: &[u8], mask: Vec<usize>) {
+        let on: Vec<u8> = mask.iter().map(|&i| tuple[i]).collect();
+        match self.by.iter_mut().find(|(m, _)| *m == mask) {
+            Some((_, seen)) => {
+                seen.insert(on);
+            }
+            None => {
+                let mut seen = FxSet::default();
+                seen.insert(on);
+                self.by.push((mask, seen));
+            }
+        }
+    }
 }
 
 /// One call of `entry` on `bus`, told to `t`, its segments kept if `on`: how it stopped, and
@@ -860,7 +1103,7 @@ fn call<B: Bus>(
         match exit {
             Exit::Cut(pc) if t.on => {
                 t.cur += 1;
-                t.open(pc, cpu);
+                t.open(pc, cpu, bus);
             }
             Exit::Cut(_) => {}
             _ => return (Stop::Sp, t.end()),
@@ -892,8 +1135,13 @@ pub fn cut_calls<B: Bus>(
     remap: Option<&Remap>,
     stopped: impl FnMut() -> bool,
 ) -> (Cut, Stop) {
-    cut_calls_within(
-        cpu, bus, pc, acc, max_cycles, lead, calls, cuts, free, values, remap, MAX_FORKS, stopped,
+    let given = Given {
+        free,
+        values,
+        ..Given::default()
+    };
+    cut_calls_given(
+        cpu, bus, pc, acc, max_cycles, lead, calls, cuts, given, remap, stopped,
     )
 }
 
@@ -913,10 +1161,37 @@ pub fn cut_calls_within<B: Bus>(
     values: &[(u32, u8)],
     remap: Option<&Remap>,
     forks: u64,
+    stopped: impl FnMut() -> bool,
+) -> (Cut, Stop) {
+    let given = Given {
+        free,
+        values,
+        forks,
+        ..Given::default()
+    };
+    cut_calls_given(
+        cpu, bus, pc, acc, max_cycles, lead, calls, cuts, given, remap, stopped,
+    )
+}
+
+/// As [`cut_calls`], of what `given` names: the free locations and driven groups and the values
+/// each may hold. A run reading a free location of its segment, or an address of a driven
+/// group, before writing it is made again with each other value (see the module).
+#[allow(clippy::too_many_arguments)]
+pub fn cut_calls_given<B: Bus>(
+    cpu: &mut Cpu,
+    bus: &mut B,
+    pc: u16,
+    acc: u8,
+    max_cycles: u64,
+    lead: usize,
+    calls: usize,
+    cuts: &AddrSet,
+    given: Given,
+    remap: Option<&Remap>,
     mut stopped: impl FnMut() -> bool,
 ) -> (Cut, Stop) {
-    let mut t = Tracker::new(cuts, Free::new(free, values));
-    t.budget = forks.min(MAX_FORKS);
+    let mut t = Tracker::new(cuts, Free::new(given));
     let mut last = Stop::Sp;
     let entry = Entry {
         pc,
@@ -969,14 +1244,14 @@ mod tests {
     }
 
     /// Free `(segment, location)` pairs and the `(location, value)` pairs they may hold.
-    type Given<'a> = (&'a [(usize, u32)], &'a [(u32, u8)]);
+    type Free<'a> = (&'a [(usize, u32)], &'a [(u32, u8)]);
 
     /// [`cut_calls`] of [`PLAY`] on `ram`: `calls` is `(lead, calls, max_cycles)`.
     fn with(
         ram: &mut [u8; 0x10000],
         cuts: &[u16],
         calls: (usize, usize, u64),
-        free: Given,
+        free: Free,
         remap: Option<&Remap>,
     ) -> (Cut, Stop) {
         let cuts: AddrSet = cuts.iter().copied().collect();
@@ -1429,6 +1704,179 @@ mod tests {
         assert!(cut.values.contains(&(MASK, 4)) && cut.values.contains(&(MASK, 7)));
     }
 
+    /// [`cut_calls`] of [`PLAY`] on `ram` cut at [`LOOP`], `calls` calls, with `given`.
+    fn driven(ram: &mut [u8; 0x10000], calls: usize, given: Given) -> Cut {
+        let cuts: AddrSet = [LOOP].into_iter().collect();
+        let mut cpu = Cpu::new();
+        let run = cut_calls_given(
+            &mut cpu,
+            ram,
+            PLAY,
+            0,
+            1000,
+            0,
+            calls,
+            &cuts,
+            given,
+            None,
+            || false,
+        );
+        run.0
+    }
+
+    const PAIR: [u16; 2] = [MASK as u16, MASK as u16 + 1];
+
+    fn pairs(values: &[(u8, u8)]) -> Vec<(usize, Vec<u8>)> {
+        values.iter().map(|&(a, b)| (0, vec![a, b])).collect()
+    }
+
+    #[test]
+    fn a_driven_group_is_made_again_in_every_segment_with_each_tuple_at_once() {
+        let groups = [PAIR.to_vec()];
+        let tuples = pairs(&[(0, 0), (1, 7), (2, 0), (3, 0)]);
+        let given = Given {
+            driven: &groups,
+            tuples: &tuples,
+            ..Given::default()
+        };
+        let (mut a, mut b) = (shared(TOGGLE), shared(TOGGLE));
+        let (plain, _) = run(&mut a, &[LOOP], 6, 1000);
+        let cut = driven(&mut b, 6, given);
+        assert_eq!(
+            a[..],
+            b[..],
+            "memory is left as the calls' own runs leave it"
+        );
+        assert_eq!((&cut.accesses, &cut.edges), (&plain.accesses, &plain.edges));
+        assert_eq!(cut.forks, 6 * 2 * 3, "both segments, each other tuple");
+        let mut mask: Vec<u8> = cut.tuples.iter().map(|t| t.1[0]).collect();
+        mask.dedup();
+        assert_eq!(mask, [0, 1, 2, 3]);
+        assert!(
+            cut.tuples.iter().any(|t| t.1[1] == 7),
+            "both bytes set, left together"
+        );
+        let left = |seg: usize| left(&cut.segments[seg], MASK).unwrap().runs;
+        assert_eq!((left(1), left(2)), (24, 24));
+    }
+
+    #[test]
+    fn tuples_alike_on_what_the_runs_read_are_made_once() {
+        let groups = [PAIR.to_vec()];
+        let tuples = pairs(&[(0, 0), (0, 5), (0, 6), (1, 0), (1, 9)]);
+        let given = Given {
+            driven: &groups,
+            tuples: &tuples,
+            ..Given::default()
+        };
+        let cut = driven(&mut shared(TOGGLE), 4, given);
+        assert_eq!(
+            cut.forks, 12,
+            "each other value of the byte read, not each tuple"
+        );
+        let free = [(1, 0x2021)];
+        let known = [(0x2021, 2), (0x2021, 4)];
+        let given = Given {
+            free: &free,
+            values: &known,
+            ..given
+        };
+        let cut = driven(&mut shared(TOGGLE), 4, given);
+        assert_eq!(
+            cut.forks, 22,
+            "and with the free byte otherwise, each again"
+        );
+    }
+
+    #[test]
+    fn grown_tuples_are_taken_in_and_runs_made_again_are_bounded() {
+        let groups = [vec![MASK as u16]];
+        let one = [(0, vec![0])];
+        let mut given = Given {
+            driven: &groups,
+            tuples: &one,
+            ..Given::default()
+        };
+        let cut = driven(&mut shared(TOGGLE), 4, given);
+        assert_eq!(
+            cut.forks, 6,
+            "the runs that hold another value than the one given"
+        );
+        given.grow = true;
+        let cut = driven(&mut shared(TOGGLE), 4, given);
+        assert!(
+            cut.forks > 0 && cut.tuples.len() == 4,
+            "every value reached"
+        );
+        let start = [(0, vec![3])];
+        let once = Given {
+            tuples: &start,
+            ..given
+        };
+        let grown = driven(&mut shared(TOGGLE), 1, once);
+        let plain = driven(
+            &mut shared(TOGGLE),
+            1,
+            Given {
+                grow: false,
+                ..once
+            },
+        );
+        assert_eq!(grown.tuples.len(), 4, "every value reached in one call");
+        assert_eq!(
+            (plain.forks, grown.forks),
+            (2, 6),
+            "a run is made again with what its own runs leave"
+        );
+        given.forks = 3;
+        let cut = driven(&mut shared(TOGGLE), 4, given);
+        assert_eq!(cut.forks, 3);
+        assert!(
+            cut.odd.is_some_and(|o| o.fork),
+            "a run past the bound ends the run"
+        );
+    }
+
+    #[test]
+    fn tuples_alike_on_what_runs_made_from_them_read_are_made_apart() {
+        // lda $2010 / lda $2020 / beq + / lda $2011 / + rts
+        let mut ram = Box::new([0u8; 0x10000]);
+        let code = [
+            0xAD, 0x10, 0x20, 0xAD, 0x20, 0x20, 0xF0, 0x03, 0xAD, 0x11, 0x20, 0x60,
+        ];
+        ram[PLAY as usize..][..code.len()].copy_from_slice(&code);
+        let groups = [PAIR.to_vec()];
+        let tuples = pairs(&[(0, 0), (0, 5), (1, 0), (1, 5)]);
+        let free = [(0, 0x2020)];
+        let known = [(0x2020, 0), (0x2020, 1)];
+        let given = Given {
+            free: &free,
+            values: &known,
+            driven: &groups,
+            tuples: &tuples,
+            ..Given::default()
+        };
+        let cuts = AddrSet::default();
+        let mut cpu = Cpu::new();
+        let (cut, _) = cut_calls_given(
+            &mut cpu,
+            &mut *ram,
+            PLAY,
+            0,
+            1000,
+            0,
+            1,
+            &cuts,
+            given,
+            None,
+            || false,
+        );
+        assert_eq!(
+            cut.forks, 7,
+            "the second byte is read where the free one is otherwise"
+        );
+    }
+
     #[test]
     fn runs_made_again_stop_at_the_number_given() {
         let free = [(1, MASK), (1, 0x2021)];
@@ -1457,5 +1905,23 @@ mod tests {
             "the run reaching them ends the calls"
         );
         assert!(cut.calls < 4);
+    }
+
+    #[test]
+    fn no_run_is_made_again_past_the_bound_in_any_branch() {
+        let groups = [vec![MASK as u16]];
+        let tuples: Vec<(usize, Vec<u8>)> = (0..32).map(|v| (0, vec![v])).collect();
+        let free = [(1, 0x2021)];
+        let known = [(0x2021, 2), (0x2021, 4), (0x2021, 6)];
+        let given = Given {
+            free: &free,
+            values: &known,
+            driven: &groups,
+            tuples: &tuples,
+            forks: 5,
+            ..Given::default()
+        };
+        let cut = driven(&mut shared(TOGGLE), 4, given);
+        assert_eq!(cut.forks, 5);
     }
 }

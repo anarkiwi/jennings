@@ -941,6 +941,108 @@ a row per segment: its start, what it depends on, what is held and free, its sta
 cycle. `tools/cover_sites.py STATE --pc ADDR CELL...` lists and disassembles the instructions
 that load or store given cells.
 
+### Driven groups
+
+A sweep (a pulse width stepped up and down between two bounds, a frame counter) can be state
+nothing else follows: what it holds decides only its own next value, bytes put out to volatile
+registers, and branches inside its own update. Jointly with the rest it repeats only where
+both line up again, which can be many passes of a song. A *driven group* sets such state
+apart from every segment's state: it is free in every segment, its addresses together, and it
+holds any of a set of tuples of values. As free locations do, it rests on determinism alone.
+
+```python
+cert = V.certify(ram, play, 2_000_000, driven=True)  # a Segmented with driven groups if shorter
+cert.driven, cert.tuples  # groups of addresses, and per group its tuples
+```
+
+**The rule.** A `Segmented` may name `driven` groups (disjoint, of memory addresses, none
+also free) with `tuples`, per group the tuples of values its addresses may hold, in the
+group's order. `cut` and `examine` take them:
+
+- a driven address is in no segment's state, whoever stores it: `classify` counts it free
+  for every segment whose feed has it, before it asks who else stores it;
+- a run that reads an address of a group before writing it is made again from its entry
+  state with the group holding each of its tuples, every address of the group set at once,
+  at the first read of the group in that run; with the free locations and the other groups
+  those runs read, as for free locations;
+- where a call's run or a run made again ends, and at the entry of call `lead`, each group
+  holds one of its tuples (`values`);
+- no run made again leaves a location of a segment's state otherwise than the call's own
+  run did, ends elsewhere, or makes an access or takes an edge no call does (`autonomy`,
+  `segments`, `accesses`, `edges`), as for free locations.
+
+`verify` runs `examine` with the certificate's groups and tuples and nothing else of how they
+were chosen; `_mismatch` refuses as `input` groups that overlap, are empty, are free too, or
+whose tuples are not a byte per address. `Verdict` is as for any `Segmented`.
+
+**Why it holds.** The argument of [certificates by segments](#certificates-by-segments) goes
+through with one change: where it says a free location holds one of its `values`, a group
+holds one of its tuples. Every seen run leaves each group at one of its tuples (the check at
+run ends covers the call's runs and every run made again), and each group held one at the
+entry of call `lead`, so by induction each holds one at the start of every later run. A
+driven address is in no state, so `x(k + 1)` is a function of `x(k)` whatever the groups
+hold: every run made again leaves state locations as the call's own run did. A later run `R`
+of segment `j` starts with the state, held locations and constants the run `R'` of call `k'`
+started with, and each group at one of its tuples; the runs made again from `R'`'s entry set
+each group it reads to each of its tuples where it first reads it, so one of them reads what
+`R` reads and is `R`. So `R` is a seen run and makes only seen accesses and edges.
+
+The three things that make a sweep self-driven are the three checks:
+
+1. *nothing else depends on it*: runs made again with every tuple leave every state
+   location as the call's run did and make no access or edge the calls do not. Nothing about
+   how the group's value is used is assumed: an address it indexes is accepted where every
+   address the runs made again take is one some call takes (the accesses check), and refused
+   otherwise; a value it gives another state cell is refused (`autonomy`);
+2. *its next value is a function of itself and the rest*: determinism, not checked;
+3. *every value it can hold has been run*: the tuples are closed under every run made again
+   from every seen entry, which is more than the values it reaches in the song's order. It
+   is what lets the calls stop after one cycle of the rest: no pass of the song is stepped
+   through to see where the sweep goes next.
+
+A repeat of the group's values at the starts of the rest's period would instead need the
+calls to run until the whole state repeats: the joint route. Closure under runs made again
+from any seen entry is an over-approximation of what the group reaches; a group whose closure
+takes many values is sound but costs many runs made again, and the proposer gives it up.
+
+**Jointly or per address.** A group's tuples are over its addresses jointly: a run made again
+sets all of them at once, and the values check is on tuples, so a carry from a low byte into a
+high one, or a direction flag beside the value it turns, is followed exactly. A group of one
+address is the per-address form; several of them are explored in product (each read of each
+branches on its values), which covers every combination and is equally sound, but makes more
+runs again where the joint tuples are far fewer than the product.
+
+**Runs made again.** A run reading `g` groups is made again up to `prod(|tuples|) - 1` times;
+tuples that agree on every address of the group that the run, and every run made from it
+later in the run, read before writing are one run and are made once. `Trace.forks` counts
+them; `examine` refuses where they reach `MAX_FORKS` (`replay`). The calls are cut and run in
+parts, one per CPU from where a plain replay gets, and the parts' results joined, as one run
+of them gives (`tests/test_driven.py` holds the two equal).
+
+**Choosing groups.** `driven.propose` (and `certificate.by_driven`) is a heuristic; `examine`
+alone says what holds. From the components, the sinks of `deps` among persistent memory are
+the candidate units (each set of mutually dependent addresses no other persistent location
+depends on); set apart together, the rest of persistent memory must repeat sooner than all of
+it, and then each unit whose setting apart does not shorten that is put back. Each unit is
+tried alone over the first `learn` calls, as one group and as one group per address, its
+tuples grown by the runs made again (`grow`: a tuple first seen where a run ends is taken
+among the group's tuples from then on, and a run is made again until its runs find none new);
+the cheaper is kept, a unit whose runs made again leave state otherwise is put back, and so is
+one that alone would pass `MAX_FORKS` over the calls (each way is given that share of it,
+`cut(forks=)`, and a group at most that many tuples per call), and then the costliest while
+the groups together would. The tuples are
+then grown over all the calls until a run of them finds none new, which is the run `examine`
+checks; where runs made again make an access or edge the calls do not, the calls are doubled.
+
+`certify(..., driven=True)` looks for driven groups after the routes before it, only where
+those need `16 * CHUNK` calls or more, and returns the driven certificate only where it has
+fewer calls. It is not the default: the runs made again cost more than the calls they save
+(each call of a driven certificate is run again once per other tuple its groups read), so a
+shorter certificate is had for more time than the joint route takes. `tools/cover_verify.py
+--driven` certifies so and prints the groups a certificate drives; `tools/cover_compare.py`
+certifies both ways and by segments alone and compares their claims.
+`python tools/break_check.py tools/breaks/driven.toml` breaks each check above on purpose.
+
 ### Counters and state nothing follows
 
 `jennings.coverage.counters` reads two things off the flows of a routine's instructions, not off
