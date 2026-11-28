@@ -1,0 +1,175 @@
+# Deliberate breaks of the check of loads of inputs in `crates/jennings-core/src/inputs.rs`,
+# `jennings/coverage/inputs.py` and `certificate.py`, each caught by its tests:
+# `python tools/break_check.py tools/breaks/inputs.toml` from the repository root, with the
+# extension built (the breaks of Python are tested against it as built).
+
+command = "cargo test --release -p jennings-core --lib inputs"
+
+[[break]]
+name = "a run made again may go elsewhere"
+file = "crates/jennings-core/src/inputs.rs"
+old = "            if c.pc != w.pcs[j] {"
+new = "            if false {"
+
+[[break]]
+name = "a run made again may make other accesses"
+file = "crates/jennings-core/src/inputs.rs"
+old = "        if rec.accs != w.accs(j) {"
+new = "        if false {"
+
+[[break]]
+name = "a run made again need not settle"
+file = "crates/jennings-core/src/inputs.rs"
+old = "        if same(&c, theirs, dead) && s.diff.iter().all(|&a| setup.loose(a)) {"
+new = "        if true {"
+
+[[break]]
+name = "a run made again settles with memory otherwise"
+file = "crates/jennings-core/src/inputs.rs"
+old = "        if same(&c, &w.after[j], 0) && s.diff.iter().all(|&a| setup.loose(a)) {"
+new = "        if same(&c, &w.after[j], 0) {"
+
+[[break]]
+name = "a run made again settles with registers otherwise"
+file = "crates/jennings-core/src/inputs.rs"
+old = "        if same(&c, &w.after[j], 0) && s.diff.iter().all(|&a| setup.loose(a)) {"
+new = "        if same(&c, &w.after[j], 0xFFFF) && s.diff.iter().all(|&a| setup.loose(a)) {"
+
+[[break]]
+name = "every register is of no state where a window ends"
+file = "crates/jennings-core/src/inputs.rs"
+old = "                writes & !reads"
+new = "                writes | reads | 0xFFFF"
+
+[[break]]
+name = "a window does not end at the next read"
+file = "crates/jennings-core/src/inputs.rs"
+old = "        if j > 0 && (rec.loads > 0 || rec.other.is_some()) {"
+new = "        if false {"
+
+[[break]]
+name = "a window does not end at an arrival"
+file = "crates/jennings-core/src/inputs.rs"
+old = """            if ctx.cut && setup.cuts.contains(cpu.pc) {
+                kind = ARRIVE;"""
+new = """            if false {
+                kind = ARRIVE;"""
+
+[[break]]
+name = "an input read as code is not told"
+file = "crates/jennings-core/src/inputs.rs"
+old = """        self.reads.push((addr, v));
+        if self.inputs.contains(addr) {
+            self.other = Some(addr);
+        }"""
+new = """        self.reads.push((addr, v));"""
+
+[[break]]
+name = "an input read by a vector is not told"
+file = "crates/jennings-core/src/inputs.rs"
+old = """            if self.inputs.contains(at) {
+                self.other = Some(at);
+            }"""
+new = """            let _ = at;"""
+
+[[break]]
+name = "where a read's value is left in a volatile address is not told"
+file = "crates/jennings-core/src/inputs.rs"
+old = "            .filter(|&a| !setup.inputs.contains(a))"
+new = "            .filter(|_| false)"
+
+[[break]]
+name = "the bound on runs made again is not kept"
+file = "crates/jennings-core/src/inputs.rs"
+old = "        if found.forks >= setup.budget {"
+new = "        if false {"
+
+[[break]]
+name = "the registers a window starts with are not of its key"
+file = "crates/jennings-core/src/inputs.rs"
+old = "    let mut k = regs(start).to_vec();"
+new = "    let mut k = Vec::new();"
+
+[[break]]
+name = "the bytes a window reads are not of its key"
+file = "crates/jennings-core/src/inputs.rs"
+old = """                k.extend_from_slice(&a.to_le_bytes());
+                k.push(v);"""
+new = """                let _ = v;"""
+
+[[break]]
+name = "the reads of inputs are not checked by the joint route"
+file = "jennings/coverage/certificate.py"
+old = "    if cert.inputs and (I.loads_of(acc, cert.inputs).size or I.tainted(got, cert.inputs)):"
+new = "    if False:"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_inputs.py"
+
+[[break]]
+name = "the reads of inputs are not checked by segments"
+file = "jennings/coverage/certificate.py"
+old = "    if not failure and cert.inputs and (trace.fed or I.loads_of(acc, cert.inputs).size):"
+new = "    if False:"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_inputs.py"
+
+[[break]]
+name = "a volatile load is not assumed"
+file = "jennings/coverage/certificate.py"
+old = "    loads = np.union1d(np.asarray(assumed, np.int64), I.loads_of(acc, _volatile(cert.exclude)))"
+new = "    loads = np.asarray(assumed, np.int64)"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_inputs.py"
+
+[[break]]
+name = "the inputs are not checked to be the certificate's"
+file = "jennings/coverage/certificate.py"
+old = "    if inputs is not None and _spans(inputs) != tuple(cert.inputs):"
+new = "    if False:"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_inputs.py"
+
+[[break]]
+name = "a load of an input may be among the accesses"
+file = "jennings/coverage/certificate.py"
+old = "    if I.split(cert.accesses, cert.inputs)[1]:"
+new = "    if False:"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_inputs.py"
+
+[[break]]
+name = "a read may be of another address"
+file = "jennings/coverage/certificate.py"
+old = "    if any(not C.excluded([a], cert.inputs)[0] for _, a in cert.reads):"
+new = "    if False:"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_inputs.py"
+
+[[break]]
+name = "a read left in a loaded volatile address is not dependent"
+file = "jennings/coverage/inputs.py"
+old = "        if at.size and (pc, address) not in out:"
+new = "        if False:"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_inputs.py"
+
+[[break]]
+name = "a read in a segment made again is not dependent"
+file = "jennings/coverage/inputs.py"
+old = "        if seg in again and (pc, address) not in out:"
+new = "        if False:"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_inputs.py"
+
+[[break]]
+name = "the segments made again are not told"
+file = "jennings/coverage/certificate.py"
+old = "        again = {seg for seg, runs in enumerate(trace.runs) if runs > trace.calls}"
+new = "        again = set()"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_inputs.py"
+
+[[break]]
+name = "an input stays a segment's feed"
+file = "jennings/coverage/segments.py"
+old = "    return replace(trace, feed=trace.feed[~at], inputs=inputs, fed=fed)"
+new = "    return replace(trace, inputs=inputs, fed=fed)"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_inputs.py"
+
+[[break]]
+name = "a dependent site of a later part is taken over an earlier one"
+file = "jennings/coverage/inputs.py"
+old = "            if (d.pc, d.address) not in first or d.call < first[(d.pc, d.address)].call:"
+new = "            if True:"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_inputs.py"

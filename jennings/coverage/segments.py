@@ -7,7 +7,7 @@ values held and dependences, :func:`examine` checks that the states repeat and
 
 import os
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import chain
 
 import numpy as np
@@ -78,6 +78,8 @@ class Trace:
             ascending.
         differs: ``(segment, free, location)``: a run of the segment made again, the free
             location last given another value, left the location otherwise than the call's.
+        inputs: the ``(lo, hi)`` input ranges the calls ran with: no feed is of one.
+        fed: the input addresses some run read before writing, left out of ``feed``.
     """
 
     lead: int
@@ -98,6 +100,8 @@ class Trace:
     values: dict
     differs: tuple
     tuples: tuple = ()
+    inputs: tuple = ()
+    fed: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -280,6 +284,7 @@ def cut(
     grow=False,
     jobs=None,
     forks=0,
+    inputs=(),
 ):
     """The :class:`Trace` of ``calls`` calls of ``pc`` with ``A = acc`` from ``state`` (see
     :func:`~jennings.coverage.components.machine`): the first ``lead`` whole, each of the
@@ -290,7 +295,8 @@ def cut(
     values}``), one reading an address of a ``driven`` group with each of its ``tuples``
     (per group, tuples of values; with ``grow`` those first seen where a run ends too), and so
     on for what those runs read, each part at most ``forks`` of them (0: :data:`MAX_FORKS`).
-    The cut calls run in ``jobs`` parts (default: per CPU), each from where a replay gets."""
+    The cut calls run in ``jobs`` parts (default: per CPU), each from where a replay gets;
+    no feed is of the ``(lo, hi)`` ranges ``inputs``."""
     if not 0 <= lead <= calls:
         raise ValueError("the leading calls are among the calls")
     known = [(loc, v) for loc, vals in sorted((values or {}).items()) for v in vals]
@@ -327,7 +333,17 @@ def cut(
     with ThreadPoolExecutor(jobs) as pool:
         parts = list(pool.map(part, range(jobs)))
     wanted = [bounds[k + 1] - bounds[k] for k in range(jobs)]
-    return _traced(_merge(parts, [lead + b for b in bounds], wanted), lead, len(groups))
+    trace = _traced(_merge(parts, [lead + b for b in bounds], wanted), lead, len(groups))
+    return _unfed(trace, tuple(inputs))
+
+
+def _unfed(trace, inputs):
+    """``trace`` with no feed of the ranges ``inputs``: those it read go to ``fed``."""
+    if not inputs:
+        return trace
+    at = C.excluded(trace.feed[:, 1], inputs)
+    fed = tuple(np.unique(trace.feed[at, 1]).tolist())
+    return replace(trace, feed=trace.feed[~at], inputs=inputs, fed=fed)
 
 
 def _traced(got, lead, groups):
@@ -436,15 +452,16 @@ def _describe(trace, seg):
 
 
 def _volatile(trace, volatile):
-    """The addresses of ``volatile`` the segments load; raises :class:`Refused` where one
-    reads such an address before writing it."""
+    """The addresses of ``volatile`` the segments load, inputs aside; raises :class:`Refused`
+    where one reads such an address before writing it."""
     at = C.excluded(trace.feed[:, 1], volatile)
     if at.any():
         seg, loc, _ = trace.feed[at][0].tolist()
         how = "%s reads volatile %s before writing it"
         raise Refused("volatile", how % (_describe(trace, seg), C.location(loc)))
     loads = trace.accesses[trace.accesses >> 16 & 1 == 0] & 0xFFFF
-    return tuple(np.unique(loads[C.excluded(loads, volatile)]).tolist())
+    loads = loads[C.excluded(loads, volatile) & ~C.excluded(loads, trace.inputs)]
+    return tuple(np.unique(loads).tolist())
 
 
 def _replayed(trace, calls, max_cycles):
@@ -519,10 +536,11 @@ def examine(
     max_cycles=C.MAX_CYCLES,
     remap=None,
     volatile=(),
+    inputs=(),
 ):
     """The :class:`Found` of ``calls`` calls of ``pc`` from ``state``, all but the first
-    ``lead`` cut at ``cuts`` with ``free``, ``values``, ``driven`` and ``tuples`` as
-    :func:`cut` takes them, no segment reading an address of ``volatile`` (``(lo, hi)``
+    ``lead`` cut at ``cuts`` with ``free``, ``values``, ``driven``, ``tuples`` and ``inputs``
+    as :func:`cut` takes them, no segment reading an address of ``volatile`` (``(lo, hi)``
     pairs) before writing it.
 
     Raises:
@@ -535,7 +553,7 @@ def examine(
     """
     kw = {"acc": acc, "max_cycles": max_cycles, "remap": remap}
     more = {"free": free, "values": values, "driven": driven, "tuples": tuples}
-    trace = cut(state, pc, calls, cuts, lead=lead, **more, **kw)
+    trace = cut(state, pc, calls, cuts, lead=lead, inputs=inputs, **more, **kw)
     _replayed(trace, calls, max_cycles)
     parts = classify(trace, free, driven)
     return _examined(state, pc, trace, parts, (values or {}, volatile, (driven, tuples)), kw)
@@ -662,6 +680,7 @@ def propose(
     volatile=(),
     learn=C.CHUNK,
     afford=None,
+    inputs=(),
 ):
     """``(cuts, free, values, found)``: cuts and free locations under which every segment's
     state repeats within ``limit`` calls of ``pc`` from ``state``, with their closed
@@ -670,7 +689,7 @@ def propose(
     The cuts are chosen among :func:`candidates` of the later half of ``learn`` calls, which
     double to ``limit``, their first half left whole; then fewer are left whole. Given
     ``afford``, the calls cut and made again until every state repeats are held to it, as
-    :class:`Spent` takes it.
+    :class:`Spent` takes it. No feed is of the ``(lo, hi)`` ranges ``inputs``.
 
     Raises:
         Refused: what the cuts chosen met, where none is found, or what ``afford`` raised.
@@ -684,7 +703,16 @@ def propose(
         while True:
             forks = spent.left(calls)
             trace = cut(
-                state, pc, calls, cuts, lead=lead, free=free, values=values, forks=forks, **kw
+                state,
+                pc,
+                calls,
+                cuts,
+                lead=lead,
+                free=free,
+                values=values,
+                forks=forks,
+                inputs=inputs,
+                **kw,
             )
             spent.calls += trace.forks
             if not forks or trace.forks < forks:

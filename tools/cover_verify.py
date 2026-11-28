@@ -31,10 +31,12 @@ def _row(path, args):
     with open(path, "rb") as f:
         state = f.read()
     exclude = args.exclude or (STACK, IO)
+    inputs = V.VOICE3 if args.inputs else ()
     if args.segments:
-        (cert, _), took = _timed(V.by_segments, state, args.pc, args.limit, exclude=exclude)
+        kw = {"exclude": exclude, "inputs": inputs}
+        (cert, _), took = _timed(V.by_segments, state, args.pc, args.limit, **kw)
     else:
-        kw = {"exclude": exclude, "driven": args.driven}
+        kw = {"exclude": exclude, "driven": args.driven, "inputs": inputs}
         cert, took = _timed(V.certify, state, args.pc, args.limit, **kw)
     if isinstance(cert, V.Open):
         unrepeated = ["+".join("%04X" % c for c in cells) for cells in cert.unrepeated]
@@ -72,6 +74,7 @@ def main(argv=None):
     ap.add_argument("--save", action="store_true", help="write STATE.cert.json")
     ap.add_argument("--segments", action="store_true", help="certify by segments only")
     ap.add_argument("--driven", action="store_true", help="certify with driven groups too")
+    ap.add_argument("--inputs", action="store_true", help="the SID's voice 3 readback as inputs")
     args = ap.parse_args(argv)
     args.taint = args.taint or ["calls"]
     head = ["state", "calls", "certify s"]
