@@ -62,49 +62,49 @@ name = "a driven address its own segment alone stores is state"
 file = "jennings/coverage/segments.py"
 old = "        if loc in driven:"
 new = "        if loc in driven and len(by) > 1:"
-command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_driven.py"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_driven.py tests/test_certificate_helpers.py"
 
 [[break]]
 name = "a group may hold a tuple it is not given"
 file = "jennings/coverage/segments.py"
 old = "    for cells, held, known in zip(*driven, trace.tuples):"
 new = "    for cells, held, known in zip(*driven, ()):"
-command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_driven.py"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_driven.py tests/test_certificate_helpers.py"
 
 [[break]]
 name = "the verifier drops the groups"
 file = "jennings/coverage/certificate.py"
 old = "            driven=cert.driven,"
 new = "            driven=(),"
-command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_driven.py"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_driven.py tests/test_certificate_helpers.py"
 
 [[break]]
 name = "a driven address may be free too"
 file = "jennings/coverage/certificate.py"
 old = "    if set(cells) & {loc for _, loc in cert.free}:"
 new = "    if not cells:"
-command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_driven.py"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_driven.py tests/test_certificate_helpers.py"
 
 [[break]]
 name = "a run made again that leaves state otherwise does not set its group back"
 file = "jennings/coverage/driven.py"
 old = "    return {group[free] for _, free, loc in trace.differs if loc in state and free in group}"
 new = "    return set()"
-command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_driven.py"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_driven.py tests/test_certificate_helpers.py"
 
 [[break]]
 name = "parts join their arrivals as the first part's"
 file = "jennings/coverage/segments.py"
 old = "        arrivals = np.intersect1d(arrivals, u[\"arrivals\"])"
 new = "        arrivals = np.union1d(arrivals, u[\"arrivals\"])"
-command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_driven.py"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_driven.py tests/test_certificate_helpers.py"
 
 [[break]]
 name = "parts join a varying value as alike"
 file = "jennings/coverage/segments.py"
 old = "    alike = np.minimum.reduceat(keys, start) == np.maximum.reduceat(keys, start)"
 new = "    alike = np.ones(len(start), bool)"
-command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_driven.py"
+command = "python -m pytest -c pyproject.toml --rootdir=. -q -x -n 8 tests/test_driven.py tests/test_certificate_helpers.py"
 
 [[break]]
 name = "a run is made again after the bound in another branch"

@@ -202,11 +202,13 @@ def _part(calls, starts=(0x1000, 0x1010), stop="sp", odd=None, **kw):
 def test_parts_of_calls_join_as_one_run_of_them():
     a = _part(3, values={(5, 3)}, tuples={(0, b"\x01")})
     b = _part(4, feed=np.array([5 << 9 | 4], np.int64), accesses=np.array([1, 3], np.int64))
+    a["arrivals"] = np.array([0x1010 << 32 | 2, 0x1020 << 32 | 1], np.int64)
     got = S._merge([a, b], [0, 3], [3, 4])
     assert (got["calls"], got["forks"], got["runs"].tolist()) == (7, 2, [7, 7])
     assert got["feed"].tolist() == [5 << 9 | 1 << 8], "a value the parts differ on varies"
     assert got["stores"].tolist() == [6 << 9 | 1] and got["stored"].tolist() == [7]
     assert got["accesses"].tolist() == [1, 3] and got["values"] == {(5, 3)}
+    assert got["arrivals"].tolist() == [0x1010 << 32 | 2], "what every part's calls arrive at"
     assert S._merge([a], [0], [3]) == a
     short = S._merge([_part(2), b], [0, 3], [3, 4])
     assert short["calls"] == 2, "a part after one cut short is dropped"
