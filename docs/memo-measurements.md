@@ -129,3 +129,29 @@ Named tunes, against the memo over the whole state with a limit of 4,000,000 cal
 
 Monty on the Run takes the kept route when following is unbounded, needing 1,621,841 situations
 run, more than `kept.RUNS`.
+
+### Units followed by the native core
+
+The same gate with each unit followed natively on a thread of its own, and `kept.RUNS` at 2^22:
+
+| sample | same | wrong | reference open | reference volatile | memo-first | fed | kept | fallback |
+|---|---|---|---|---|---|---|---|---|
+| 10,000, seed 20261129 | 8,806 | 0 | 311 | 883 | 9,298 | 148 | 188 | 366 |
+| 2,000, seed 7 | 1,744 | 0 | 76 | 179 (and 1 jam) | 1,836 | 36 | 31 | 97 |
+
+Of the 311 tunes the memo leaves open on the 10,000-tune sample, 38 are proven by the fed route
+and 76 by the kept route; of the 76 on the second sample, 7 and 18.
+
+| route | memo ends | tunes | flow | memo |
+|---|---|---|---|---|
+| memo-first | closed | 8,415 | 386.3 | 385.0 |
+| memo-first | volatile | 883 | 6.1 | 6.1 |
+| fed | closed | 110 | 150.0 | 179.7 |
+| fed | open | 38 | 51.0 | 190.5 |
+| kept | closed | 112 | 430.8 | 160.1 |
+| kept | open | 76 | 374.1 | 426.4 |
+| fallback | closed | 169 | 586.8 | 292.7 |
+| fallback | open | 197 | 3,078.5 | 1,277.2 |
+
+All three named tunes take the kept route: Commando in 0.9 s, Monty on the Run in 5.8 s
+(1,621,841 situations run) and Y2K-Ending in 1.1 s. The sets of each equal the memo's.
