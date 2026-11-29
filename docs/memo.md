@@ -294,8 +294,12 @@ which is `memo.state_cells`. `stats["route"]` names the route each result took:
   within the calls learned from (`learn`, 2^18). The result is the events of the calls before
   that repeat; `states` is 0.
 - `kept`: where the fed cells do not repeat, the sink groups among them are left out (below).
+- `fed-far`: where neither repeats within the calls learned, the memo over the fed cells alone
+  (`cells`), to their first repeat within `limit` calls; the calls are learned again up to that
+  repeat, and the memo run again over the fed cells those calls give, until no call before the
+  repeat adds one. The result is the events of the calls before it; `states` is 0.
 - `fallback`: the memo over the whole state, where a call fails, loads a volatile address or
-  neither the fed nor the kept route completes.
+  none of the fed, kept and fed-far routes completes.
 
 Why a `fed` result is the whole orbit's. In every call stepped, the path taken and the
 addresses accessed depend only on the fed cells, since nothing else taints a branch or an
@@ -303,6 +307,14 @@ address. The fed cells' next values depend only on the fed cells, since the set 
 depend on. A call is therefore a function of the fed cells' entry state, and so is their next
 state. When that state repeats, every later call repeats an earlier one, and the calls
 stepped hold every event there is.
+
+A `fed-far` result is exact for the same reason. The memo over `cells` ends at the first entry
+whose cells equal an earlier entry's, byte for byte, so the fed cells' first repeat is at the
+calls it counts. Every call before it has been learned from, since the calls are learned again
+up to it, and the fed cells are those of that learning: the argument above holds of every call
+up to the repeat, whatever the cells outside them hold. Cells outside the fed cells taint no
+address and no branch, and no fed cell's next value, so they are left out of the repeat; a
+counter nothing branches on, or the stack bytes a voice loop pushes, no longer keeps it open.
 
 What it rests on is the taint tracker being complete: a flow it misses is a dependence the
 proof does not see. A path not taken needs no flow of its own, since a location that could send

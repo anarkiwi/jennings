@@ -92,14 +92,49 @@ def _fed(mpu, pc, acc, max_cycles, calls, volatile):
             return None if got is None else (got[0], got[1], {"route": "kept", **got[2]})
     except RuntimeError:
         return None
-    run = C.Calls(state, pc, **kw).run(found[1])
-    accesses = _orbit_keys(run.seen("accesses", found[1])[0], volatile)
+    return _events(
+        state, pc, kw, volatile, found[1], {"route": "fed", "learned": calls}, comps, found[0]
+    )
+
+
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def _events(state, pc, kw, volatile, calls, stats, comps, tail):
+    """``(accesses, edges, stats)`` of the first ``calls`` calls of ``pc`` from ``state``,
+    the fed cells of ``comps`` repeating first at entry ``calls`` (``tail`` the earlier
+    one, None where unknown); None where a call loads ``volatile`` memory."""
+    C = importlib.import_module("jennings.coverage.components")
+    run = C.Calls(state, pc, **kw).run(calls)
+    accesses = _orbit_keys(run.seen("accesses", calls)[0], volatile)
     if accesses is None:
         return None
-    edges = importlib.import_module("numpy").sort(run.seen("edges", found[1])[0])
-    stats = {"route": "fed", "learned": calls, "persistent": len(comps.persistent)}
-    stats.update(fed=len(cells), tail=found[0], period=found[1] - found[0])
+    edges = importlib.import_module("numpy").sort(run.seen("edges", calls)[0])
+    stats = {**stats, "persistent": len(comps.persistent), "fed": len(comps.feed)}
+    if tail is not None:
+        stats.update(tail=tail, period=calls - tail)
     return accesses, edges, stats
+
+
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def _far(mpu, pc, acc, max_cycles, limit, learned, volatile):
+    """:func:`_fed` past the calls learned: the memo over the fed cells alone to their first
+    repeat within ``limit`` calls, learned again over the calls to it until no call before
+    the repeat adds a fed cell; None where they do not repeat."""
+    C = importlib.import_module("jennings.coverage.components")
+    state, kw = C.machine(mpu), {"acc": acc, "max_cycles": max_cycles}
+    try:
+        comps = C.learn(state, pc, learned, exclude=tuple(volatile), **kw)
+        while True:
+            cells = sorted(comps.feed)
+            got = orbit(C.machine(mpu), pc, acc, max_cycles, limit, cells=cells, volatile=volatile)
+            if got[0] != "closed":
+                return None
+            if got[1] <= learned:
+                stats = {"route": "fed-far", "learned": learned, "memo": got[4]["calls"]}
+                return _events(state, pc, kw, volatile, got[1], stats, comps, None)
+            learned = got[1]
+            comps = C.learn(state, pc, learned, exclude=tuple(volatile), **kw)
+    except RuntimeError:
+        return None
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
@@ -117,7 +152,10 @@ def flow(mpu, pc, acc, max_cycles, limit, quick=QUICK, learn=QUICK, **state):
     if first[0] != "open" or limit <= quick:
         return (*first[:4], {"route": "memo-first", **first[4]})
     volatile = [range(lo, hi) for lo, hi in _spans(state.get("volatile", ()))]
-    fed = _fed(mpu, pc, acc, max_cycles, min(limit, max(learn, FIRST)), volatile)
+    learned = min(limit, max(learn, FIRST))
+    fed = _fed(mpu, pc, acc, max_cycles, learned, volatile)
+    if fed is None and limit > learned:
+        fed = _far(mpu, pc, acc, max_cycles, limit, learned, volatile)
     if fed is not None:
         return "closed", 0, fed[0], fed[1], fed[2]
     got = orbit(mpu, pc, acc, max_cycles, limit, **state)
