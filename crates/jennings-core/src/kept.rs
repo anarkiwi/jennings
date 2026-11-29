@@ -2,6 +2,7 @@
 //! transitions tabled from the stepped calls, and a situation the table lacks run as the
 //! call at its phase of the cycle with the unit's cells set.
 
+use std::hash::Hasher;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::access::Accesses;
@@ -9,7 +10,7 @@ use crate::bus::Bus;
 use crate::cpu::Cpu;
 use crate::memo::{memo_calls, Calls, Grain};
 use crate::run::{run_to_rts, AddrSet, Stop, Trace};
-use crate::taint::{FxMap, FxSet, REG};
+use crate::taint::{Fx, FxMap, FxSet, REG};
 
 /// The stepped calls: `rows` (`width` bytes each) of the cells at each call's entry, the kept
 /// cells being the first `kept` columns and repeating first at `tail + period`.
@@ -358,6 +359,45 @@ pub fn follow(
     got
 }
 
+/// Values by byte strings, bucketed by a mixed hash of the bytes so that keys differing in any
+/// byte spread over the buckets.
+struct Table<V>(FxMap<u64, Bucket<V>>);
+
+/// The keys of a [`Table`] whose hashes are one, with their values.
+type Bucket<V> = Vec<(Box<[u8]>, V)>;
+
+impl<V> Table<V> {
+    fn new() -> Self {
+        Table(FxMap::default())
+    }
+
+    fn hash(key: &[u8]) -> u64 {
+        let mut h = Fx(key.len() as u64);
+        h.write(key);
+        let z = (h.0 ^ h.0 >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let z = (z ^ z >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ z >> 31
+    }
+
+    fn get(&self, key: &[u8]) -> Option<&V> {
+        let bucket = self.0.get(&Self::hash(key))?;
+        bucket.iter().find(|(k, _)| **k == *key).map(|(_, v)| v)
+    }
+
+    /// The value at `key`, `value()` put there first where there is none.
+    fn get_or_insert(&mut self, key: &[u8], value: impl FnOnce() -> V) -> &V {
+        let bucket = self.0.entry(Self::hash(key)).or_default();
+        let at = match bucket.iter().position(|(k, _)| **k == *key) {
+            Some(at) => at,
+            None => {
+                bucket.push((key.into(), value()));
+                bucket.len() - 1
+            }
+        };
+        &bucket[at].1
+    }
+}
+
 fn follow_by(
     cycle: &Cycle,
     unit: &Unit,
@@ -368,13 +408,13 @@ fn follow_by(
 ) -> Followed {
     let mut got = Followed::default();
     let n = cycle.len();
-    let mut ids: FxMap<Vec<u8>, u32> = FxMap::default();
+    let (mut ids, mut count) = (Table::new(), 0u32);
     let ctx: Vec<[u8; 4]> = (0..n)
         .map(|t| {
-            let fresh = ids.len() as u32;
-            let id = *ids
-                .entry(pick(cycle.row(t), &unit.context))
-                .or_insert(fresh);
+            let id = *ids.get_or_insert(&pick(cycle.row(t), &unit.context), || {
+                count += 1;
+                count
+            });
             id.to_le_bytes()
         })
         .collect();
@@ -383,22 +423,24 @@ fn follow_by(
         key.extend_from_slice(&ctx[t]);
         key.extend_from_slice(own);
     };
-    let (mut table, mut key): (FxMap<Vec<u8>, Vec<u8>>, Vec<u8>) = Default::default();
+    let (mut table, mut key) = (Table::new(), Vec::new());
     for t in 0..n - 1 {
         keyed(&mut key, t, &pick(cycle.row(t), &unit.own));
-        if !table.contains_key(&key) {
-            table.insert(key.clone(), pick(cycle.row(t + 1), &unit.own));
-        }
+        table.get_or_insert(&key, || pick(cycle.row(t + 1), &unit.own));
     }
     let end = cycle.tail + cycle.period;
     let mut own = pick(cycle.row(end), &unit.own);
-    let mut aligned: FxSet<Vec<u8>> = FxSet::default();
+    let mut aligned = Table::new();
     let mut t = end;
     while got.steps < chain {
         let p = cycle.phase(t);
-        if p == cycle.tail && !aligned.insert(own.clone()) {
-            got.repeated = true;
-            return got;
+        if p == cycle.tail {
+            let mut fresh = false;
+            aligned.get_or_insert(&own, || fresh = true);
+            if !fresh {
+                got.repeated = true;
+                return got;
+            }
         }
         keyed(&mut key, p, &own);
         match table.get(&key) {
@@ -412,7 +454,7 @@ fn follow_by(
                 match machine.run(cycle.row(p), &unit.own, &own, kept, &mut got) {
                     Some((next, true)) => {
                         own.copy_from_slice(&next);
-                        table.insert(key.clone(), next);
+                        table.get_or_insert(&key, || next);
                     }
                     _ => return got,
                 }
@@ -443,4 +485,31 @@ pub fn follow_all(
             .map(|h| h.join().expect("a unit's thread panicked"))
             .collect()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_table_holds_the_first_value_of_each_key_however_alike_the_keys() {
+        let mut t = Table::new();
+        let keys: Vec<Vec<u8>> = (0..=255u8)
+            .flat_map(|a| [vec![1, 2, 3, 4, a], vec![a, 2, 3, 4, 5], vec![a]])
+            .collect();
+        for (i, k) in keys.iter().enumerate() {
+            assert_eq!(
+                *t.get_or_insert(k, || i),
+                keys.iter().position(|x| x == k).unwrap()
+            );
+        }
+        for (i, k) in keys.iter().enumerate() {
+            assert_eq!(
+                *t.get_or_insert(k, || usize::MAX),
+                keys.iter().position(|x| x == k).unwrap()
+            );
+            assert!(t.get(k).is_some_and(|&v| v <= i));
+        }
+        assert!(t.get(&[9, 9, 9, 9, 9, 9]).is_none() && t.get(&[]).is_none());
+    }
 }
