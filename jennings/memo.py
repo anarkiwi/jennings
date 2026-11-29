@@ -36,3 +36,15 @@ def orbit(mpu, pc, acc, max_cycles, limit, grain="split", fibre=None, **state):
         fibre = list(_loose(mpu, pc, acc=acc, max_cycles=max_cycles, remap=state.get("remap")))
     *found, stats = core.memo_orbit(pc, acc, max_cycles, limit, fibre=fibre, **state)
     return found[0], found[1], memoryview(found[2]).cast("Q"), memoryview(found[3]).cast("Q"), stats
+
+
+def mask(mpu, pc, acc, max_cycles, limit, **state):
+    """``(end, states, accesses, edges, stats)`` of calls of ``pc`` on the native ``mpu``.
+
+    ``accesses`` and ``edges``, ascending uint64 arrays, are those of ``mpu.orbit`` with the
+    same ``state`` (its ``keep`` and ``volatile``); ``states`` is 0 where the whole repeat is
+    not found (``docs/memo.md``). The arrays need numpy.
+    """
+    np = importlib.import_module("numpy")
+    end, states, accesses, edges, stats = mpu._core.mask_orbit(pc, acc, max_cycles, limit, **state)
+    return end, states, np.frombuffer(accesses, "<u8"), np.frombuffer(edges, "<u8"), stats
