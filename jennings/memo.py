@@ -36,3 +36,104 @@ def orbit(mpu, pc, acc, max_cycles, limit, grain="split", fibre=None, **state):
         fibre = list(_loose(mpu, pc, acc=acc, max_cycles=max_cycles, remap=state.get("remap")))
     *found, stats = core.memo_orbit(pc, acc, max_cycles, limit, fibre=fibre, **state)
     return found[0], found[1], memoryview(found[2]).cast("Q"), memoryview(found[3]).cast("Q"), stats
+
+
+#: Calls :func:`flow` runs the memo to first, returning its result where it ends by then.
+QUICK = 1 << 18
+#: The fewest calls :func:`flow` learns from.
+FIRST = 1 << 10
+#: The registers that carry state from one call into the next: X, Y and the flags but B.
+STATE_REGS = (1, 2, 8, 9, 10, 11, 13, 14)
+#: Census access kinds that read memory (``pc << 19 | kind << 16 | address``).
+_READS = (0, 1, 4)
+
+
+def _orbit_keys(census_accesses, volatile):
+    """``NativeMPU.orbit`` access keys (``pc << 17 | write << 16 | address``, data loads and
+    stores only, ascending) of census access keys (``pc << 19 | kind << 16 | address``); None
+    where one of them reads an address of ``volatile``."""
+    np = importlib.import_module("numpy")
+    a = np.asarray(census_accesses, np.uint64)
+    kind, addr = ((a >> np.uint64(16)) & np.uint64(7)).astype(int), a & np.uint64(0xFFFF)
+    vol = np.zeros(0x10000, bool)
+    for r in volatile:
+        vol[r.start : r.stop] = True
+    if (np.isin(kind, _READS) & vol[addr.astype(int)]).any():
+        return None
+    data = (kind == 0) | (kind == 2)
+    write = (kind[data] == 2).astype(np.uint64)
+    pc = a[data] >> np.uint64(19)
+    return np.unique(pc << np.uint64(17) | write << np.uint64(16) | addr[data])
+
+
+def _first_repeat(rows):
+    """``(i, j)``: the first row ``j`` of uint8 ``rows`` equal to an earlier row ``i``, or None."""
+    np = importlib.import_module("numpy")
+    rows = np.ascontiguousarray(rows)
+    keys = rows.view(np.dtype((np.void, rows.shape[1]))).ravel()
+    _, first, inverse = np.unique(keys, return_index=True, return_inverse=True)
+    again = np.flatnonzero(first[inverse] < np.arange(len(keys)))
+    return None if again.size == 0 else (int(first[inverse[again[0]]]), int(again[0]))
+
+
+def _fed(mpu, pc, acc, max_cycles, calls, volatile):
+    """``(accesses, edges, stats)`` of every call of ``pc`` from ``mpu``'s state, proven by a
+    repeat within ``calls`` calls of the cells the calls' events depend on; else None."""
+    C = importlib.import_module("jennings.coverage.components")
+    state, kw = C.machine(mpu), {"acc": acc, "max_cycles": max_cycles}
+    try:
+        comps = C.learn(state, pc, calls, exclude=tuple(volatile), **kw)
+        cells = sorted(comps.feed)
+        found = _first_repeat(C.trajectory(state, pc, cells, calls, **kw)) if cells else (0, 1)
+    except RuntimeError:
+        return None
+    if found is None:
+        return None
+    run = C.Calls(state, pc, **kw).run(found[1])
+    accesses = _orbit_keys(run.seen("accesses", found[1])[0], volatile)
+    if accesses is None:
+        return None
+    edges = importlib.import_module("numpy").sort(run.seen("edges", found[1])[0])
+    stats = {"learned": calls, "persistent": len(comps.persistent), "fed": len(cells)}
+    stats.update(tail=found[0], period=found[1] - found[0])
+    return accesses, edges, stats
+
+
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def flow(mpu, pc, acc, max_cycles, limit, quick=QUICK, learn=QUICK, **state):
+    """``(end, states, accesses, edges, stats)`` of calls of ``pc`` on the native ``mpu``, proven.
+
+    The memo's over :func:`state_cells` of ``state``'s ``keep`` and ``volatile`` where it ends
+    within ``quick`` calls or the limit; else every access and edge, ``states`` 0, from a repeat
+    within ``learn`` calls of the cells the calls' events depend on (``docs/memo.md``); else
+    the memo's.
+    """
+    C = importlib.import_module("jennings.coverage.components")
+    state = {"cells": state_cells(**state), "volatile": state.get("volatile", ())}
+    first = orbit(C.machine(mpu), pc, acc, max_cycles, min(limit, quick), **state)
+    if first[0] != "open" or limit <= quick:
+        return (*first[:4], {"route": "memo-first", **first[4]})
+    volatile = [range(lo, hi) for lo, hi in _spans(state.get("volatile", ()))]
+    fed = _fed(mpu, pc, acc, max_cycles, min(limit, max(learn, FIRST)), volatile)
+    if fed is not None:
+        return "closed", 0, fed[0], fed[1], {"route": "fed", **fed[2]}
+    got = orbit(mpu, pc, acc, max_cycles, limit, **state)
+    return (*got[:4], {"route": "fallback", **got[4]})
+
+
+def state_cells(keep=(range(0x10000),), volatile=()):
+    """The locations of a routine's whole state: the memory of ``keep`` outside ``volatile``
+    and :data:`STATE_REGS`, as ``cells`` for :func:`orbit` and ``NativeMPU.orbit``."""
+    np = importlib.import_module("numpy")
+    mem = np.zeros(0x10000, bool)
+    for r in keep:
+        mem[r.start : r.stop] = True
+    for r in volatile:
+        mem[r.start : r.stop] = False
+    REG = importlib.import_module("jennings.devices.mpu6502").REG
+    return np.flatnonzero(mem).tolist() + [REG + r for r in STATE_REGS]
+
+
+def _spans(spans):
+    """``(lo, hi)`` of each range of ``spans``."""
+    return [(r.start, r.stop) for r in spans]
