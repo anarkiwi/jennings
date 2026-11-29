@@ -84,10 +84,11 @@ def _fed(mpu, pc, acc, max_cycles, calls, volatile):
     try:
         comps = C.learn(state, pc, calls, exclude=tuple(volatile), **kw)
         cells = sorted(comps.feed)
-        found = _first_repeat(C.trajectory(state, pc, cells, calls, **kw)) if cells else (0, 1)
+        rows = C.trajectory(state, pc, cells, calls, **kw) if cells else None
+        found = _first_repeat(rows) if cells else (0, 1)
         if found is None:
             kept = importlib.import_module("jennings.kept")
-            got = kept.kept_orbit(comps, (pc, acc, max_cycles), state, volatile, calls)
+            got = kept.kept_orbit(comps, (pc, acc, max_cycles), state, volatile, rows)
             return None if got is None else (got[0], got[1], {"route": "kept", **got[2]})
     except RuntimeError:
         return None

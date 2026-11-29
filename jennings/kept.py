@@ -39,10 +39,8 @@ def units(comps):
     the fed cells less their sink groups, those groups joined where a site depends on two, and
     the longest chain of groups among the fed cells."""
     fed = set(comps.feed)
-    g = nx.DiGraph()
-    g.add_nodes_from(fed)
-    g.add_edges_from((s, c) for c in fed for s in comps.deps.get(c, ()) if s in fed and s != c)
-    cond = nx.condensation(g)
+    C = importlib.import_module("jennings.coverage.components")
+    cond = C.condensed(comps.deps, fed)[0]
     sinks = [set(cond.nodes[n]["members"]) for n in cond if cond.out_degree(n) == 0]
     sites = [set(v) & fed for (_pc, kind), v in comps.sites.items() if kind != "v"]
     joined = []
@@ -203,17 +201,19 @@ def follow(cycle, unit, col, events):
     return False
 
 
-def kept_orbit(comps, entry, state, volatile, calls):
+def kept_orbit(comps, entry, state, volatile, fed):
     """``(accesses, edges, stats)`` of every call from ``state`` (``entry`` its ``pc``, ``acc``
-    and ``max_cycles``) by a repeat within ``calls`` of the kept cells of ``comps``, each unit
-    followed; None where there is no unit, no repeat, or a unit cannot be followed."""
+    and ``max_cycles``) by a repeat of the kept cells of ``comps`` within ``fed``, the stepped
+    calls' sorted fed cells, each unit followed; None where that cannot be shown."""
     C = importlib.import_module("jennings.coverage.components")
     kept, found, depth = units(comps)
     if not found:
         return None
     cells = kept + [c for u in found for c in u.cells]
     pc, acc, max_cycles = entry
-    rows = np.asarray(C.trajectory(state, pc, cells, calls, acc=acc, max_cycles=max_cycles))
+    order = {c: i for i, c in enumerate(sorted(comps.feed))}
+    rows = np.asarray(fed)[:, [order[c] for c in cells]]
+    calls = len(rows) - 1
     memo = importlib.import_module("jennings.memo")
     rep = memo._first_repeat(rows[:, : len(kept)]) if kept else (0, 1)
     if rep is None:
