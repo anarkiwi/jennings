@@ -86,3 +86,24 @@ Without a fibre the engine is the one measured above. `perf stat` of the core's 
 on the Commando state, this engine against the one before it, five runs each, interleaved, at
 load averages 2.0 to 4.5: 81.45 to 81.51 against 81.43 to 81.45 billion instructions, 39.5 to
 40.4 against 39.7 to 40.7 billion cycles, 14.11 to 14.42 against 14.18 to 14.55 seconds.
+
+## Proven orbit from the flow
+
+`tools/flow_survey.py run` on HVSC: for each sampled PSID with a play address, the first song's
+post-init state from gravity-inversion's `liftcheck.song_states`. `memo.flow` was run against
+`memo.orbit` over the same whole state (`memo.state_cells`: RAM but `$D000-$DFFF`, and the
+carried registers), with a limit of 4,000,000 calls and 2 threads per process, on a 32-CPU host.
+
+| sample | same | wrong | reference open | reference volatile | memo-first | fed | fallback |
+|---|---|---|---|---|---|---|---|
+| 10,000, seed 20261129 | 8,806 | 0 | 311 | 883 | 9,298 | 148 | 554 |
+| 2,000, seed 7 | 1,744 | 0 | 76 | 179 (and 1 jam) | 1,836 | 36 | 128 |
+
+These are seconds on the 10,000-tune sample, by route:
+
+- **memo-first:** 366.3 against the memo's 366.5.
+- **fed, where the memo closes:** 139.6 against 172.0.
+- **fed, where the memo stays open:** 47.1 against 181.8. These 38 tunes are proven here and left open by the memo.
+- **fallback:** 2,866.0 against 2,037.3. The median cost is 1.3 s more per tune, spent learning over 2^18 calls before the memo runs.
+
+In the fed results, the fed cells are every persistent location that taints an address or a branch, together with their ancestors. No group is left out of them, so nothing remains to enumerate.
