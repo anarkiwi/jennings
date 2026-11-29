@@ -155,3 +155,41 @@ and 76 by the kept route; of the 76 on the second sample, 7 and 18.
 
 All three named tunes take the kept route: Commando in 0.9 s, Monty on the Run in 5.8 s
 (1,621,841 situations run) and Y2K-Ending in 1.1 s. The sets of each equal the memo's.
+
+### Situations run through the memo
+
+The same gate with each unit's situations run through one memo (`memo_calls`) and its
+transitions tabled by a mixed hash of their bytes, at load averages 120 to 155 on a 72-CPU host,
+14 jobs of 2 CPUs:
+
+| sample | same | wrong | reference open | reference volatile | memo-first | fed | kept | fallback |
+|---|---|---|---|---|---|---|---|---|
+| 10,000, seed 20261129 | 8,806 | 0 | 311 | 883 | 9,298 | 148 | 188 | 366 |
+| 2,000, seed 7 | 1,744 | 0 | 76 | 179 (and 1 jam) | 1,836 | 36 | 31 | 97 |
+
+Every tune of both samples took the route, verdict, counts (situations run and calls stepped
+included) and numbers of accesses and edges it took above. The host's load made every route
+slower, memo-first included (386.3 s against 803.2 s with nothing changed on that route), so
+the gate's seconds are not compared with those above.
+
+`memo.flow` before and after, back to back on each tune, 2 CPUs each, at load averages 20 to
+60 (wall seconds); every result's end, route, counts, accesses and edges were equal:
+
+| tune | route | before | after |
+|---|---|---|---|
+| Ingame | kept | 40.0 | 13.9 |
+| Opium tune 2 | kept | 34.0 | 14.0 |
+| Leci Ciurkiem | fallback, memo open | 78.5 | 33.6 |
+| Waiting | kept | 49.0 | 23.4 |
+| Monty on the Run | kept | 21.2 | 10.5 |
+| Black Sabbath | kept | 34.1 | 18.2 |
+| OftenHide Tour | kept | 50.2 | 33.7 |
+| Cpremizx8two (2SID) | fallback, memo open | 96.1 | 76.6 |
+| Sunny | kept | 41.1 | 32.6 |
+| Commando | kept, no situations run | 3.1 | 3.2 |
+| Peaceful Beauty | fed | 5.2 | 5.2 |
+| Trinket | fallback, memo closed | 20.3 | 20.3 |
+
+On Waiting the memo replays 22 units per situation: 4,128,127 situations emulate 956,632
+instructions in all. The rest is setting each situation's cells and putting back what the one
+before wrote. Trinket's time is the taint learning, which this does not change.
