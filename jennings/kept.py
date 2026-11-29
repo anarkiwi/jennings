@@ -254,8 +254,8 @@ def native(cycle, found, state, entry, volatile):
 def kept_orbit(comps, entry, state, volatile, fed, engine="native"):
     """``(accesses, edges, stats)`` of every call from ``state`` (``entry`` its ``pc``, ``acc``
     and ``max_cycles``) by a repeat of the kept cells of ``comps`` within ``fed``, the stepped
-    calls' sorted fed cells, each unit followed by ``engine`` (:func:`native`, or :func:`python`); None
-    where that cannot be shown."""
+    calls' sorted fed cells, each unit followed by ``engine`` (:func:`native`, or
+    :func:`python`); None where that cannot be shown."""
     C = importlib.import_module("jennings.coverage.components")
     kept, found, depth = units(comps)
     if not found:
