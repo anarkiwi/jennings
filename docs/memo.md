@@ -281,7 +281,8 @@ Measurements on real play routines are in [memo-measurements.md](memo-measuremen
 ## Masked orbit
 
 `jennings_core::mask_orbit(cpu, bus, pc, acc, max_cycles, limit, volatile, keep, stopped)`
-(`crates/jennings-core/src/memo/mask.rs`) gives the accesses and edges of the brute-force orbit
+(`crates/jennings-core/src/memo/mask.rs`), from Python `jennings.memo.mask(mpu, pc, acc,
+max_cycles, limit, keep=..., volatile=...)`, gives the accesses and edges of the brute-force orbit
 without stepping its whole period. Its claim is the two sets, equal to `NativeMPU.orbit`'s; the
 call of the first repeat of the whole state is given (`MaskStats::whole`, and `states`) only
 where it falls out of what was followed, else `states` is 0. Where anything below fails it
@@ -296,6 +297,13 @@ cell is given other values it was seen to hold, one call is run, and the cells w
 differ from the unperturbed call's depend on it; a cell whose change alters the call's
 instructions or accesses changes what the call does. Cells that depend on each other both ways
 are one group; the groups form a graph without cycles.
+
+A cell no call stepped reads before writing it (no load, stack pull or instruction fetch of it
+comes before the call's first store to it) cannot change a call and is not perturbed: stale
+stack bytes and scratch bytes, among others. The trials at different states are independent
+single calls, run across cores, each worker on its own copy of the machine; what they find is
+merged in the order of the states, so the result and every count are the same on any number
+of threads. The situation runs below are run the same way.
 
 ### Mask and kept repeat
 
@@ -325,5 +333,7 @@ predicted at far calls must reach the states predicted for the calls after them 
 followed cells) and take no access or edge outside the sets. A disagreement is explained by
 setting the differing cells of the two states one at a time (then a set of them from which none
 can be left out) and seeing which moves the group; those dependences are added and the run is
-made again, its followed groups kept where their parents did not change. A result that does not
-pass is never returned: past the retries the memo's is.
+made again, its followed groups kept where their parents did not change. Where that adds no
+dependence, more calls are stepped (twice as many) and the perturbation repeated at states
+spread over them. A result that does not pass is never returned: past the retries the memo's
+is.

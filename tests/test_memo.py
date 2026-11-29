@@ -543,3 +543,37 @@ def test_the_tool_checks_each_fibre_against_the_orbit_without_one(tmp_path, caps
     assert [row[1] for row in rows] == ["end", "fibre", "fibre"]
     assert all(row[-2:] == ["same", "True"] for row in rows)
     assert int(rows[1][rows[1].index("tape_calls") + 1]) > 0
+
+
+def _masked(ram, limit, **kw):
+    """The masked orbit of ``ram`` after asserting its accesses and edges are the brute-force
+    orbit's where that closes (and hold them where it stays open), and its states too where it
+    gives them."""
+    (end, states, accesses, edges), _ = brute_force(ram, limit, **kw)
+    got = memo.mask(machine(ram), PLAY, 0, MAX_CYCLES, limit, **kw)
+    sets = got[2].tolist(), got[3].tolist()
+    if end == "open":
+        assert set(accesses) <= set(sets[0]) and set(edges) <= set(sets[1])
+        return got
+    assert sets == (accesses, edges)
+    if got[4]["fell"] is None:
+        assert got[0] == "closed" and got[1] in (0, states)
+    return got
+
+
+def test_the_masked_orbit_takes_the_accesses_and_edges_of_the_orbit():
+    ram, _ = image(COUNTERS)
+    got = _masked(ram, 1000, **RAM)
+    assert got[4]["fell"] is None and got[4]["cells"] > 0
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_random_routines_take_the_masked_orbits_accesses_and_edges(seed):
+    ram, _ = image(_soup(random.Random(seed)))
+    _masked(ram, 1 << 14, **RAM)
+
+
+def test_a_volatile_load_falls_back_from_the_masked_orbit():
+    ram, _ = image("    lda $d012\n    inc c\n    rts\nc !byte 0")
+    got = _masked(ram, 100, **RAM)
+    assert (got[0], got[4]["fell"]) == ("volatile", "unsupported")
