@@ -1491,6 +1491,96 @@ pub(crate) fn memo_orbit_tuned<B: Bus, const T: bool>(
     }
 }
 
+/// How each opcode can make the PC it leads to a cut ([`Run::cutting`]).
+fn cutting() -> [u8; 256] {
+    std::array::from_fn(|op| match FLOW[op].kind {
+        Kind::Jsr | Kind::Rts => 1,
+        Kind::Branch | Kind::Jmp => 2,
+        _ => 0,
+    })
+}
+
+/// Calls of one entry, each from a state the caller sets, run through one memo: each call
+/// as [`crate::run_to_rts`] runs it, the accesses and edges of all of them gathered.
+pub struct Calls<'t, 'r, 'a, B: Bus> {
+    run: Run<'t, 'r, Memo<'a, B, false>, fn() -> bool>,
+}
+
+impl<'a, B: Bus> Calls<'_, '_, 'a, B> {
+    /// Set the byte at `addr` before a call.
+    #[inline]
+    pub fn poke(&mut self, addr: u16, v: u8) {
+        Bus::write(self.run.tap.inner, addr, v)
+    }
+
+    /// The byte at `addr`.
+    #[inline]
+    pub fn peek(&mut self, addr: u16) -> u8 {
+        self.run.tap.inner.bus.peek(addr)
+    }
+
+    /// The bus the memo is over.
+    pub fn bus(&mut self) -> &mut B {
+        self.run.tap.inner.bus
+    }
+
+    /// One call from `cpu`.
+    pub fn call(&mut self, cpu: &mut Cpu) -> Stop {
+        self.run.call::<B, false>(cpu)
+    }
+
+    /// Whether a call so far has loaded a volatile address.
+    pub fn read_volatile(&self) -> bool {
+        self.run.tap.read_volatile
+    }
+
+    /// The memo's counts so far.
+    pub fn stats(&self) -> &MemoStats {
+        &self.run.tap.inner.stats
+    }
+}
+
+/// `body` given [`Calls`] of `pc` over `bus`, which must be plain memory, cut at `grain`;
+/// with its result the accesses and edges of the calls it made, sorted.
+pub fn memo_calls<B: Bus, R>(
+    bus: &mut B,
+    pc: u16,
+    acc: u8,
+    max_cycles: u64,
+    volatile: &AddrSet,
+    grain: Grain,
+    body: impl FnOnce(&mut Calls<'_, '_, '_, B>) -> R,
+) -> (R, Vec<u64>, Vec<u64>) {
+    let mut memo = Memo::<B, false>::new(bus, &AddrSet::default(), &[], Tuning::default(), &[]);
+    let mut stopped: fn() -> bool = || false;
+    let mut cut = vec![0; 0x10000].into_boxed_slice();
+    cut[pc as usize] = CUT;
+    let mut calls = Calls {
+        run: Run {
+            tap: Tap {
+                inner: &mut memo,
+                accesses: Recent::new(1 << 17),
+                volatile,
+                read_volatile: false,
+                pc: 0,
+            },
+            edges: Recent::new(1 << 16),
+            cut,
+            cutting: cutting(),
+            grain,
+            pc,
+            acc,
+            max_cycles,
+            start_sp: None,
+            stopped: &mut stopped,
+            fx: Fibre::new(false, Tuning::default()),
+        },
+    };
+    let out = body(&mut calls);
+    let Run { tap, edges, .. } = calls.run;
+    (out, tap.accesses.keys.sorted(), edges.keys.sorted())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn walk<'a, B: Bus + 'a, I: Over<'a, B, T>, const T: bool>(
     cpu: &mut Cpu,
@@ -1507,11 +1597,7 @@ fn walk<'a, B: Bus + 'a, I: Over<'a, B, T>, const T: bool>(
     cut[pc as usize] = CUT;
     let memo = over.memo();
     let fx = Fibre::new(T && memo.fib.is_f.contains(&true), memo.tuning);
-    let cutting = std::array::from_fn(|op| match FLOW[op].kind {
-        Kind::Jsr | Kind::Rts => 1,
-        Kind::Branch | Kind::Jmp => 2,
-        _ => 0,
-    });
+    let cutting = cutting();
     let mut run = Run {
         tap: Tap {
             inner: over,
@@ -2056,5 +2142,95 @@ mod tests {
             }
         }
         assert!(splits > 0 && raw > 0);
+    }
+
+    /// Each call alone from the state `set` makes of `m`: the RAM and registers after it, its
+    /// accesses and its edges.
+    fn alone(
+        m: &[u8; 0x10000],
+        set: &[(u16, u8)],
+        cpu: &Cpu,
+    ) -> (Vec<u8>, [u8; 16], Vec<u64>, Vec<u64>) {
+        let mut ram = Box::new(*m);
+        set.iter().for_each(|&(a, v)| ram[a as usize] = v);
+        let (mut cpu, mut trace) = (cpu.clone(), crate::run::Trace::new(false));
+        let mut acc = Accesses::new(&mut *ram, None);
+        let stop = crate::run_to_rts(
+            &mut cpu,
+            &mut acc,
+            PLAY,
+            0,
+            None,
+            MAX_CYCLES,
+            Some(&mut trace),
+            || false,
+        );
+        assert_eq!(stop, Stop::Sp);
+        let accesses = std::mem::take(&mut acc.log);
+        let edges = trace
+            .pc
+            .windows(2)
+            .map(|w| (w[0] as u64) << 16 | w[1] as u64)
+            .collect();
+        (ram.to_vec(), regs(&cpu), accesses, edges)
+    }
+
+    #[test]
+    fn calls_from_states_set_between_them_are_the_calls_run_alone() {
+        let routines = [
+            image(COUNTERS, &[]),
+            image(&table(), &[]),
+            image(VOICES, &[(0x18, 2), (0x19, 3), (0x1A, 4)]),
+            image(LOOP, &[]),
+        ];
+        let mut seed = 11;
+        for m in &routines {
+            for grain in GRAINS {
+                let sets: Vec<(Vec<(u16, u8)>, Cpu)> = (0..300)
+                    .map(|_| {
+                        let mut cpu = Cpu::new();
+                        (cpu.x, cpu.c) =
+                            (splitmix(&mut seed) as u8 & 3, splitmix(&mut seed) as u8 & 1);
+                        let cells = (0x10..0x13).map(|a| (a, splitmix(&mut seed) as u8 & 7));
+                        (cells.collect(), cpu)
+                    })
+                    .collect();
+                let mut want = (FxSet::default(), FxSet::default());
+                let mut bus = Box::new(**m);
+                let ((), accesses, edges) = memo_calls(
+                    &mut *bus,
+                    PLAY,
+                    0,
+                    MAX_CYCLES,
+                    &AddrSet::default(),
+                    grain,
+                    |calls| {
+                        for (set, cpu) in &sets {
+                            let (ram, regs_after, acc, edg) = alone(m, set, cpu);
+                            want.0.extend(acc);
+                            want.1.extend(edg);
+                            let mut cpu = cpu.clone();
+                            set.iter().for_each(|&(a, v)| calls.poke(a, v));
+                            assert_eq!(calls.call(&mut cpu), Stop::Sp);
+                            let got: Vec<u8> = (0..=0xFFFF).map(|a| calls.peek(a)).collect();
+                            assert!(got == ram && regs(&cpu) == regs_after);
+                            for (a, &v) in m.iter().enumerate() {
+                                if got[a] != v {
+                                    calls.poke(a as u16, v);
+                                }
+                            }
+                        }
+                        assert!(calls.stats().hits > 0 && !calls.read_volatile());
+                    },
+                );
+                let sorted = |s: FxSet<u64>| {
+                    let mut v: Vec<u64> = s.into_iter().collect();
+                    v.sort_unstable();
+                    v
+                };
+                assert_eq!(accesses, sorted(want.0));
+                assert_eq!(edges, sorted(want.1));
+            }
+        }
     }
 }

@@ -1941,10 +1941,12 @@ fn periods_of(
 }
 
 /// ``follow_units(ram, regs, pc, acc, max_cycles, cells, rows, kept, tail, period, units,
-/// volatile, chain, runs)``: per ``(own, context)`` column lists of ``units``, ``(repeated,
-/// runs, steps, accesses, edges)`` of following it through the kept cycle of ``rows`` (bytes,
-/// ``len(cells)`` per call) from ``ram`` and ``regs`` ``(a, x, y, sp, p)`` (``docs/memo.md``).
+/// volatile, chain, runs, memo=True)``: per ``(own, context)`` column lists of ``units``,
+/// ``(repeated, runs, steps, accesses, edges)`` of following it through the kept cycle of
+/// ``rows`` (bytes, ``len(cells)`` per call) from ``ram`` and ``regs`` ``(a, x, y, sp, p)``
+/// (``docs/memo.md``), its situations run through a memo or, without ``memo``, each alone.
 #[pyfunction]
+#[pyo3(signature = (ram, regs, pc, acc, max_cycles, cells, rows, kept, tail, period, units, volatile, chain, runs, memo=true))]
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn follow_units<'py>(
     py: Python<'py>,
@@ -1962,6 +1964,7 @@ fn follow_units<'py>(
     volatile: Vec<(u32, u32)>,
     chain: u64,
     runs: u64,
+    memo: bool,
 ) -> PyResult<Vec<(bool, u64, u64, Bound<'py, PyBytes>, Bound<'py, PyBytes>)>> {
     let width = cells.len();
     let ram: &[u8; 0x10000] = ram
@@ -2005,7 +2008,7 @@ fn follow_units<'py>(
             tail,
             period,
         };
-        follow_all(&routine, &cycle, &units, chain, runs)
+        follow_all(&routine, &cycle, &units, (chain, runs), memo)
     });
     let sorted = |s: jennings_core::kept::Events| {
         let mut v: Vec<u64> = s.into_iter().collect();
