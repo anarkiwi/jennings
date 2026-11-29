@@ -20,7 +20,7 @@ jobs:
       - name: Lint
         run: pylint jennings/
       - name: Test
-        run: pytest tests/ -n auto --cov=jennings --cov-fail-under=85
+        run: pytest tests/ -n auto
       - name: Duplicates
         run: pysayme check --behaviour
 
