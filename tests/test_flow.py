@@ -197,3 +197,30 @@ c   !byte 0
     ram, _ = image(src)
     got = proven(ram, 1 << 12)
     assert got[4]["route"] == "fallback"
+
+
+def test_variables_in_the_stack_page_are_state():
+    src = """
+    inc $0178
+    lda $0178
+    cmp #60
+    bne +
+    lda #0
+    sta $0178
+    inc $0179
++   lda $0179
+    cmp #5
+    bne +
+    sta hit
++   rts
+hit !byte 0
+"""
+    ram, s = image(src)
+    got = proven(ram, 1 << 15)
+    assert got[4]["route"] == "fed" and got[4]["period"] == 256 * 60 and stored(got, s["hit"])
+
+
+def test_calls_with_no_state_their_events_depend_on_are_one_call():
+    ram, _ = image("    lda #3\n    sta out\n    inc n\n    rts\nout !byte 0\nn !byte 0")
+    got = proven(ram, 1 << 12)
+    assert got[4]["route"] == "fed" and got[4]["fed"] == 0

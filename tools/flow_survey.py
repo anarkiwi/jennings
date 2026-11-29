@@ -158,6 +158,11 @@ def tally(rows):
     out = [f"{len(rows)} tunes"]
     for verdict, n in collections.Counter(r["verdict"] for r in rows).most_common():
         out.append(f"  {n:5d}  {verdict}")
+    ends = collections.Counter((r["ref"].get("end"), r["verdict"]) for r in rows)
+    out.append(
+        "by the reference's end: "
+        + ", ".join(f"{e}/{v} {n}" for (e, v), n in sorted(ends.items(), key=str))
+    )
     routes = collections.Counter(r["got"].get("route") for r in rows)
     out.append("routes: " + ", ".join(f"{k} {v}" for k, v in routes.most_common()))
     same = [r for r in rows if r["verdict"] == SAME]

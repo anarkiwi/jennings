@@ -40,7 +40,7 @@ def orbit(mpu, pc, acc, max_cycles, limit, grain="split", fibre=None, **state):
 
 #: Calls :func:`flow` runs the memo to first, returning its result where it ends by then.
 QUICK = 1 << 18
-#: Calls :func:`flow` learns from first, doubled until the fed cells repeat within them.
+#: The fewest calls :func:`flow` learns from.
 FIRST = 1 << 10
 #: The registers that carry state from one call into the next: X, Y and the flags but B.
 STATE_REGS = (1, 2, 8, 9, 10, 11, 13, 14)
@@ -62,13 +62,12 @@ def _orbit_keys(census_accesses):
 
 def _first_repeat(rows):
     """``(i, j)``: the first row ``j`` of uint8 ``rows`` equal to an earlier row ``i``, or None."""
-    seen = {}
-    for t, row in enumerate(rows):
-        key = row.tobytes()
-        if key in seen:
-            return seen[key], t
-        seen[key] = t
-    return None
+    np = importlib.import_module("numpy")
+    rows = np.ascontiguousarray(rows)
+    keys = rows.view(np.dtype((np.void, rows.shape[1]))).ravel()
+    _, first, inverse = np.unique(keys, return_index=True, return_inverse=True)
+    again = np.flatnonzero(first[inverse] < np.arange(len(keys)))
+    return None if again.size == 0 else (int(first[inverse[again[0]]]), int(again[0]))
 
 
 def _volatile_read(census_accesses, volatile):
@@ -82,42 +81,37 @@ def _volatile_read(census_accesses, volatile):
     return bool((np.isin(kind, _READS) & vol[addr.astype(int)]).any())
 
 
-def _fed(mpu, pc, acc, max_cycles, limit, volatile):
+def _fed(mpu, pc, acc, max_cycles, calls, volatile):
     """``(accesses, edges, stats)`` of every call of ``pc`` from ``mpu``'s state, proven by a
-    repeat of the cells the calls' events depend on; None where that is not shown."""
+    repeat within ``calls`` calls of the cells the calls' events depend on; else None."""
     C = importlib.import_module("jennings.coverage.components")
-    state, n = C.machine(mpu), FIRST
-    while True:
-        n = min(n, limit)
-        try:
-            comps = C.learn(state, pc, n, acc=acc, max_cycles=max_cycles, exclude=tuple(volatile))
-            cells = sorted(comps.feed)
-            rows = C.trajectory(state, pc, cells, n, acc=acc, max_cycles=max_cycles)
-        except RuntimeError:
-            return None
-        found = _first_repeat(rows) if cells else (0, 1)
-        if found is not None or n >= limit:
-            break
-        n *= 2
+    state, kw = C.machine(mpu), {"acc": acc, "max_cycles": max_cycles}
+    try:
+        comps = C.learn(state, pc, calls, exclude=tuple(volatile), **kw)
+        cells = sorted(comps.feed)
+        found = _first_repeat(C.trajectory(state, pc, cells, calls, **kw)) if cells else (0, 1)
+    except RuntimeError:
+        return None
     if found is None:
         return None
-    calls = C.Calls(state, pc, acc=acc, max_cycles=max_cycles).run(found[1])
-    accesses = calls.seen("accesses", found[1])[0]
+    run = C.Calls(state, pc, **kw).run(found[1])
+    accesses = run.seen("accesses", found[1])[0]
     if _volatile_read(accesses, volatile):
         return None
-    edges = importlib.import_module("numpy").sort(calls.seen("edges", found[1])[0])
-    stats = {"learned": n, "persistent": len(comps.persistent), "fed": len(cells)}
+    edges = importlib.import_module("numpy").sort(run.seen("edges", found[1])[0])
+    stats = {"learned": calls, "persistent": len(comps.persistent), "fed": len(cells)}
     stats.update(tail=found[0], period=found[1] - found[0])
     return _orbit_keys(accesses), edges, stats
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-def flow(mpu, pc, acc, max_cycles, limit, quick=QUICK, **state):
+def flow(mpu, pc, acc, max_cycles, limit, quick=QUICK, learn=QUICK, **state):
     """``(end, states, accesses, edges, stats)`` of calls of ``pc`` on the native ``mpu``, proven.
 
     The memo's over :func:`state_cells` of ``state``'s ``keep`` and ``volatile`` where it ends
     within ``quick`` calls or the limit; else every access and edge, ``states`` 0, from a repeat
-    of the cells the calls' events depend on (``docs/memo.md``); else the memo's.
+    within ``learn`` calls of the cells the calls' events depend on (``docs/memo.md``); else
+    the memo's.
     """
     C = importlib.import_module("jennings.coverage.components")
     state = {"cells": state_cells(**state), "volatile": state.get("volatile", ())}
@@ -125,7 +119,7 @@ def flow(mpu, pc, acc, max_cycles, limit, quick=QUICK, **state):
     if first[0] != "open" or limit <= quick:
         return (*first[:4], {"route": "memo-first", **first[4]})
     volatile = [range(lo, hi) for lo, hi in _spans(state.get("volatile", ()))]
-    fed = _fed(mpu, pc, acc, max_cycles, limit, volatile)
+    fed = _fed(mpu, pc, acc, max_cycles, min(limit, max(learn, FIRST)), volatile)
     if fed is not None:
         return "closed", 0, fed[0], fed[1], {"route": "fed", **fed[2]}
     got = orbit(mpu, pc, acc, max_cycles, limit, **state)
