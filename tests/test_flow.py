@@ -332,7 +332,11 @@ def test_the_native_follower_is_the_python_one(seed, monkeypatch):
         return
     follow = kept.kept_orbit
     monkeypatch.setattr(kept, "kept_orbit", lambda *a: follow(*a, engine="python"))
-    again = proven(ram, 1 << 15, learn=1 << 6)
+    _same(got, proven(ram, 1 << 15, learn=1 << 6))
+
+
+def _same(got, again):
+    """Assert two proofs have the same stats, accesses and edges."""
     assert again[4] == got[4]
     assert list(again[2]) == list(got[2]) and list(again[3]) == list(got[3])
 
@@ -383,6 +387,4 @@ def test_situations_run_through_the_memo_are_those_run_alone(seed, monkeypatch):
             return real.follow_units(*args, memo=False)
 
     monkeypatch.setattr(kept, "_core", lambda: Alone)
-    again = proven(ram, 1 << 16, learn=1 << 10)
-    assert again[4] == got[4]
-    assert list(again[2]) == list(got[2]) and list(again[3]) == list(got[3])
+    _same(got, proven(ram, 1 << 16, learn=1 << 10))
