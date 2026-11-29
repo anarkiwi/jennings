@@ -24,8 +24,7 @@ use crate::census::Classes;
 use crate::cpu::Cpu;
 use crate::orbit::{tally, within, End, Keys, Orbit, STEP};
 use crate::run::AddrSet;
-use crate::taint::{ended, observed_call, Fx, FxMap, Observer, LOAD, READ, REG, STACK_LOAD, STORE};
-use rayon::prelude::*;
+use crate::taint::{ended, observed_call, Fx, FxMap, Observer, LOAD, REG, STORE};
 
 /// Whether `JENNINGS_MASK_LOG` asks for each stage to be told on stderr.
 fn logging() -> bool {
@@ -45,15 +44,11 @@ macro_rules! note {
 const PROBE: usize = 1 << 15;
 /// States perturbed, spread over the probe's calls.
 const SAMPLES: usize = 256;
-/// Samples tried together before what they found is merged.
-const CHUNK: usize = 32;
-/// Situations run in one task.
-const RUNS: usize = 256;
 /// Other values given to each cell at each sampled state.
 const TRIES: usize = 4;
 /// The calls stepped to find the kept cells' repeat before the groups are masked again by what
 /// they show, doubled each time.
-const BUDGET: usize = 1 << 14;
+const BUDGET: usize = 1 << 17;
 /// The most calls stepped to find the kept cells' repeat.
 const WINDOW: usize = 1 << 22;
 /// The most calls a sink is followed for.
@@ -197,35 +192,6 @@ impl Mach {
     }
 }
 
-/// The addresses some call read before it wrote them, the bytes of its instructions among them.
-struct Reads {
-    stamp: Box<[u32; 0x10000]>,
-    epoch: u32,
-    read: Box<[bool; 0x10000]>,
-}
-
-impl Reads {
-    fn new() -> Self {
-        Reads {
-            stamp: Box::new([0; 0x10000]),
-            epoch: 0,
-            read: Box::new([false; 0x10000]),
-        }
-    }
-
-    #[inline(always)]
-    fn load(&mut self, addr: u16) {
-        if self.stamp[addr as usize] != self.epoch {
-            self.read[addr as usize] = true;
-        }
-    }
-
-    #[inline(always)]
-    fn store(&mut self, addr: u16) {
-        self.stamp[addr as usize] = self.epoch;
-    }
-}
-
 /// A call's events, as [`crate::orbit`] keeps them, and the bytes its writes replaced.
 #[derive(Default)]
 struct Rec {
@@ -233,7 +199,6 @@ struct Rec {
     log: Vec<(u16, u8)>,
     active: bool,
     events: bool,
-    reads: Option<Box<Reads>>,
 }
 
 impl Rec {
@@ -241,14 +206,6 @@ impl Rec {
         Rec {
             events: true,
             ..Rec::default()
-        }
-    }
-
-    /// A recorder of events that also marks what each call reads before writing.
-    fn reading() -> Self {
-        Rec {
-            reads: Some(Box::new(Reads::new())),
-            ..Rec::events()
         }
     }
 }
@@ -264,12 +221,6 @@ impl Observer for Rec {
         if self.events && (kind == LOAD || kind == STORE) {
             self.ev.push(((kind == STORE) as u32) << 16 | addr as u32);
         }
-        if let Some(r) = &mut self.reads {
-            match kind {
-                LOAD | STACK_LOAD | READ => r.load(addr),
-                _ => r.store(addr),
-            }
-        }
     }
 
     #[inline(always)]
@@ -278,9 +229,6 @@ impl Observer for Rec {
         if self.events {
             self.ev.push(STEP | pc as u32);
         }
-        if let Some(r) = &mut self.reads {
-            (0..3).for_each(|k| r.load(pc.wrapping_add(k)));
-        }
     }
 
     const WRITES: bool = true;
@@ -288,9 +236,6 @@ impl Observer for Rec {
     #[inline(always)]
     fn wrote(&mut self, addr: u16, old: u8) {
         self.log.push((addr, old));
-        if let Some(r) = &mut self.reads {
-            r.store(addr);
-        }
     }
 }
 
@@ -312,9 +257,6 @@ impl Entry<'_> {
         rec.ev.clear();
         rec.log.clear();
         rec.active = false;
-        if let Some(r) = &mut rec.reads {
-            r.epoch += 1;
-        }
         let stop = observed_call(
             &mut m.cpu,
             &mut *m.ram,
@@ -361,26 +303,11 @@ fn undo(m: &mut Mach, rec: &Rec) {
     }
 }
 
-/// The cells, the values each was seen to hold, the states to perturb and what the calls read
-/// before writing.
+/// The cells, the values each was seen to hold and the states to perturb.
 struct Probe {
     locs: Vec<u32>,
     values: Vec<Vec<u8>>,
     samples: Vec<Mach>,
-    rec: Rec,
-}
-
-/// Which of the cells `locs` a call `recs` stepped read before writing: the others cannot
-/// change anything and need not be perturbed.
-fn read(locs: &[u32], recs: &[&Rec]) -> Vec<bool> {
-    locs.iter()
-        .map(|&l| {
-            l >= REG
-                || recs
-                    .iter()
-                    .any(|r| r.reads.as_ref().is_some_and(|r| r.read[l as usize]))
-        })
-        .collect()
 }
 
 fn probe(
@@ -389,7 +316,7 @@ fn probe(
     extra: &[u32],
     stopped: &mut impl FnMut() -> bool,
 ) -> Result<Probe, MaskFall> {
-    let (mut m, mut rec) = (start.clone(), Rec::reading());
+    let (mut m, mut rec) = (start.clone(), Rec::events());
     let mut seen = vec![[0u64; 4]; REG as usize + 16];
     let mark = |seen: &mut Vec<[u64; 4]>, loc: u32, v: u8| {
         seen[loc as usize][v as usize >> 6] |= 1 << (v & 63);
@@ -452,7 +379,6 @@ fn probe(
         locs: list,
         values,
         samples,
-        rec,
     })
 }
 
@@ -478,115 +404,67 @@ impl Graph {
     }
 }
 
-/// The cells, the values to try for each, and whether some call reads it before writing.
-#[derive(Clone, Copy)]
-struct Cells<'a> {
-    locs: &'a [u32],
-    values: &'a [Vec<u8>],
-    read: &'a [bool],
-}
-
-/// What trying cells at one sample showed: the dependences, the cells that changed what the
-/// call does, and the calls run and lost.
-#[derive(Default)]
-struct Tried {
-    deps: Vec<(usize, usize)>,
-    acts: Vec<usize>,
-    trials: u64,
-    lost: u64,
-}
-
-impl Graph {
-    /// Merge `found`, in sample order; the dependences added.
-    fn merge(&mut self, found: Vec<Tried>, stats: &mut MaskStats) -> usize {
-        let mut added = 0;
-        for f in found {
-            stats.trials += f.trials;
-            stats.lost += f.lost;
-            f.acts.iter().for_each(|&i| self.acts[i] = true);
-            for (i, k) in f.deps {
-                if !self.has(i, k) {
-                    self.adj[i][k >> 6] |= 1 << (k & 63);
-                    added += 1;
-                }
-            }
-        }
-        added
-    }
-}
-
-/// Add to `g` what changing each cell some call reads (to up to [`TRIES`] other values of
-/// `values`, chosen by `round`) at each of `samples` shows, the samples tried across cores;
-/// the dependences added.
+/// Add to `g` what changing each cell (to up to [`TRIES`] other values of `values`, chosen
+/// by `round`) at each of `samples` shows; the dependences added.
 fn perturb(
     e: &Entry,
-    cells: &Cells,
+    locs: &[u32],
+    values: &[Vec<u8>],
     samples: &[Mach],
     round: usize,
     g: &mut Graph,
     stats: &mut MaskStats,
 ) -> usize {
-    let Cells { locs, values, read } = *cells;
     let n = locs.len();
-    let graph = &*g;
-    let found: Vec<Tried> = samples
-        .par_iter()
-        .enumerate()
-        .map_init(Rec::events, |rec, (si, snap)| {
-            let mut out = Tried::default();
-            let mut base = snap.clone();
-            if !e.call(&mut base, rec) {
-                return out;
+    let (mut rec, mut added) = (Rec::events(), 0);
+    for (si, snap) in samples.iter().enumerate() {
+        let mut base = snap.clone();
+        if !e.call(&mut base, &mut rec) {
+            continue;
+        }
+        let did = trace(&rec.ev);
+        let next: Vec<u8> = locs.iter().map(|&l| base.get(l)).collect();
+        let mut m = snap.clone();
+        for i in 0..n {
+            let (vs, cur) = (&values[i], snap.get(locs[i]));
+            if vs.len() < 2 {
+                continue;
             }
-            let did = trace(&rec.ev);
-            let next: Vec<u8> = locs.iter().map(|&l| base.get(l)).collect();
-            let mut m = base;
-            undo(&mut m, rec);
-            m.cpu = snap.cpu.clone();
-            for i in 0..n {
-                let (vs, cur) = (&values[i], snap.get(locs[i]));
-                if vs.len() < 2 || !read[i] {
+            let (mut j, mut tried) = ((si + round * samples.len()) * TRIES % vs.len(), 0);
+            for _ in 0..vs.len() {
+                if tried == TRIES {
+                    break;
+                }
+                let v = vs[j];
+                j = (j + 1) % vs.len();
+                if v == cur {
                     continue;
                 }
-                let (mut j, mut tried) = ((si + round * samples.len()) * TRIES % vs.len(), 0);
-                for _ in 0..vs.len() {
-                    if tried == TRIES {
-                        break;
-                    }
-                    let v = vs[j];
-                    j = (j + 1) % vs.len();
-                    if v == cur {
-                        continue;
-                    }
-                    tried += 1;
-                    m.put(locs[i], v);
-                    out.trials += 1;
-                    if e.call(&mut m, rec) {
-                        if trace(&rec.ev) != did && !graph.acts[i] {
-                            out.acts.push(i);
+                tried += 1;
+                m.put(locs[i], v);
+                stats.trials += 1;
+                if e.call(&mut m, &mut rec) {
+                    g.acts[i] |= trace(&rec.ev) != did;
+                    for k in (0..n).filter(|&k| k != i) {
+                        if m.get(locs[k]) != next[k] && !g.has(i, k) {
+                            g.adj[i][k >> 6] |= 1 << (k & 63);
+                            added += 1;
                         }
-                        for k in (0..n).filter(|&k| k != i) {
-                            if m.get(locs[k]) != next[k] && !graph.has(i, k) {
-                                out.deps.push((i, k));
-                            }
-                        }
-                    } else {
-                        out.lost += 1;
                     }
-                    undo(&mut m, rec);
-                    m.cpu = snap.cpu.clone();
-                    m.put(locs[i], cur);
+                } else {
+                    stats.lost += 1;
                 }
+                undo(&mut m, &rec);
+                m.cpu = snap.cpu.clone();
+                m.put(locs[i], cur);
             }
-            out
-        })
-        .collect();
-    g.merge(found, stats)
+        }
+    }
+    added
 }
 
 /// Whether giving each of `cells` every one of its `values` at each of `samples` changes
-/// what the call does, marked in `g`, the samples tried across cores in fixed chunks; the
-/// cells that do.
+/// what the call does, marked in `g`; the cells that do.
 fn act(
     e: &Entry,
     locs: &[u32],
@@ -596,41 +474,35 @@ fn act(
     g: &mut Graph,
     stats: &mut MaskStats,
 ) -> usize {
-    let before = g.acts.iter().filter(|&&a| a).count();
-    for chunk in samples.chunks(CHUNK) {
-        let graph = &*g;
-        let found: Vec<Tried> = chunk
-            .par_iter()
-            .map_init(Rec::events, |rec, snap| {
-                let mut out = Tried::default();
-                let mut m = snap.clone();
-                if !e.call(&mut m, rec) {
-                    return out;
-                }
-                let did = trace(&rec.ev);
-                undo(&mut m, rec);
+    let (mut rec, mut acting) = (Rec::events(), 0);
+    for snap in samples {
+        let mut base = snap.clone();
+        if !e.call(&mut base, &mut rec) {
+            continue;
+        }
+        let did = trace(&rec.ev);
+        let mut m = snap.clone();
+        for &i in cells {
+            if g.acts[i] {
+                continue;
+            }
+            let cur = snap.get(locs[i]);
+            for &v in values[i].iter().filter(|&&v| v != cur) {
+                m.put(locs[i], v);
+                stats.trials += 1;
+                let changed = e.call(&mut m, &mut rec) && trace(&rec.ev) != did;
+                undo(&mut m, &rec);
                 m.cpu = snap.cpu.clone();
-                for &i in cells.iter().filter(|&&i| !graph.acts[i]) {
-                    let cur = snap.get(locs[i]);
-                    for &v in values[i].iter().filter(|&&v| v != cur) {
-                        m.put(locs[i], v);
-                        out.trials += 1;
-                        let changed = e.call(&mut m, rec) && trace(&rec.ev) != did;
-                        undo(&mut m, rec);
-                        m.cpu = snap.cpu.clone();
-                        m.put(locs[i], cur);
-                        if changed {
-                            out.acts.push(i);
-                            break;
-                        }
-                    }
+                m.put(locs[i], cur);
+                if changed {
+                    g.acts[i] = true;
+                    acting += 1;
+                    break;
                 }
-                out
-            })
-            .collect();
-        g.merge(found, stats);
+            }
+        }
     }
-    g.acts.iter().filter(|&&a| a).count() - before
+    acting
 }
 
 /// The strongly connected groups of `g`, each after every group it depends on.
@@ -722,7 +594,7 @@ impl Window {
             .map(|&r| REG + r)
             .filter(|l| !locs.contains(l))
             .collect();
-        let rec = Rec::reading();
+        let rec = Rec::events();
         let mut w = Window {
             n: locs.len(),
             locs: locs.to_vec(),
@@ -790,29 +662,6 @@ impl Window {
         let row: Vec<u8> = self.locs.iter().map(|&l| self.m.get(l)).collect();
         self.rows.extend(row);
         Ok(grew)
-    }
-
-    /// Step on to call `upto` (within the limits [`Window::repeat`] keeps); the cells not among
-    /// them a call stored or left.
-    fn grow(
-        &mut self,
-        e: &Entry,
-        upto: usize,
-        stopped: &mut impl FnMut() -> bool,
-    ) -> Result<Vec<u32>, MaskFall> {
-        if upto > WINDOW.min(e.limit) {
-            return Err(MaskFall::Long);
-        }
-        while self.held() <= upto {
-            if stopped() {
-                return Err(MaskFall::Stopped);
-            }
-            let grew = self.more(e)?;
-            if !grew.is_empty() {
-                return Ok(grew);
-            }
-        }
-        Ok(Vec::new())
     }
 
     /// Find the first repeat of the `kept` cells, stepping on as needed up to call `budget`:
@@ -1234,7 +1083,6 @@ fn describe(
         }
     }
     (0..nc)
-        .into_par_iter()
         .map(|c| {
             let mut parents: Vec<u32> = (0..g.n)
                 .filter(|&j| of[j] != c && comps[c].iter().any(|&i| g.has(j, i)))
@@ -1279,21 +1127,15 @@ fn split(g: &Graph, w: Option<&Window>) -> (Vec<Vec<usize>>, Vec<bool>, Vec<usiz
         cells.dedup();
         up.push(cells);
     }
-    let readers: Vec<Vec<usize>> = (0..comps.len())
-        .map(|c| {
-            (0..g.n)
-                .filter(|&j| of[j] != c && comps[c].iter().any(|&i| g.has(i, j)))
-                .map(|j| of[j])
-                .collect()
-        })
-        .collect();
-    let spread: Vec<bool> = match w {
-        Some(w) => (0..comps.len())
-            .into_par_iter()
-            .map(|c| {
-                if readers[c].is_empty() {
-                    return true;
-                }
+    let mut masked = vec![false; comps.len()];
+    for c in (0..comps.len()).rev() {
+        let readers: Vec<usize> = (0..g.n)
+            .filter(|&j| of[j] != c && comps[c].iter().any(|&i| g.has(i, j)))
+            .map(|j| of[j])
+            .collect();
+        masked[c] = match w {
+            _ if readers.is_empty() => true,
+            Some(w) if readers.iter().all(|&d| masked[d]) => {
                 let anc: Vec<usize> = up[c]
                     .iter()
                     .copied()
@@ -1304,13 +1146,10 @@ fn split(g: &Graph, w: Option<&Window>) -> (Vec<Vec<usize>>, Vec<bool>, Vec<usiz
                     (Some(_), None) => true,
                     _ => false,
                 }
-            })
-            .collect(),
-        None => vec![false; comps.len()],
-    };
-    let mut masked = vec![false; comps.len()];
-    for c in (0..comps.len()).rev() {
-        masked[c] = readers[c].is_empty() || readers[c].iter().all(|&d| masked[d]) && spread[c];
+            }
+            Some(_) => false,
+            None => false,
+        };
     }
     let kept = (0..g.n).filter(|&i| !masked[of[i]]).collect();
     (comps, masked, kept)
@@ -1334,13 +1173,7 @@ fn solve(
             adj: vec![vec![0u64; n.div_ceil(64)]; n],
             acts: vec![false; n],
         };
-        let first = read(&p.locs, &[&p.rec]);
-        let cells = Cells {
-            locs: &p.locs,
-            values: &p.values,
-            read: &first,
-        };
-        perturb(e, &cells, &p.samples, 0, &mut g, stats);
+        perturb(e, &p.locs, &p.values, &p.samples, 0, &mut g, stats);
         note!(e.t0, "probe: {} cells, {} trials", n, stats.trials);
         let mut w = Window::new(start, &p.locs);
         let (mut cache, mut tried) = (Followed::default(), vec![false; n]);
@@ -1388,13 +1221,7 @@ fn solve(
                         state_at(&w, &[], t as u64)
                     })
                     .collect();
-                let (read, values) = (read(&p.locs, &[&p.rec, &w.rec]), w.values());
-                let cells = Cells {
-                    locs: &p.locs,
-                    values: &values,
-                    read: &read,
-                };
-                let added = perturb(e, &cells, &samples, round, &mut g, stats);
+                let added = perturb(e, &p.locs, &w.values(), &samples, round, &mut g, stats);
                 note!(
                     e.t0,
                     "round {round}: {added} dependences added, {} trials",
@@ -1405,11 +1232,10 @@ fn solve(
                     continue;
                 }
             }
-            let read = read(&p.locs, &[&p.rec, &w.rec]);
             let idle: Vec<usize> = (0..comps.len())
                 .filter(|&c| masked[c] && !comps[c].iter().any(|&i| g.acts[i]))
                 .flat_map(|c| comps[c].clone())
-                .filter(|&i| !tried[i] && read[i])
+                .filter(|&i| !tried[i])
                 .collect();
             if !idle.is_empty() {
                 let wv = w.values();
@@ -1441,24 +1267,10 @@ fn solve(
                     if retries > RETRIES {
                         return Err(MaskFall::Conflict);
                     }
-                    let mut added = 0;
+                    stats.merged += edges.len() as u32;
+                    note!(e.t0, "retry {retries}: {} dependences added", edges.len());
                     for (i, j) in edges {
-                        added += !g.has(i, j) as u32;
                         g.adj[i][j >> 6] |= 1 << (j & 63);
-                    }
-                    stats.merged += added;
-                    note!(e.t0, "retry {retries}: {added} dependences added");
-                    if added == 0 {
-                        let upto = 2 * w.held();
-                        note!(e.t0, "nothing learned: stepping on to call {upto}");
-                        let grew = w.grow(e, upto, stopped)?;
-                        if !grew.is_empty() {
-                            extra.extend(p.locs.iter().copied().chain(grew));
-                            extra.sort_unstable();
-                            extra.dedup();
-                            continue 'attempt;
-                        }
-                        round = 1;
                     }
                 }
             }
@@ -1483,7 +1295,6 @@ fn finish(
     let locs = w.locs.clone();
     let locs = &locs[..];
     stats.groups = describe(locs, g, comps, masked, w);
-    note!(e.t0, "described {} groups", comps.len());
     let mut changed = vec![false; g.n];
     let stepped = (w.tail + w.period) as u64;
     let mut owner = vec![usize::MAX; g.n];
@@ -1596,7 +1407,7 @@ fn finish(
         .iter()
         .map(|s| (0..stepped).map(|t| s.pair(t)).collect())
         .collect();
-    let mut runs = Vec::new();
+    let (mut rec, mut calls, mut m) = (Rec::events(), Classes::default(), w.start.clone());
     for j in 0..sinks.len() {
         if !sinks[j].cells.iter().any(|&i| g.acts[i]) {
             continue;
@@ -1606,42 +1417,20 @@ fn finish(
             if covered[j].contains(&sinks[j].pair(t)) {
                 continue;
             }
-            runs.push(t);
+            fill(&mut m, w, &sinks, t);
+            stats.situations += 1;
+            if !e.call(&mut m, &mut rec) || !e.new_cells(&rec, &w.cells)?.is_empty() {
+                return Err(MaskFall::Verify);
+            }
+            if calls.intern(&rec.ev).1 && tally(&rec.ev, &mut w.accesses, &mut w.edges, e.volatile)
+            {
+                return Err(MaskFall::Unsupported);
+            }
             for (s, c) in sinks.iter().zip(covered.iter_mut()) {
                 c.insert(s.pair(t));
             }
         }
     }
-    stats.situations += runs.len() as u64;
-    let ran: Vec<Result<Vec<Vec<u32>>, MaskFall>> = runs
-        .par_chunks(RUNS)
-        .map_init(
-            || (Rec::events(), w.start.clone()),
-            |(rec, m), ts| {
-                let mut calls = Classes::default();
-                let mut out = Vec::new();
-                for &t in ts {
-                    fill(m, w, &sinks, t);
-                    if !e.call(m, rec) || !e.new_cells(rec, &w.cells)?.is_empty() {
-                        return Err(MaskFall::Verify);
-                    }
-                    if calls.intern(&rec.ev).1 {
-                        out.push(rec.ev.clone());
-                    }
-                }
-                Ok(out)
-            },
-        )
-        .collect();
-    let mut calls = Classes::default();
-    for evs in ran {
-        for ev in evs? {
-            if calls.intern(&ev).1 && tally(&ev, &mut w.accesses, &mut w.edges, e.volatile) {
-                return Err(MaskFall::Unsupported);
-            }
-        }
-    }
-    let mut rec = Rec::events();
     note!(
         e.t0,
         "situations: {} calls; whole {:?}",
@@ -2056,66 +1845,5 @@ mod tests {
             a.op(&[0x60]);
             agree(&image(&a.done(), &[]), 1 << 20);
         }
-    }
-
-    /// [`mask_orbit`] of `m` on a pool of `threads` threads.
-    fn on_threads(m: &[u8; 0x10000], threads: usize) -> (Orbit, MaskStats) {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .expect("pool");
-        pool.install(|| {
-            let (mut ram, mut cpu) = (Box::new(*m), Cpu::new());
-            mask_orbit(
-                &mut cpu,
-                &mut *ram,
-                PLAY,
-                0,
-                MAX_CYCLES,
-                1 << 20,
-                &AddrSet::default(),
-                &keep(),
-                || false,
-            )
-        })
-    }
-
-    #[test]
-    fn the_result_and_its_counts_do_not_depend_on_the_threads() {
-        for m in [clocked(61, 47), clocked(7, 5)] {
-            let one = on_threads(&m, 1);
-            for threads in [2, 5] {
-                assert_eq!(on_threads(&m, threads), one);
-            }
-        }
-    }
-
-    #[test]
-    fn a_cell_every_call_writes_before_reading_is_not_perturbed() {
-        let mut a = Asm::default();
-        count(&mut a, 0x10, 9, None);
-        a.op(&[0xA5, 0x10, 0x85, 0x12, 0xA5, 0x12, 0x85, 0x13]);
-        event(&mut a, 0x13, 4, 0x20);
-        a.op(&[0x60]);
-        let m = image(&a.done(), &[]);
-        let start = Mach {
-            ram: Box::new(*m),
-            cpu: Cpu::new(),
-        };
-        let (none, kept) = (AddrSet::default(), keep());
-        let e = Entry {
-            pc: PLAY,
-            acc: 0,
-            max_cycles: MAX_CYCLES,
-            volatile: &none,
-            keep: &kept,
-            limit: 1 << 20,
-            t0: std::time::Instant::now(),
-        };
-        let p = probe(&e, &start, &[], &mut || false).expect("probe");
-        let read = read(&p.locs, &[&p.rec]);
-        let at = |a: u32| read[p.locs.iter().position(|&l| l == a).expect("a cell")];
-        assert!(at(0x10) && !at(0x12) && !at(0x13));
-        agree(&m, 1 << 20);
     }
 }

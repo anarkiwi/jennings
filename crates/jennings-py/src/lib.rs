@@ -11,10 +11,10 @@ use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 
 use jennings_core::{
-    cells_digest, cut_calls_given, mask_orbit, memo_orbit, memo_orbit_fibre, orbit, periods,
-    run_to_rts, run_until, trajectory, Access, Accesses, AddrSet, Bus, Census, Change, Check, Cpu,
-    End, FlatBus, FlatMemory, Given, Grain, Hooks, Learn, Periodic, RamBus, Remap, Segment, Stop,
-    Trace, Until, BASE, CONST, MAX_FORKS, MAX_SEGMENTS, REG,
+    cells_digest, cut_calls_given, memo_orbit, memo_orbit_fibre, orbit, periods, run_to_rts,
+    run_until, trajectory, Access, Accesses, AddrSet, Bus, Census, Change, Check, Cpu, End,
+    FlatBus, FlatMemory, Given, Grain, Hooks, Learn, Periodic, RamBus, Remap, Segment, Stop, Trace,
+    Until, BASE, CONST, MAX_FORKS, MAX_SEGMENTS, REG,
 };
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
@@ -1302,77 +1302,6 @@ impl Core {
         }
         stats.set_item("roots", st.roots)?;
         stats.set_item("fanout", st.fanout)?;
-        Ok((
-            ending(o.end),
-            o.states,
-            PyBytes::new(py, &le(&o.accesses)),
-            PyBytes::new(py, &le(&o.edges)),
-            stats,
-        ))
-    }
-
-    /// `orbit`'s accesses and edges with the groups of cells no kept group reads masked and
-    /// followed (`jennings_core::mask_orbit`): `(end, states, accesses, edges, stats)`, `states`
-    /// 0 where the whole repeat is not found, `stats` a dict of `jennings_core::MaskStats`
-    /// counts. The memory must have nothing mapped, watched or observed.
-    #[pyo3(signature = (pc, acc, max_cycles, limit, keep=None, volatile=None))]
-    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-    fn mask_orbit<'py>(
-        &self,
-        py: Python<'py>,
-        pc: u16,
-        acc: i64,
-        max_cycles: u64,
-        limit: usize,
-        keep: Option<&Bound<'py, PyAny>>,
-        volatile: Option<&Bound<'py, PyAny>>,
-    ) -> PyResult<(
-        &'static str,
-        usize,
-        Bound<'py, PyBytes>,
-        Bound<'py, PyBytes>,
-        Bound<'py, PyDict>,
-    )> {
-        let (mut kept, mut vol) = (AddrSet::default(), AddrSet::default());
-        for (lo, hi) in keep.map_or(Ok(vec![(0, 0x10000)]), spans)? {
-            kept.insert_range(lo, hi);
-        }
-        for (lo, hi) in volatile.map_or(Ok(vec![]), spans)? {
-            vol.insert_range(lo, hi);
-        }
-        let got = self.drive(py, true, |cpu, bus, stop| {
-            let mut ram = RamBus::of(bus.inner.mem)?;
-            let stopped = || stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed);
-            Some(mask_orbit(
-                cpu, &mut ram, pc, acc as u8, max_cycles, limit, &vol, &kept, stopped,
-            ))
-        })?;
-        let Some((o, st)) = got else {
-            return Err(PyValueError::new_err(
-                "mask_orbit needs a memory with nothing mapped, watched or observed",
-            ));
-        };
-        let stats = PyDict::new(py);
-        for (name, v) in [
-            ("cells", st.cells as u64),
-            ("kept", st.kept as u64),
-            ("groups", st.groups.len() as u64),
-            ("probe", st.probe),
-            ("trials", st.trials),
-            ("lost", st.lost),
-            ("stepped", st.stepped),
-            ("tail", st.tail),
-            ("period", st.period),
-            ("table", st.table),
-            ("situations", st.situations),
-            ("verified", st.verified),
-            ("attempts", st.attempts as u64),
-            ("merged", st.merged as u64),
-        ] {
-            stats.set_item(name, v)?;
-        }
-        stats.set_item("whole", st.whole)?;
-        stats.set_item("fell", st.fell.map(|f| format!("{f:?}").to_lowercase()))?;
         Ok((
             ending(o.end),
             o.states,

@@ -111,20 +111,3 @@ calls before the groups are masked again by what the calls show, which is Comman
 count. The followed groups on Commando include a 63-state pulse sweep with period 82,656 (all
 its table runs); on Monty a 778-state group of nine cells with period 70,144 from a tail of
 88,194.
-
-### Fewer setup runs, across cores
-
-The same three states, the engine of the section above (`main`) and the one that perturbs only
-cells some call reads before writing, runs the trials, the group counts and the situation runs
-across cores, and steps 2^14 calls before the first mask, back to back on a shared host (72
-CPUs) at load average 33, two runs each, wall seconds:
-
-| routine | main s | now s | main trials | now trials | main stepped | now stepped |
-|---|---|---|---|---|---|---|
-| Commando | 4.70, 5.34 | 0.79, 0.81 | 355,328 | 204,807 | 131,073 | 16,385 |
-| Monty on the Run | 5.31, 4.58 | 5.61, 6.43 | 315,392 | 434,796 | 88,195 | 158,339 |
-| Rock | 3.59, 4.35 | 0.62, 0.69 | 124,672 | 51,968 | 131,073 | 16,385 |
-
-The access and edge sets are unchanged, and equal the memo's. Monty's first mask, from 65,537
-calls, leaves out dependences that only states further on show: five retries, the last of
-which adds none, step it on to 131,074 calls and four rounds of perturbation there find them.

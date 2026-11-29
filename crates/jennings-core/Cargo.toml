@@ -8,4 +8,3 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-rayon = "1.10"
