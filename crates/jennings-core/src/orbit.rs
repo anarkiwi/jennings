@@ -10,7 +10,7 @@ use crate::cpu::Cpu;
 use crate::run::{AddrSet, Stop};
 use crate::taint::{observed_call, Observer, LOAD, STORE};
 
-pub(crate) const STEP: u32 = 1 << 31;
+const STEP: u32 = 1 << 31;
 
 /// A call's instructions and data accesses as [`orbit`] keeps them: [`STEP`] with each
 /// instruction's PC, then `write << 16 | addr` of each data access it names.
@@ -106,16 +106,6 @@ impl Keys {
         new
     }
 
-    #[inline(always)]
-    pub(crate) fn contains(&self, key: u64) -> bool {
-        let hi = (key >> 16) as usize;
-        let lo = key as usize & 0xFFFF;
-        match self.slot.get(hi) {
-            Some(&s) if s != 0 => self.pages[s as usize - 1].1[lo >> 6] >> (lo & 63) & 1 != 0,
-            _ => false,
-        }
-    }
-
     pub(crate) fn sorted(mut self) -> Vec<u64> {
         self.pages.sort_unstable_by_key(|p| p.0);
         let mut out = Vec::new();
@@ -130,43 +120,6 @@ impl Keys {
         }
         out
     }
-}
-
-/// Add the edges and accesses of a call's events `ev` ([`STEP`] and PC, then its accesses) to
-/// `edges` and `accesses`; whether it loaded an address in `volatile`.
-pub(crate) fn tally(ev: &[u32], accesses: &mut Keys, edges: &mut Keys, volatile: &AddrSet) -> bool {
-    let (mut prev, mut read_volatile): (Option<u16>, bool) = (None, false);
-    for &e in ev {
-        if e & STEP != 0 {
-            let at = e as u16;
-            if let Some(p) = prev {
-                edges.insert((p as u64) << 16 | at as u64);
-            }
-            prev = Some(at);
-            continue;
-        }
-        let key = (prev.unwrap_or(0) as u64) << 17 | e as u64;
-        accesses.insert(key);
-        read_volatile |= key & 1 << 16 == 0 && volatile.contains(key as u16);
-    }
-    read_volatile
-}
-
-/// Whether every edge and access of a call's events `ev` is in `edges` and `accesses`.
-pub(crate) fn within(ev: &[u32], accesses: &Keys, edges: &Keys) -> bool {
-    let mut prev: Option<u16> = None;
-    for &e in ev {
-        if e & STEP != 0 {
-            let at = e as u16;
-            if prev.is_some_and(|p| !edges.contains((p as u64) << 16 | at as u64)) {
-                return false;
-            }
-            prev = Some(at);
-        } else if !accesses.contains((prev.unwrap_or(0) as u64) << 17 | e as u64) {
-            return false;
-        }
-    }
-    true
 }
 
 /// Call `pc` with `A = acc` (each call to its RTS or `max_cycles`, as [`crate::run_to_rts`])
@@ -204,7 +157,20 @@ pub fn orbit<B: Bus>(
         let stop = observed_call(cpu, bus, &mut eng, pc, acc, max_cycles, remap, &mut stopped);
         let mut read_volatile = false;
         if calls.intern(&eng.ev).1 {
-            read_volatile = tally(&eng.ev, &mut accesses, &mut edges, volatile);
+            let mut prev: Option<u16> = None;
+            for &e in &eng.ev {
+                if e & STEP != 0 {
+                    let at = e as u16;
+                    if let Some(p) = prev {
+                        edges.insert((p as u64) << 16 | at as u64);
+                    }
+                    prev = Some(at);
+                    continue;
+                }
+                let key = (prev.unwrap_or(0) as u64) << 17 | e as u64;
+                accesses.insert(key);
+                read_volatile |= key & 1 << 16 == 0 && volatile.contains(key as u16);
+            }
         }
         if stop == Stop::Stopped {
             end = End::Stopped;

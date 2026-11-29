@@ -86,28 +86,3 @@ Without a fibre the engine is the one measured above. `perf stat` of the core's 
 on the Commando state, this engine against the one before it, five runs each, interleaved, at
 load averages 2.0 to 4.5: 81.45 to 81.51 against 81.43 to 81.45 billion instructions, 39.5 to
 40.4 against 39.7 to 40.7 billion cycles, 14.11 to 14.42 against 14.18 to 14.55 seconds.
-
-## Masked orbit
-
-`cargo run --release -p jennings-core --example mask -- PC 100000000 {brute|memo} STATE` on
-post-init states, `$D000-$DFFF` volatile and the rest of RAM the state, one run each on a shared
-host, each run beside the engine it is checked against (wall seconds; `brute` is the core's
-`orbit` with a digest of all 60 KiB of state per call, `memo` is `memo_orbit` at `split`):
-
-| routine | play | load | mask s | against | its s | perturbed calls | stepped | table runs | situation runs | verified |
-|---|---|---|---|---|---|---|---|---|---|---|
-| Commando | `$1003` | 16 | 1.95 | brute | 410.7 | 166,656 | 131,073 | 10,608 | 10,608 | 2,048 |
-| Monty on the Run | `$8012` | 16 | 2.74 | memo | 5.48 | 298,240 | 88,195 | 28,611 | 28,611 | 2,048 |
-| Rock | `$110C` | 17 | 1.56 | memo | 21.02 | 95,232 | 131,073 | 2,007 | 1,941 | 2,048 |
-
-In every row the access and edge sets equalled the other engine's. The calls to the first repeat
-of the whole state are 10,580,744 (Commando), 3,034,242 (Monty) and 15,208,706 (Rock); the
-masked orbit gives none of them, since each has masked groups that change nothing a call does
-and so are not followed.
-
-Kept cells and their repeat: Commando 23 of 70 cells, tail 1, period 11,808; Monty 33 of 82,
-tail 1, period 70,144; Rock 10 of 70, tail 1, period 2,208. Stepping runs to a budget of 2^17
-calls before the groups are masked again by what the calls show, which is Commando's and Rock's
-count. The followed groups on Commando include a 63-state pulse sweep with period 82,656 (all
-its table runs); on Monty a 778-state group of nine cells with period 70,144 from a tail of
-88,194.
