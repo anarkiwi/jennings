@@ -61,8 +61,9 @@ pub(crate) struct Flow {
     pub vals: &'static [(u8, u32)],
 }
 
+/// A fast multiplicative hasher for small integer keys.
 #[derive(Default)]
-pub(crate) struct Fx(pub(crate) u64);
+pub struct Fx(pub(crate) u64);
 
 impl Fx {
     #[inline(always)]
@@ -97,8 +98,10 @@ impl Hasher for Fx {
     }
 }
 
-pub(crate) type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<Fx>>;
-pub(crate) type FxSet<K> = HashSet<K, BuildHasherDefault<Fx>>;
+/// A map hashed by [`Fx`].
+pub type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<Fx>>;
+/// A set hashed by [`Fx`].
+pub type FxSet<K> = HashSet<K, BuildHasherDefault<Fx>>;
 
 /// Interned sorted location sets; id 0 is the empty set and unions are memoised.
 struct Sets {

@@ -342,6 +342,8 @@ each unit's state at phase `t0` repeats, every later call meets only situations 
 A run is checked against what the proof assumes: its edges must all be among the edges
 learned (taint seen only over learned code), the kept cells after it must be the cycle's,
 and it must load no volatile address. A run failing any check, or a unit not repeating
-within 2^24 calls (`kept.CHAIN`), or more than 2^17 situations run in all (`kept.RUNS`, past
-which the memo is the cheaper route), sends the result to the memo. No result of this route is an
+within 2^24 calls (`kept.CHAIN`), or more than 2^22 situations run in all (`kept.RUNS`),
+sends the result to the memo. The native core follows each unit on a thread of its own
+(`jennings._core.follow_units`); `kept.python` is the same following in Python, which the tests
+hold it to. No result of this route is an
 upper bound.
