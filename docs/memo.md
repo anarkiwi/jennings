@@ -277,3 +277,53 @@ hashes then being equal, as equal states' hashes always are.
 | `fanout` | `(location, nodes, values)`: the locations that tell most held units apart |
 
 Measurements on real play routines are in [memo-measurements.md](memo-measurements.md).
+
+## Masked orbit
+
+`jennings_core::mask_orbit(cpu, bus, pc, acc, max_cycles, limit, volatile, keep, stopped)`
+(`crates/jennings-core/src/memo/mask.rs`) gives the accesses and edges of the brute-force orbit
+without stepping its whole period. Its claim is the two sets, equal to `NativeMPU.orbit`'s; the
+call of the first repeat of the whole state is given (`MaskStats::whole`, and `states`) only
+where it falls out of what was followed, else `states` is 0. Where anything below fails it
+returns [`memo_orbit`](#units)'s result at `split` instead (`MaskStats::fell`), which leaves the
+memory and registers brute force leaves; otherwise `cpu` and `bus` are left as they were.
+
+### Groups, found by trying
+
+The cells are the memory in `keep` the calls store, and the registers that differ between call
+entries. At states spread over a probe of calls, and again over the calls stepped below, each
+cell is given other values it was seen to hold, one call is run, and the cells whose next values
+differ from the unperturbed call's depend on it; a cell whose change alters the call's
+instructions or accesses changes what the call does. Cells that depend on each other both ways
+are one group; the groups form a graph without cycles.
+
+### Mask and kept repeat
+
+Masked are the groups no kept group reads: those nothing reads, and those whose readers are all
+masked and whose cells with every group they depend on repeat with more than four times the
+period of those groups alone, or not at all within the calls stepped. The kept cells are closed
+under dependence, so they repeat on their own: the calls are stepped plainly, with every call's
+accesses and edges collected, until the kept cells' state first repeats. That covers everything
+any kept cell can do.
+
+### Masked groups
+
+A masked group that changes what a call does, or feeds one that does, is followed: its next
+state is a function of its own state and its parents' values (kept cells, or cells of masked
+groups followed before it), so it is followed through its parents' joint cycle by a table of
+those transitions, each found by running one call from the state the calls reach there, until
+its state at the cycle's start repeats. Each (own state, parents' values) it meets is then run
+once more from the state the calls reach where it first occurs, for its accesses and edges. A
+masked group that changes nothing a call does and feeds no group that does (a register no call
+reads, stack bytes below the stack pointer) is not followed.
+
+### Verification
+
+The groups rest on sampled perturbation. What guards the result: every transition the stepped
+calls made must agree with a followed group's table, and stretches of calls run from states
+predicted at far calls must reach the states predicted for the calls after them (kept and
+followed cells) and take no access or edge outside the sets. A disagreement is explained by
+setting the differing cells of the two states one at a time (then a set of them from which none
+can be left out) and seeing which moves the group; those dependences are added and the run is
+made again, its followed groups kept where their parents did not change. A result that does not
+pass is never returned: past the retries the memo's is.
