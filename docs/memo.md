@@ -298,8 +298,12 @@ which is `memo.state_cells`. `stats["route"]` names the route each result took:
   (`cells`), to their first repeat within `limit` calls; the calls are learned again up to that
   repeat, and the memo run again over the fed cells those calls give, until no call before the
   repeat adds one. The result is the events of the calls before it; `states` is 0.
+- `kept-far`: where the fed cells do not repeat within `limit` calls, the memo over the kept
+  cells alone (`cells`) to their first repeat within `limit` calls, and the kept route over
+  the calls to it, learned from them all. A kept repeat within calls already learned from, where
+  the kept route has failed, is not taken again.
 - `fallback`: the memo over the whole state, where a call fails, loads a volatile address or
-  none of the fed, kept and fed-far routes completes.
+  none of the fed, kept, fed-far and kept-far routes completes.
 
 Why a `fed` result is the whole orbit's. In every call stepped, the path taken and the
 addresses accessed depend only on the fed cells, since nothing else taints a branch or an
@@ -315,6 +319,10 @@ up to it, and the fed cells are those of that learning: the argument above holds
 up to the repeat, whatever the cells outside them hold. Cells outside the fed cells taint no
 address and no branch, and no fed cell's next value, so they are left out of the repeat; a
 counter nothing branches on, or the stack bytes a voice loop pushes, no longer keeps it open.
+
+A `kept-far` result is a `kept` result over more calls learned: the memo only says how many
+calls to learn from, and the kept route then finds the kept cells' repeat in its own
+trajectory of the fed cells and checks every following run as it always does.
 
 What it rests on is the taint tracker being complete: a flow it misses is a dependence the
 proof does not see. A path not taken needs no flow of its own, since a location that could send

@@ -122,12 +122,13 @@ def _far(mpu, pc, acc, max_cycles, limit, learned, volatile):
     C = importlib.import_module("jennings.coverage.components")
     state, kw = C.machine(mpu), {"acc": acc, "max_cycles": max_cycles}
     try:
-        comps = C.learn(state, pc, learned, exclude=tuple(volatile), **kw)
+        comps, tried = C.learn(state, pc, learned, exclude=tuple(volatile), **kw), learned
         while True:
             cells = sorted(comps.feed)
             got = orbit(C.machine(mpu), pc, acc, max_cycles, limit, cells=cells, volatile=volatile)
             if got[0] != "closed":
-                return None
+                run = acc, max_cycles, limit, learned, tried
+                return _kept_far(mpu, pc, run, comps, volatile)
             if got[1] <= learned:
                 stats = {"route": "fed-far", "learned": learned, "memo": got[4]["calls"]}
                 return _events(state, pc, kw, volatile, got[1], stats, comps, None)
@@ -135,6 +136,26 @@ def _far(mpu, pc, acc, max_cycles, limit, learned, volatile):
             comps = C.learn(state, pc, learned, exclude=tuple(volatile), **kw)
     except RuntimeError:
         return None
+
+
+def _kept_far(mpu, pc, run, comps, volatile):
+    """:func:`_fed` over the calls to the first repeat within ``limit`` of the kept cells of
+    ``comps``, learned over ``learned`` calls, by the memo over them alone, where that route has
+    not been taken over those calls (``tried``); None where it fails (``run``: ``acc``,
+    ``max_cycles``, ``limit``, ``learned``, ``tried``)."""
+    acc, max_cycles, limit, learned, tried = run
+    taken = learned == tried
+    keep = importlib.import_module("jennings.kept").units(comps)[0]
+    if not keep:
+        return None
+    C = importlib.import_module("jennings.coverage.components")
+    got = orbit(C.machine(mpu), pc, acc, max_cycles, limit, cells=keep, volatile=volatile)
+    if got[0] != "closed" or (taken and got[1] <= learned):
+        return None
+    fed = _fed(mpu, pc, acc, max_cycles, max(got[1], learned), volatile)
+    if fed is None:
+        return None
+    return fed[0], fed[1], {**fed[2], "route": fed[2]["route"] + "-far"}
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments

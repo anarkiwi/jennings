@@ -478,3 +478,38 @@ def test_fed_cells_that_do_not_repeat_within_the_limit_fall_back_to_the_memo():
     src = LATE.replace("cmp #200", "cmp v+2")
     got = proven(image(src)[0], 1 << 16, learn=1 << 10)
     assert got[4]["route"] == "fallback" and got[0] == "open"
+
+
+def test_kept_cells_repeating_past_the_calls_learned_are_followed_from_their_repeat():
+    src = """
+    inc a
+    lda a
+    cmp #31
+    bne +
+    lda #0
+    sta a
++   inc b
+    lda b
+    cmp #37
+    bne +
+    lda #0
+    sta b
++   lda a
+    ora b
+    bne +
+    inc u
++   ldx u
+    sta tab,x
+    rts
+a   !byte 0
+b   !byte 0
+u   !byte 0
+tab !fill 256, 0
+"""
+    ram, s = image(src)
+    got = proven(ram, 1 << 18, learn=1 << 10)
+    assert got[4]["route"] == "kept-far" and got[4]["learned"] == 31 * 37, got[4]
+    over = [s["a"], s["b"], s["u"]]
+    (end, _, accesses, edges), _ = brute_force(ram, 1 << 20, cells=over, volatile=RAM["volatile"])
+    assert end == "closed" and (list(got[2]), list(got[3])) == (accesses, edges)
+    assert all(stored(got, s["tab"] + i) for i in range(256))
