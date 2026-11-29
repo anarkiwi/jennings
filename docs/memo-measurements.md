@@ -94,16 +94,38 @@ post-init state from gravity-inversion's `liftcheck.song_states`. `memo.flow` wa
 `memo.orbit` over the same whole state (`memo.state_cells`: RAM but `$D000-$DFFF`, and the
 carried registers), with a limit of 4,000,000 calls and 2 threads per process, on a 32-CPU host.
 
-| sample | same | wrong | reference open | reference volatile | memo-first | fed | fallback |
-|---|---|---|---|---|---|---|---|
-| 10,000, seed 20261129 | 8,806 | 0 | 311 | 883 | 9,298 | 148 | 554 |
-| 2,000, seed 7 | 1,744 | 0 | 76 | 179 (and 1 jam) | 1,836 | 36 | 128 |
+| sample | same | wrong | reference open | reference volatile | memo-first | fed | kept | fallback |
+|---|---|---|---|---|---|---|---|---|
+| 10,000, seed 20261129 | 8,806 | 0 | 311 | 883 | 9,298 | 148 | 119 | 435 |
+| 2,000, seed 7 | 1,744 | 0 | 76 | 179 (and 1 jam) | 1,836 | 36 | 17 | 111 |
 
-These are seconds on the 10,000-tune sample, by route:
+Of the 311 tunes the memo leaves open on the 10,000-tune sample, 38 are proven by the fed
+route and 42 by the kept route; of the 76 on the second sample, 7 and 9. Every kept result is
+exact: the route has no upper-bound outcome.
 
-- **memo-first:** 366.3 against the memo's 366.5.
-- **fed, where the memo closes:** 139.6 against 172.0.
-- **fed, where the memo stays open:** 47.1 against 181.8. These 38 tunes are proven here and left open by the memo.
-- **fallback:** 2,866.0 against 2,037.3. The median cost is 1.3 s more per tune, spent learning over 2^18 calls before the memo runs.
+These are seconds on the 10,000-tune sample, by route and by how the memo ends:
 
-In the fed results, the fed cells are every persistent location that taints an address or a branch, together with their ancestors. No group is left out of them, so nothing remains to enumerate.
+| route | memo ends | tunes | flow | memo |
+|---|---|---|---|---|
+| memo-first | closed | 8,415 | 365.3 | 366.3 |
+| memo-first | volatile | 883 | 5.8 | 5.8 |
+| fed | closed | 110 | 137.6 | 172.6 |
+| fed | open | 38 | 46.9 | 184.8 |
+| kept | closed | 77 | 292.8 | 97.9 |
+| kept | open | 42 | 167.3 | 199.2 |
+| fallback | closed | 204 | 817.5 | 333.2 |
+| fallback | open | 231 | 2,279.0 | 1,410.7 |
+
+A fallback pays for learning over 2^18 calls and for following units up to `kept.RUNS`
+situations before the memo runs. A situation run costs a call from Python.
+
+Named tunes, against the memo over the whole state with a limit of 4,000,000 calls:
+
+| tune | memo | memo s | flow route | flow s | accesses | edges |
+|---|---|---|---|---|---|---|
+| Commando | open at 4,000,000 | 2.4 | kept: 21 of 38 fed cells kept, 6 units, period 11,808, no runs | 1.4 | 2,972 = 2,972 | 376 = 376 |
+| Monty on the Run | closed at 3,034,242 | 1.9 | fallback | 5.3 | 5,343 = 5,343 | 374 = 374 |
+| Y2K-Ending | closed at 2,946,432 | 1.7 | kept: 46 of 85 fed cells kept, 8 units, period 2, no runs | 1.7 | 2,048 = 2,048 | 565 = 565 |
+
+Monty on the Run takes the kept route when following is unbounded, needing 1,621,841 situations
+run, more than `kept.RUNS`.
