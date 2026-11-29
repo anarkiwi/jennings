@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::access::Accesses;
 use crate::bus::Bus;
 use crate::cpu::Cpu;
+use crate::memo::{memo_calls, Calls, Grain};
 use crate::run::{run_to_rts, AddrSet, Stop, Trace};
 use crate::taint::{FxMap, FxSet, REG};
 
@@ -90,10 +91,14 @@ impl Bus for Undo<'_> {
 }
 
 fn put(cpu: &mut Cpu, ram: &mut Undo, loc: u32, v: u8) {
-    if loc < REG {
-        ram.write(loc as u16, v);
-        return;
+    match loc < REG {
+        true => ram.write(loc as u16, v),
+        false => set(cpu, loc, v),
     }
+}
+
+/// Set register location `loc` ([`REG`] + index) to `v`, a flag to whether `v` is nonzero.
+fn set(cpu: &mut Cpu, loc: u32, v: u8) {
     let f = (v != 0) as u8;
     match loc - REG {
         0 => cpu.a = v,
@@ -111,7 +116,7 @@ fn put(cpu: &mut Cpu, ram: &mut Undo, loc: u32, v: u8) {
     }
 }
 
-fn get(cpu: &Cpu, ram: &[u8; 0x10000], loc: u32) -> u8 {
+fn get(cpu: &Cpu, ram: &[u8], loc: u32) -> u8 {
     if loc < REG {
         return ram[loc as usize];
     }
@@ -141,6 +146,98 @@ struct Machine<'a> {
 /// A situation run: the unit's next own cells, and whether the kept cells after it are those
 /// given; None where the call does not return or loads a volatile address.
 type Ran = Option<(Vec<u8>, bool)>;
+
+/// How a situation is run: the call from `row` with the `own` columns set to `values`, the
+/// kept cells after it compared with `kept`, its events added to `got` where it is run alone.
+trait Runner {
+    fn run(
+        &mut self,
+        row: &[u8],
+        own: &[usize],
+        values: &[u8],
+        kept: &[u8],
+        got: &mut Followed,
+    ) -> Ran;
+}
+
+impl Runner for Machine<'_> {
+    fn run(
+        &mut self,
+        row: &[u8],
+        own: &[usize],
+        values: &[u8],
+        kept: &[u8],
+        got: &mut Followed,
+    ) -> Ran {
+        Machine::run(self, row, own, values, kept, got)
+    }
+}
+
+/// Situations run through one memo over a RAM image recording the addresses written; the
+/// memo gathers their events.
+struct Memoised<'c, 't, 'r, 'a, 'm, 'u> {
+    routine: &'a Routine<'a>,
+    calls: &'c mut Calls<'t, 'r, 'm, Undo<'u>>,
+}
+
+impl Memoised<'_, '_, '_, '_, '_, '_> {
+    fn put(&mut self, cpu: &mut Cpu, loc: u32, v: u8) {
+        match loc < REG {
+            true => self.poke(loc as u16, v),
+            false => set(cpu, loc, v),
+        }
+    }
+
+    /// Set the byte at `addr` to `v` where it differs.
+    fn poke(&mut self, addr: u16, v: u8) {
+        if self.calls.peek(addr) != v {
+            self.calls.poke(addr, v);
+        }
+    }
+
+    fn get(&mut self, cpu: &Cpu, loc: u32) -> u8 {
+        match loc < REG {
+            true => self.calls.peek(loc as u16),
+            false => get(cpu, &[], loc),
+        }
+    }
+}
+
+impl Runner for Memoised<'_, '_, '_, '_, '_, '_> {
+    fn run(
+        &mut self,
+        row: &[u8],
+        own: &[usize],
+        values: &[u8],
+        kept: &[u8],
+        _got: &mut Followed,
+    ) -> Ran {
+        let r = self.routine;
+        let mut cpu = r.cpu.clone();
+        for (&loc, &v) in r.cells.iter().zip(row) {
+            self.put(&mut cpu, loc, v);
+        }
+        for (&c, &v) in own.iter().zip(values) {
+            self.put(&mut cpu, r.cells[c], v);
+        }
+        let stop = self.calls.call(&mut cpu);
+        let ok = stop == Stop::Sp && !cpu.jammed && !self.calls.read_volatile();
+        let out = ok.then(|| {
+            let next = own.iter().map(|&c| self.get(&cpu, r.cells[c])).collect();
+            let cells = r.cells[..kept.len()].iter().zip(kept);
+            let same = cells.into_iter().all(|(&loc, &v)| self.get(&cpu, loc) == v);
+            (next, same)
+        });
+        let dirty = std::mem::take(&mut self.calls.bus().dirty);
+        for &a in &dirty {
+            self.poke(a, r.ram[a as usize]);
+        }
+        let undo = self.calls.bus();
+        undo.dirty = dirty;
+        undo.dirty.clear();
+        out
+    }
+}
 
 impl<'a> Machine<'a> {
     fn new(routine: &'a Routine<'a>) -> Self {
@@ -221,27 +318,78 @@ fn pick(row: &[u8], cols: &[usize]) -> Vec<u8> {
 /// Follow `unit` through `cycle` from the stepped calls until its state at the cycle's start
 /// repeats, running at most `chain` calls and, shared with other units, `runs` situations
 /// counted in `ran`.
+///
+/// With `memo` the situations run through one memo, else each is run alone; the result is the
+/// same.
 pub fn follow(
     routine: &Routine,
+    cycle: &Cycle,
+    unit: &Unit,
+    (chain, runs): (u64, u64),
+    ran: &AtomicU64,
+    memo: bool,
+) -> Followed {
+    if !memo {
+        return follow_by(cycle, unit, chain, runs, ran, &mut Machine::new(routine));
+    }
+    let mut ram = Box::new(*routine.ram);
+    let mut undo = Undo {
+        ram: &mut ram,
+        dirty: Vec::new(),
+    };
+    let r = routine;
+    let (mut got, accesses, edges) = memo_calls(
+        &mut undo,
+        r.pc,
+        r.acc,
+        r.max_cycles,
+        r.volatile,
+        Grain::Split,
+        |calls| {
+            let mut m = Memoised { routine, calls };
+            for &loc in routine.cells.iter().filter(|&&loc| loc < REG) {
+                m.calls.poke(loc as u16, routine.ram[loc as usize]);
+            }
+            follow_by(cycle, unit, chain, runs, ran, &mut m)
+        },
+    );
+    got.accesses.extend(accesses);
+    got.edges.extend(edges);
+    got
+}
+
+fn follow_by(
     cycle: &Cycle,
     unit: &Unit,
     chain: u64,
     runs: u64,
     ran: &AtomicU64,
+    machine: &mut impl Runner,
 ) -> Followed {
     let mut got = Followed::default();
-    let mut table: FxMap<(Vec<u8>, Vec<u8>), Vec<u8>> = FxMap::default();
     let n = cycle.len();
+    let mut ids: FxMap<Vec<u8>, u32> = FxMap::default();
+    let ctx: Vec<[u8; 4]> = (0..n)
+        .map(|t| {
+            let fresh = ids.len() as u32;
+            let id = *ids
+                .entry(pick(cycle.row(t), &unit.context))
+                .or_insert(fresh);
+            id.to_le_bytes()
+        })
+        .collect();
+    let keyed = |key: &mut Vec<u8>, t: usize, own: &[u8]| {
+        key.clear();
+        key.extend_from_slice(&ctx[t]);
+        key.extend_from_slice(own);
+    };
+    let (mut table, mut key): (FxMap<Vec<u8>, Vec<u8>>, Vec<u8>) = Default::default();
     for t in 0..n - 1 {
-        let key = (
-            pick(cycle.row(t), &unit.own),
-            pick(cycle.row(t), &unit.context),
-        );
-        table
-            .entry(key)
-            .or_insert_with(|| pick(cycle.row(t + 1), &unit.own));
+        keyed(&mut key, t, &pick(cycle.row(t), &unit.own));
+        if !table.contains_key(&key) {
+            table.insert(key.clone(), pick(cycle.row(t + 1), &unit.own));
+        }
     }
-    let mut machine = Machine::new(routine);
     let end = cycle.tail + cycle.period;
     let mut own = pick(cycle.row(end), &unit.own);
     let mut aligned: FxSet<Vec<u8>> = FxSet::default();
@@ -252,25 +400,24 @@ pub fn follow(
             got.repeated = true;
             return got;
         }
-        let key = (own, pick(cycle.row(p), &unit.context));
-        let next = match table.get(&key) {
-            Some(next) => next.clone(),
+        keyed(&mut key, p, &own);
+        match table.get(&key) {
+            Some(next) => own.copy_from_slice(next),
             None => {
                 if ran.fetch_add(1, Ordering::Relaxed) >= runs {
                     return got;
                 }
                 got.runs += 1;
                 let kept = &cycle.row(cycle.phase(t + 1))[..cycle.kept];
-                match machine.run(cycle.row(p), &unit.own, &key.0, kept, &mut got) {
+                match machine.run(cycle.row(p), &unit.own, &own, kept, &mut got) {
                     Some((next, true)) => {
-                        table.insert(key, next.clone());
-                        next
+                        own.copy_from_slice(&next);
+                        table.insert(key.clone(), next);
                     }
                     _ => return got,
                 }
             }
-        };
-        own = next;
+        }
         got.steps += 1;
         t += 1;
     }
@@ -282,14 +429,14 @@ pub fn follow_all(
     routine: &Routine,
     cycle: &Cycle,
     units: &[Unit],
-    chain: u64,
-    runs: u64,
+    bounds: (u64, u64),
+    memo: bool,
 ) -> Vec<Followed> {
     let ran = AtomicU64::new(0);
     std::thread::scope(|s| {
         let handles: Vec<_> = units
             .iter()
-            .map(|u| s.spawn(|| follow(routine, cycle, u, chain, runs, &ran)))
+            .map(|u| s.spawn(|| follow(routine, cycle, u, bounds, &ran, memo)))
             .collect();
         handles
             .into_iter()

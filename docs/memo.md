@@ -345,5 +345,13 @@ and it must load no volatile address. A run failing any check, or a unit not rep
 within 2^24 calls (`kept.CHAIN`), or more than 2^22 situations run in all (`kept.RUNS`),
 sends the result to the memo. The native core follows each unit on a thread of its own
 (`jennings._core.follow_units`); `kept.python` is the same following in Python, which the tests
-hold it to. No result of this route is an
-upper bound.
+hold it to. No result of this route is an upper bound.
+
+The native core runs a unit's situations through one memo (`memo_calls` in `memo.rs`). Each
+situation is set up by writes the memo sees: the stepped call's cells, the unit's own, and the
+bytes the situation before it wrote put back. The memo replays a stored unit only where every
+location it read holds what it held then, and memory no write has reached is the routine's
+state's throughout, so each situation runs as it runs alone, with the same end, writes and
+registers. A replay adds no access or edge because the run it records added them; a failed
+situation ends the following, whose result is then not used. `follow_units(..., memo=False)`
+runs each situation alone, and the tests hold the two to each other.

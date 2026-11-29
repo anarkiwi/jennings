@@ -335,3 +335,54 @@ def test_the_native_follower_is_the_python_one(seed, monkeypatch):
     again = proven(ram, 1 << 15, learn=1 << 6)
     assert again[4] == got[4]
     assert list(again[2]) == list(got[2]) and list(again[3]) == list(got[3])
+
+
+def _gated(rng):
+    """A routine whose access, gated by a left-out counter of a random prime length, is indexed
+    by a kept counter of a shorter one, so its situations outrun the calls learned from."""
+    k, u, hit = rng.randint(7, 13), rng.choice((163, 179, 191, 211, 233, 251)), rng.randint(0, 150)
+    return f"""
+    inc k
+    lda k
+    cmp #{k}
+    bne +
+    lda #0
+    sta k
++   inc u
+    lda u
+    cmp #{u}
+    bne +
+    lda #0
+    sta u
++   cmp #{hit}
+    bne +
+    ldx k
+    sta tab,x
+    inc w
++   rts
+k   !byte 0
+u   !byte 0
+w   !byte 0
+tab !fill 16, 0
+"""
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_situations_run_through_the_memo_are_those_run_alone(seed, monkeypatch):
+    ram, _ = image(_gated(random.Random(seed)))
+    got = proven(ram, 1 << 16, learn=1 << 10)
+    assert got[4]["route"] == "kept" and got[4]["runs"] > 0, got[4]
+    real = kept._core()
+
+    class Alone:  # pylint: disable=too-few-public-methods
+        """The native core with each situation run alone."""
+
+        @staticmethod
+        def follow_units(*args):
+            """``follow_units`` without the memo."""
+            return real.follow_units(*args, memo=False)
+
+    monkeypatch.setattr(kept, "_core", lambda: Alone)
+    again = proven(ram, 1 << 16, learn=1 << 10)
+    assert again[4] == got[4]
+    assert list(again[2]) == list(got[2]) and list(again[3]) == list(got[3])
