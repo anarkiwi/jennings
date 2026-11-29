@@ -291,10 +291,11 @@ which is `memo.state_cells`. `stats["route"]` names the route each result took:
   control, the stack included) is taken over every call stepped. The fed cells are the
   persistent locations that taint a load or store address or a branch, together with every
   location their next values depend on. The calls are stepped until the fed cells first repeat
-  within the calls learned from, doubling those calls as needed. The result is the events of
-  the calls before that repeat; `states` is 0.
+  within the calls learned from (`learn`, 2^18). The result is the events of the calls before
+  that repeat; `states` is 0.
+- `kept`: where the fed cells do not repeat, the sink groups among them are left out (below).
 - `fallback`: the memo over the whole state, where a call fails, loads a volatile address or
-  the fed cells do not repeat within `limit`.
+  neither the fed nor the kept route completes.
 
 Why a `fed` result is the whole orbit's. In every call stepped, the path taken and the
 addresses accessed depend only on the fed cells, since nothing else taints a branch or an
@@ -310,3 +311,37 @@ bytes, in operands and opcodes they write and in registers between calls, a stor
 skips, a counter compared against a value it reaches only late, a call running out of cycles,
 and hundreds of random routines, all against `NativeMPU.orbit` over the same state. A call
 that fails or loads a volatile address sends the result to the memo.
+
+A reference over RAM alone under-reports: where a register carries state from one call to the
+next, two calls with equal RAM can differ, and a RAM-only memo closes at the first equal RAM.
+The reference the survey (`tools/flow_survey.py`) compares against is over the whole state.
+
+### Leaving out the sink groups
+
+`jennings.kept` handles fed cells that do not repeat within the calls learned from, as when
+independent counters of coprime lengths make the joint period long. In the graph of the fed
+cells' dependences (an edge from each location to those whose next values it taints), the sink
+groups are the strongly connected parts that no other fed cell depends on. Groups sharing a
+site, a load, store or branch whose taint holds cells of both, are joined into one unit. The
+kept cells are the fed cells less the units; they are ancestor-closed, so their next values
+depend on kept cells alone.
+
+The calls are stepped until the kept cells first repeat (tail `t0`, period `T`). Each unit is
+then followed: its next state depends only on its own cells and its context, the kept cells its
+cells and its sites depend on. Its transitions are tabled from the calls stepped, keyed on its
+own state and its context. Past those calls it is stepped through the kept cycle by the table,
+and a situation the table lacks is run: the call at that phase of the cycle, its unit's cells
+set to the unit's state there. Following stops when the unit's state at phase `t0` repeats.
+
+Why the result is exact. The kept cells' state at every call is known from the cycle, and each
+unit's state at every call follows from its own previous state and its context, so the
+situations the following meets are the units' states at real calls, in order. Every situation
+run therefore occurs; none is supposed. A unit's sites depend only on it and its context, and
+units share no site, so a call's events are those of the situations its units are in. Once
+each unit's state at phase `t0` repeats, every later call meets only situations already met.
+A run is checked against what the proof assumes: its edges must all be among the edges
+learned (taint seen only over learned code), the kept cells after it must be the cycle's,
+and it must load no volatile address. A run failing any check, or a unit not repeating
+within 2^24 calls (`kept.CHAIN`), or more than 2^17 situations run in all (`kept.RUNS`, past
+which the memo is the cheaper route), sends the result to the memo. No result of this route is an
+upper bound.

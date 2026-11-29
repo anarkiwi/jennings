@@ -224,3 +224,70 @@ def test_calls_with_no_state_their_events_depend_on_are_one_call():
     ram, _ = image("    lda #3\n    sta out\n    inc n\n    rts\nout !byte 0\nn !byte 0")
     got = proven(ram, 1 << 12)
     assert got[4]["route"] == "fed" and got[4]["fed"] == 0
+
+
+def kept_route(src, limit, learn=1 << 10):
+    """:func:`proven` of ``src`` learning from ``learn`` calls, which must take the kept route."""
+    ram, s = image(src)
+    got = proven(ram, limit, learn=learn)
+    assert got[4]["route"] == "kept", got[4]
+    return got, s
+
+
+def test_counters_nothing_else_reads_are_followed_past_the_calls_learned():
+    src = """
+    inc a
+    lda a
+    cmp #61
+    bne +
+    lda #0
+    sta a
++   cmp #7
+    bne +
+    sta ha
++   inc b
+    lda b
+    cmp #47
+    bne +
+    lda #0
+    sta b
++   cmp #9
+    bne +
+    sta hb
++   rts
+a  !byte 0
+b  !byte 0
+ha !byte 0
+hb !byte 0
+"""
+    got, s = kept_route(src, 1 << 13)
+    assert got[4]["units"] == 2 and stored(got, s["ha"]) and stored(got, s["hb"])
+
+
+def test_an_access_a_left_out_counter_gates_is_met_with_every_kept_value():
+    src = """
+    inc k
+    lda k
+    cmp #7
+    bne +
+    lda #0
+    sta k
++   lda k
+    sta j
+    inc u
+    lda u
+    cmp #200
+    bne +
+    lda #0
+    sta u
++   cmp #150
+    bne +
+    ldx k
+    sta tab,x
++   rts
+k   !byte 0
+j   !byte 0
+u   !byte 0
+tab !fill 8, 0
+"""
+    kept_route(src, 1 << 12, learn=1 << 8)

@@ -84,18 +84,21 @@ def _fed(mpu, pc, acc, max_cycles, calls, volatile):
     try:
         comps = C.learn(state, pc, calls, exclude=tuple(volatile), **kw)
         cells = sorted(comps.feed)
-        found = _first_repeat(C.trajectory(state, pc, cells, calls, **kw)) if cells else (0, 1)
+        rows = C.trajectory(state, pc, cells, calls, **kw) if cells else None
+        found = _first_repeat(rows) if cells else (0, 1)
+        if found is None:
+            kept = importlib.import_module("jennings.kept")
+            got = kept.kept_orbit(comps, (pc, acc, max_cycles), state, volatile, rows)
+            return None if got is None else (got[0], got[1], {"route": "kept", **got[2]})
     except RuntimeError:
-        return None
-    if found is None:
         return None
     run = C.Calls(state, pc, **kw).run(found[1])
     accesses = _orbit_keys(run.seen("accesses", found[1])[0], volatile)
     if accesses is None:
         return None
     edges = importlib.import_module("numpy").sort(run.seen("edges", found[1])[0])
-    stats = {"learned": calls, "persistent": len(comps.persistent), "fed": len(cells)}
-    stats.update(tail=found[0], period=found[1] - found[0])
+    stats = {"route": "fed", "learned": calls, "persistent": len(comps.persistent)}
+    stats.update(fed=len(cells), tail=found[0], period=found[1] - found[0])
     return accesses, edges, stats
 
 
@@ -116,7 +119,7 @@ def flow(mpu, pc, acc, max_cycles, limit, quick=QUICK, learn=QUICK, **state):
     volatile = [range(lo, hi) for lo, hi in _spans(state.get("volatile", ()))]
     fed = _fed(mpu, pc, acc, max_cycles, min(limit, max(learn, FIRST)), volatile)
     if fed is not None:
-        return "closed", 0, fed[0], fed[1], {"route": "fed", **fed[2]}
+        return "closed", 0, fed[0], fed[1], fed[2]
     got = orbit(mpu, pc, acc, max_cycles, limit, **state)
     return (*got[:4], {"route": "fallback", **got[4]})
 

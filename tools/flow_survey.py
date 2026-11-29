@@ -65,6 +65,7 @@ def run(conn, job):
             "accesses": np.asarray(acc, dtype=np.uint64).tolist(),
             "edges": np.asarray(edges, dtype=np.uint64).tolist(),
             "route": stats.get("route"),
+            "stats": {k: int(v) for k, v in stats.items() if isinstance(v, (int, np.integer))},
         }
     )
 
@@ -153,6 +154,19 @@ def survey(opts):
             f.flush()
 
 
+def named(opts):
+    """Run the tunes ``opts.paths`` into ``opts.out``, one line each to stdout."""
+    ctx = multiprocessing.get_context("forkserver")
+    with open(opts.out, "a", encoding="utf-8") as f:
+        for path in tqdm(opts.paths):
+            row = tune(path, opts, ctx)
+            f.write(json.dumps(row) + "\n")
+            f.flush()
+            got, ref = row["got"], row["ref"]
+            print(path.name, row["verdict"], got.get("route"), got.get("stats"), flush=True)
+            print(f"  seconds {got.get('seconds')} memo {ref.get('seconds')}", flush=True)
+
+
 def tally(rows):
     """Lines of text: the verdicts, the routes, the seconds and every wrong tune of ``rows``."""
     out = [f"{len(rows)} tunes"]
@@ -185,22 +199,28 @@ def main(argv=None):
     """Command line entry."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="command", required=True)
-    r = sub.add_parser("run")
+    limits = argparse.ArgumentParser(add_help=False)
+    limits.add_argument("--limit", type=int, default=4_000_000)
+    limits.add_argument("--wall", type=float, default=300)
+    limits.add_argument("--memory", type=int, default=12)
+    limits.add_argument("--states", default="liftcheck:song_states")
+    r = sub.add_parser("run", parents=[limits])
     r.add_argument("hvsc", type=pathlib.Path)
     r.add_argument("index", type=pathlib.Path)
     r.add_argument("out", type=pathlib.Path)
     r.add_argument("--n", type=int, default=500)
     r.add_argument("--seed", type=int, default=20261129)
     r.add_argument("--jobs", type=int, default=12)
-    r.add_argument("--limit", type=int, default=4_000_000)
-    r.add_argument("--wall", type=float, default=300)
-    r.add_argument("--memory", type=int, default=12)
-    r.add_argument("--states", default="liftcheck:song_states")
+    o = sub.add_parser("named", parents=[limits])
+    o.add_argument("out", type=pathlib.Path)
+    o.add_argument("paths", type=pathlib.Path, nargs="+")
     t = sub.add_parser("tally")
     t.add_argument("out", type=pathlib.Path)
     opts = p.parse_args(argv)
     if opts.command == "run":
         survey(opts)
+    elif opts.command == "named":
+        named(opts)
     else:
         rows = [json.loads(line) for line in opts.out.read_text().splitlines()]
         print("\n".join(tally(rows)))
