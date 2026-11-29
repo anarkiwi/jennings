@@ -277,3 +277,36 @@ hashes then being equal, as equal states' hashes always are.
 | `fanout` | `(location, nodes, values)`: the locations that tell most held units apart |
 
 Measurements on real play routines are in [memo-measurements.md](memo-measurements.md).
+
+## Proven orbit from the flow of the calls
+
+`jennings.memo.flow(mpu, pc, acc, max_cycles, limit, keep=..., volatile=...)` gives every access
+and edge of the calls, with nothing sampled. The state is the memory of `keep` outside
+`volatile` together with the registers one call hands the next (X, Y and the flags but B),
+which is `memo.state_cells`. `stats["route"]` names the route each result took:
+
+- `memo-first`: the memo over that state, run to 2^18 calls (`quick`) or `limit`, where it ends
+  within them. Its result is returned as it is.
+- `fed`: past those calls, the core's taint (`jennings.coverage.components.learn`, data and
+  control, the stack included) is taken over every call stepped. The fed cells are the
+  persistent locations that taint a load or store address or a branch, together with every
+  location their next values depend on. The calls are stepped until the fed cells first repeat
+  within the calls learned from, doubling those calls as needed. The result is the events of
+  the calls before that repeat; `states` is 0.
+- `fallback`: the memo over the whole state, where a call fails, loads a volatile address or
+  the fed cells do not repeat within `limit`.
+
+Why a `fed` result is the whole orbit's. In every call stepped, the path taken and the
+addresses accessed depend only on the fed cells, since nothing else taints a branch or an
+address. The fed cells' next values depend only on the fed cells, since the set holds all they
+depend on. A call is therefore a function of the fed cells' entry state, and so is their next
+state. When that state repeats, every later call repeats an earlier one, and the calls
+stepped hold every event there is.
+
+What it rests on is the taint tracker being complete: a flow it misses is a dependence the
+proof does not see. A path not taken needs no flow of its own, since a location that could send
+control down it taints that branch and is fed. The tests run routines carrying state in stack
+bytes, in operands and opcodes they write and in registers between calls, a store a branch
+skips, a counter compared against a value it reaches only late, a call running out of cycles,
+and hundreds of random routines, all against `NativeMPU.orbit` over the same state. A call
+that fails or loads a volatile address sends the result to the memo.
