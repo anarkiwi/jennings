@@ -22,14 +22,10 @@ def states(psid):
     return PLAY, [bytes(psid)]
 
 
-def test_a_run_matching_the_reference_is_the_same():
-    ref = {"stage": "done", "end": "closed", "accesses": [1, 2], "edges": [3]}
-    assert flow_survey.compare(ref, dict(ref))[0] == flow_survey.SAME
-
-
 @pytest.mark.parametrize(
     "got, verdict",
     [
+        ({}, flow_survey.SAME),
         ({"accesses": [1]}, "WRONG: misses what the reference found"),
         ({"accesses": [1, 2, 9]}, "WRONG: has what the reference lacks"),
         ({"end": "volatile"}, "WRONG: ends otherwise"),

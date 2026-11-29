@@ -48,16 +48,22 @@ STATE_REGS = (1, 2, 8, 9, 10, 11, 13, 14)
 _READS = (0, 1, 4)
 
 
-def _orbit_keys(census_accesses):
+def _orbit_keys(census_accesses, volatile):
     """``NativeMPU.orbit`` access keys (``pc << 17 | write << 16 | address``, data loads and
-    stores only) of census access keys (``pc << 19 | kind << 16 | address``), ascending."""
+    stores only, ascending) of census access keys (``pc << 19 | kind << 16 | address``); None
+    where one of them reads an address of ``volatile``."""
     np = importlib.import_module("numpy")
     a = np.asarray(census_accesses, np.uint64)
-    kind = (a >> np.uint64(16)) & np.uint64(7)
-    a = a[(kind == 0) | (kind == 2)]
-    pc, addr = a >> np.uint64(19), a & np.uint64(0xFFFF)
-    write = ((a >> np.uint64(16)) & np.uint64(7)) == 2
-    return np.unique(pc << np.uint64(17) | write.astype(np.uint64) << np.uint64(16) | addr)
+    kind, addr = ((a >> np.uint64(16)) & np.uint64(7)).astype(int), a & np.uint64(0xFFFF)
+    vol = np.zeros(0x10000, bool)
+    for r in volatile:
+        vol[r.start : r.stop] = True
+    if (np.isin(kind, _READS) & vol[addr.astype(int)]).any():
+        return None
+    data = (kind == 0) | (kind == 2)
+    write = (kind[data] == 2).astype(np.uint64)
+    pc = a[data] >> np.uint64(19)
+    return np.unique(pc << np.uint64(17) | write << np.uint64(16) | addr[data])
 
 
 def _first_repeat(rows):
@@ -68,17 +74,6 @@ def _first_repeat(rows):
     _, first, inverse = np.unique(keys, return_index=True, return_inverse=True)
     again = np.flatnonzero(first[inverse] < np.arange(len(keys)))
     return None if again.size == 0 else (int(first[inverse[again[0]]]), int(again[0]))
-
-
-def _volatile_read(census_accesses, volatile):
-    """Whether a census access key of ``census_accesses`` reads an address of ``volatile``."""
-    np = importlib.import_module("numpy")
-    a = np.asarray(census_accesses, np.uint64)
-    kind, addr = ((a >> np.uint64(16)) & np.uint64(7)).astype(int), (a & np.uint64(0xFFFF))
-    vol = np.zeros(0x10000, bool)
-    for r in volatile:
-        vol[r.start : r.stop] = True
-    return bool((np.isin(kind, _READS) & vol[addr.astype(int)]).any())
 
 
 def _fed(mpu, pc, acc, max_cycles, calls, volatile):
@@ -95,13 +90,13 @@ def _fed(mpu, pc, acc, max_cycles, calls, volatile):
     if found is None:
         return None
     run = C.Calls(state, pc, **kw).run(found[1])
-    accesses = run.seen("accesses", found[1])[0]
-    if _volatile_read(accesses, volatile):
+    accesses = _orbit_keys(run.seen("accesses", found[1])[0], volatile)
+    if accesses is None:
         return None
     edges = importlib.import_module("numpy").sort(run.seen("edges", found[1])[0])
     stats = {"learned": calls, "persistent": len(comps.persistent), "fed": len(cells)}
     stats.update(tail=found[0], period=found[1] - found[0])
-    return _orbit_keys(accesses), edges, stats
+    return accesses, edges, stats
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
