@@ -36,8 +36,9 @@ FROM pydeps AS test
 COPY --from=build /wheels /wheels
 RUN pip install --no-cache-dir --no-deps /wheels/*.whl \
     && python -c "import jennings.memory as m; assert m.NATIVE"
-# Only tests and tools are copied so imports resolve to the installed wheel.
+# Only tests and tools are copied so imports resolve to the installed wheel; coverage is
+# measured here, where the native-only tests run.
 COPY tests tests
 COPY tools tools
 COPY crates/jennings-core/src/cpu_gen.rs crates/jennings-core/src/flow_gen.rs crates/jennings-core/src/
-CMD ["sh", "-c", "pytest tests -n auto -q && python tools/gen_cpu.py --check && python tools/gen_flow.py --check"]
+CMD ["sh", "-c", "pytest tests -n auto -q --cov=jennings --cov-fail-under=85 && python tools/gen_cpu.py --check && python tools/gen_flow.py --check"]

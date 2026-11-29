@@ -65,6 +65,8 @@ ignore-dists = ["py65"]
 [tool.pysayme.allow]
 "jennings/decoding.py:_bytes -> numpy.ctypeslib:as_array" = "np.frombuffer of a bytes-like image or np.asarray of any other; as_array wraps ctypes objects"
 "tests/test_coverage_report.py:_analysis -> coverage:Coverage.analysis" = "wraps analysis2 and branch_stats for the plugin's file, not the deprecated analysis()"
+"jennings/coverage/facts.py:runs -> deity_informant.masks:runs" = "inclusive [lo, hi] runs; the facts producer imports nothing of deity-informant, whose lifter consumes its facts"
+"jennings/coverage/facts.py:_joined -> deity_informant.cgen.facts:union" = "the per-state access join of the facts producer, which imports nothing of deity-informant"
 "tools/bench.py:ORG -> deity_informant.hello_world:ORG" = "arbitrary load address that happens to equal the example's"
 
 [tool.black]

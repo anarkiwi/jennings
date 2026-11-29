@@ -77,6 +77,10 @@ voice 3) as any byte, each read made again with every other;
 `jennings.coverage.counters` finds the counters and the state nothing follows. See
 [docs/coverage.md](docs/coverage.md).
 
+`jennings.coverage.facts` gives a lifter's run facts of such a routine from each start state,
+each proven by a verified certificate: accesses, edges, self-modified cell values, scratch bytes
+and access slots, as plain data. See [docs/facts.md](docs/facts.md).
+
 ## Command line
 
 ```bash
