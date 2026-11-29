@@ -15,6 +15,7 @@
 //! the rest of the written memory ([`fibre`]).
 
 mod fibre;
+mod mask;
 
 use crate::access::{Accesses, Redirect, Remap};
 use crate::bus::Bus;
@@ -24,6 +25,7 @@ use crate::orbit::{End, Keys, Orbit};
 use crate::run::{AddrSet, Stop};
 use crate::taint::{Fx, FxMap, FxSet, Kind, REG};
 use fibre::{Fibre, Notes};
+pub use mask::{mask_orbit, MaskFall, MaskGroup, MaskStats};
 
 const NONE: u32 = u32::MAX;
 const SP: u16 = 1 << 3;
