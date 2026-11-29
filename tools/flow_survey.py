@@ -167,6 +167,55 @@ def named(opts):
             print(f"  seconds {got.get('seconds')} memo {ref.get('seconds')}", flush=True)
 
 
+def references(mpu, play, limit):
+    """``{name: (end, calls, accesses, edges)}`` of the memo over RAM alone and over the whole
+    state, and of :func:`jennings.memo.flow`, each from a copy of ``mpu``."""
+    from jennings import memo  # pylint: disable=import-outside-toplevel
+    from jennings.coverage import components  # pylint: disable=import-outside-toplevel
+
+    from jennings.devices.mpu6502 import REG  # pylint: disable=import-outside-toplevel
+
+    ram = [c for c in memo.state_cells(**RAM) if c < REG]
+    runs = {
+        "memo over RAM": lambda m: memo.orbit(
+            m, play, 0, MAX_CYCLES, limit, cells=ram, volatile=RAM["volatile"]
+        ),
+        "memo over the whole state": lambda m: engine_run("memo", m, play, limit),
+        "flow": lambda m: engine_run("flow", m, play, limit),
+    }
+    out = {}
+    for name, go in tqdm(runs.items(), desc="references"):
+        end, calls, acc, edges, _stats = go(components.machine(mpu))
+        out[name] = (
+            end,
+            int(calls),
+            set(np.asarray(acc).tolist()),
+            set(np.asarray(edges).tolist()),
+        )
+    return out
+
+
+def reference(opts):
+    """Print each reference of one state and how its sets differ from the others'."""
+    from jennings.coverage import components  # pylint: disable=import-outside-toplevel
+
+    if opts.play is not None:
+        mpu, play = components.machine(opts.path.read_bytes()), int(opts.play, 16)
+    else:
+        play, states = states_of(opts.states, opts.path.read_bytes())
+        mpu = components.machine(states[0])
+    got = references(mpu, play, opts.limit)
+    for name, (end, calls, acc, edges) in got.items():
+        print(f"{name}: {end} at {calls} calls, {len(acc)} accesses, {len(edges)} edges")
+    names = list(got)
+    for i, a in enumerate(names):
+        for b in names[i + 1 :]:
+            for k, what in ((2, "accesses"), (3, "edges")):
+                only_a, only_b = sorted(got[a][k] - got[b][k]), sorted(got[b][k] - got[a][k])
+                print(f"  {what} only in {a}: {len(only_a)} {[hex(x) for x in only_a[:8]]}")
+                print(f"  {what} only in {b}: {len(only_b)} {[hex(x) for x in only_b[:8]]}")
+
+
 def tally(rows):
     """Lines of text: the verdicts, the routes, the seconds and every wrong tune of ``rows``."""
     out = [f"{len(rows)} tunes"]
@@ -214,6 +263,9 @@ def main(argv=None):
     o = sub.add_parser("named", parents=[limits])
     o.add_argument("out", type=pathlib.Path)
     o.add_argument("paths", type=pathlib.Path, nargs="+")
+    f = sub.add_parser("reference", parents=[limits])
+    f.add_argument("path", type=pathlib.Path, help="a PSID, or 64 KiB of RAM with --play")
+    f.add_argument("--play", help="hex play address of a RAM image")
     t = sub.add_parser("tally")
     t.add_argument("out", type=pathlib.Path)
     opts = p.parse_args(argv)
@@ -221,6 +273,8 @@ def main(argv=None):
         survey(opts)
     elif opts.command == "named":
         named(opts)
+    elif opts.command == "reference":
+        reference(opts)
     else:
         rows = [json.loads(line) for line in opts.out.read_text().splitlines()]
         print("\n".join(tally(rows)))

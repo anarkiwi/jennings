@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 
+use jennings_core::kept::{follow_all, Cycle as KeptCycle, Routine, Unit as KeptUnit};
 use jennings_core::{
     cells_digest, cut_calls_given, memo_orbit, memo_orbit_fibre, orbit, periods, run_to_rts,
     run_until, trajectory, Access, Accesses, AddrSet, Bus, Census, Change, Check, Cpu, End,
@@ -1939,6 +1940,93 @@ fn periods_of(
     Ok(got.into_iter().map(|p| (p.first, p.conflict)).collect())
 }
 
+/// ``follow_units(ram, regs, pc, acc, max_cycles, cells, rows, kept, tail, period, units,
+/// volatile, chain, runs)``: per ``(own, context)`` column lists of ``units``, ``(repeated,
+/// runs, steps, accesses, edges)`` of following it through the kept cycle of ``rows`` (bytes,
+/// ``len(cells)`` per call) from ``ram`` and ``regs`` ``(a, x, y, sp, p)`` (``docs/memo.md``).
+#[pyfunction]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn follow_units<'py>(
+    py: Python<'py>,
+    ram: &[u8],
+    regs: (u8, u8, u8, u8, u8),
+    pc: u16,
+    acc: i64,
+    max_cycles: u64,
+    cells: Vec<u32>,
+    rows: &[u8],
+    kept: usize,
+    tail: usize,
+    period: usize,
+    units: Vec<(Vec<usize>, Vec<usize>)>,
+    volatile: Vec<(u32, u32)>,
+    chain: u64,
+    runs: u64,
+) -> PyResult<Vec<(bool, u64, u64, Bound<'py, PyBytes>, Bound<'py, PyBytes>)>> {
+    let width = cells.len();
+    let ram: &[u8; 0x10000] = ram
+        .try_into()
+        .map_err(|_| PyValueError::new_err("ram is 64 KiB"))?;
+    let fits = width > 0 && rows.len().is_multiple_of(width) && rows.len() / width > tail + period;
+    if !fits || period == 0 || kept > width {
+        return Err(PyValueError::new_err("rows do not hold the kept cycle"));
+    }
+    if units
+        .iter()
+        .any(|(o, c)| o.iter().chain(c).any(|&i| i >= width))
+    {
+        return Err(PyValueError::new_err("a column is out of range"));
+    }
+    let mut cpu = Cpu::new();
+    (cpu.a, cpu.x, cpu.y, cpu.sp) = (regs.0, regs.1, regs.2, regs.3);
+    cpu.set_p(regs.4);
+    let mut vol = AddrSet::default();
+    for (lo, hi) in volatile {
+        vol.insert_range(lo, hi);
+    }
+    let units: Vec<KeptUnit> = units
+        .into_iter()
+        .map(|(own, context)| KeptUnit { own, context })
+        .collect();
+    let got = py.detach(|| {
+        let routine = Routine {
+            ram,
+            cpu: &cpu,
+            cells: &cells,
+            pc,
+            acc: acc as u8,
+            max_cycles,
+            volatile: &vol,
+        };
+        let cycle = KeptCycle {
+            rows,
+            width,
+            kept,
+            tail,
+            period,
+        };
+        follow_all(&routine, &cycle, &units, chain, runs)
+    });
+    let sorted = |s: jennings_core::kept::Events| {
+        let mut v: Vec<u64> = s.into_iter().collect();
+        v.sort_unstable();
+        v.iter().flat_map(|k| k.to_le_bytes()).collect::<Vec<u8>>()
+    };
+    Ok(got
+        .into_iter()
+        .map(|f| {
+            let (a, e) = (sorted(f.accesses), sorted(f.edges));
+            (
+                f.repeated,
+                f.runs,
+                f.steps,
+                PyBytes::new(py, &a),
+                PyBytes::new(py, &e),
+            )
+        })
+        .collect())
+}
+
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Memory>()?;
@@ -1948,6 +2036,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyCensus>()?;
     m.add_class::<PyInputs>()?;
     m.add_function(wrap_pyfunction!(periods_of, m)?)?;
+    m.add_function(wrap_pyfunction!(follow_units, m)?)?;
     m.add("REG", REG)?;
     m.add("CONST", CONST)?;
     m.add("BASE", BASE)?;

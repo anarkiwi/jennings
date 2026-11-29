@@ -5,7 +5,7 @@ import random
 import pytest
 
 from helpers import COUNTERS, image
-from jennings import memo
+from jennings import kept, memo
 from jennings.memory import NATIVE
 from test_memo import MAX_CYCLES, PLAY, RAM, _soup, brute_force, machine
 
@@ -291,3 +291,47 @@ u   !byte 0
 tab !fill 8, 0
 """
     kept_route(src, 1 << 12, learn=1 << 8)
+
+
+def _counters(rng):
+    """A routine of two to four counters of random lengths, each storing where it meets a
+    random value, one indexing a table by a kept counter, and a register carried out."""
+    names = [f"c{i}" for i in range(rng.randint(2, 4))]
+    body, data = [
+        "    inc k",
+        "    lda k",
+        "    cmp #5",
+        "    bne +",
+        "    lda #0",
+        "    sta k",
+        "+   ldx k",
+    ], []
+    for name in names:
+        length, hit = rng.randint(3, 90), rng.randint(0, 2)
+        body += [
+            f"    inc {name}",
+            f"    lda {name}",
+            f"    cmp #{length}",
+            "    bne +",
+            "    lda #0",
+            f"    sta {name}",
+            f"+   cmp #{hit}",
+            "    bne +",
+            f"    sta h{name},x" if rng.random() < 0.5 else f"    sta h{name}",
+        ]
+        body.append("+   nop")
+        data += [f"{name} !byte {rng.randint(0, 2)}", f"h{name} !fill 6, 0"]
+    return "\n".join(body + ["    rts", "k !byte 0"] + data) + "\n"
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_the_native_follower_is_the_python_one(seed, monkeypatch):
+    ram, _ = image(_counters(random.Random(seed)))
+    got = proven(ram, 1 << 15, learn=1 << 6)
+    if got[4]["route"] != "kept":
+        return
+    follow = kept.kept_orbit
+    monkeypatch.setattr(kept, "kept_orbit", lambda *a: follow(*a, engine="python"))
+    again = proven(ram, 1 << 15, learn=1 << 6)
+    assert again[4] == got[4]
+    assert list(again[2]) == list(got[2]) and list(again[3]) == list(got[3])

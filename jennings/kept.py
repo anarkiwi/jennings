@@ -16,7 +16,7 @@ from jennings.devices.mpu6502 import REG
 #: The most calls a unit is followed for.
 CHAIN = 1 << 24
 #: The most situations run in following the units of a routine.
-RUNS = 1 << 17
+RUNS = 1 << 22
 #: ``NativeMPU.p`` bits of the flag locations ``REG + 8`` (C) to ``REG + 14`` (N).
 _FLAGS = {8: 0x01, 9: 0x02, 10: 0x04, 11: 0x08, 12: 0x10, 13: 0x40, 14: 0x80}
 
@@ -201,10 +201,61 @@ def follow(cycle, unit, col, events):
     return False
 
 
-def kept_orbit(comps, entry, state, volatile, fed):
+def _core():
+    """The native core's module, None without it."""
+    try:
+        return importlib.import_module("jennings._core")
+    except ImportError:
+        return None
+
+
+def python(cycle, found, state, entry, volatile):
+    """``((accesses, edges), runs, steps)`` of following each unit of ``found`` through
+    ``cycle`` (``rows, cells, kept, tail, period``) with :func:`follow`; None where one fails."""
+    rows, cells, kept, tail, period = cycle
+    vol = np.zeros(0x10000, bool)
+    for r in volatile:
+        vol[r.start : r.stop] = True
+    cyc = Cycle(rows, cells, kept, tail, period, Machine(state, cells), entry, vol)
+    col, events = {c: i for i, c in enumerate(cells)}, Events()
+    if not all(follow(cyc, u, col, events) for u in found):
+        return None
+    return events.merge(), sum(u.runs for u in found), sum(u.steps for u in found)
+
+
+def native(cycle, found, state, entry, volatile):
+    """:func:`python` by the native core, the units on a thread each."""
+    rows, cells, kept, tail, period = cycle
+    col = {c: i for i, c in enumerate(cells)}
+    spec = [([col[c] for c in u.cells], [col[c] for c in u.context]) for u in found]
+    regs = state.a, state.x, state.y, state.sp, state.p
+    got = _core().follow_units(
+        bytes(state.memory),
+        regs,
+        *entry,
+        cells,
+        np.ascontiguousarray(rows, np.uint8).tobytes(),
+        kept,
+        tail,
+        period,
+        spec,
+        [(r.start, r.stop) for r in volatile],
+        CHAIN,
+        RUNS,
+    )
+    if not all(g[0] for g in got):
+        return None
+    merged = tuple(
+        np.unique(np.concatenate([np.frombuffer(g[k], np.uint64) for g in got])) for k in (3, 4)
+    )
+    return merged, sum(g[1] for g in got), sum(g[2] for g in got)
+
+
+def kept_orbit(comps, entry, state, volatile, fed, engine="native"):
     """``(accesses, edges, stats)`` of every call from ``state`` (``entry`` its ``pc``, ``acc``
     and ``max_cycles``) by a repeat of the kept cells of ``comps`` within ``fed``, the stepped
-    calls' sorted fed cells, each unit followed; None where that cannot be shown."""
+    calls' sorted fed cells, each unit followed by ``engine`` (:func:`native`, or :func:`python`); None
+    where that cannot be shown."""
     C = importlib.import_module("jennings.coverage.components")
     kept, found, depth = units(comps)
     if not found:
@@ -218,17 +269,13 @@ def kept_orbit(comps, entry, state, volatile, fed):
     rep = memo._first_repeat(rows[:, : len(kept)]) if kept else (0, 1)
     if rep is None:
         return None
-    vol = np.zeros(0x10000, bool)
-    for r in volatile:
-        vol[r.start : r.stop] = True
-    machine = Machine(state, cells)
-    cycle = Cycle(rows, cells, len(kept), rep[0], rep[1] - rep[0], machine, entry, vol)
-    col = {c: i for i, c in enumerate(cells)}
-    learned = np.unique(np.fromiter((a << 16 | b for a, b in comps.edges), np.uint64))
-    events = Events()
-    if not all(follow(cycle, u, col, events) for u in found):
+    cycle = (rows, cells, len(kept), rep[0], rep[1] - rep[0])
+    follower = native if engine == "native" and _core() else python
+    got = follower(cycle, found, state, entry, volatile)
+    if got is None:
         return None
-    more = events.merge()
+    more, runs, steps = got
+    learned = np.unique(np.fromiter((a << 16 | b for a, b in comps.edges), np.uint64))
     if not np.isin(more[1], learned).all():
         return None
     run = C.Calls(state, pc, acc=acc, max_cycles=max_cycles).run(calls)
@@ -239,5 +286,5 @@ def kept_orbit(comps, entry, state, volatile, fed):
     edges = np.union1d(run.seen("edges", calls)[0], more[1])
     stats = {"learned": calls, "persistent": len(comps.persistent), "fed": len(comps.feed)}
     stats.update(kept=len(kept), units=len(found), depth=depth, tail=rep[0], period=rep[1] - rep[0])
-    stats.update(runs=sum(u.runs for u in found), steps=sum(u.steps for u in found))
+    stats.update(runs=runs, steps=steps)
     return accesses, edges, stats
