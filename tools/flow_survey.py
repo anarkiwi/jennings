@@ -244,15 +244,21 @@ def tally(rows):
     return out
 
 
+def limits_parser(wall):
+    """The options of a contained run: its call limit, ``wall`` seconds, GiB and states spec."""
+    limits = argparse.ArgumentParser(add_help=False)
+    limits.add_argument("--limit", type=int, default=4_000_000)
+    limits.add_argument("--wall", type=float, default=wall)
+    limits.add_argument("--memory", type=int, default=12)
+    limits.add_argument("--states", default="liftcheck:song_states")
+    return limits
+
+
 def main(argv=None):
     """Command line entry."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="command", required=True)
-    limits = argparse.ArgumentParser(add_help=False)
-    limits.add_argument("--limit", type=int, default=4_000_000)
-    limits.add_argument("--wall", type=float, default=300)
-    limits.add_argument("--memory", type=int, default=12)
-    limits.add_argument("--states", default="liftcheck:song_states")
+    limits = limits_parser(300)
     r = sub.add_parser("run", parents=[limits])
     r.add_argument("hvsc", type=pathlib.Path)
     r.add_argument("index", type=pathlib.Path)

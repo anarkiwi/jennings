@@ -390,13 +390,9 @@ def main(argv=None):
     """Command line entry."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="command", required=True)
-    limits = argparse.ArgumentParser(add_help=False)
-    limits.add_argument("--limit", type=int, default=4_000_000)
+    limits = flow_survey.limits_parser(1200)
     limits.add_argument("--window", type=int, default=1 << 20)
-    limits.add_argument("--wall", type=float, default=1200)
-    limits.add_argument("--memory", type=int, default=12)
     limits.add_argument("--jobs", type=int, default=16)
-    limits.add_argument("--states", default="liftcheck:song_states")
     r = sub.add_parser("run", parents=[limits])
     r.add_argument("gate", type=pathlib.Path)
     r.add_argument("out", type=pathlib.Path)
@@ -407,13 +403,11 @@ def main(argv=None):
     t = sub.add_parser("tally")
     t.add_argument("out", type=pathlib.Path)
     opts = p.parse_args(argv)
-    if opts.command == "run":
-        survey(gate_paths(opts.gate, opts.which), opts)
-    elif opts.command == "named":
-        survey(opts.paths, opts)
-    else:
+    if opts.command == "tally":
         rows = [json.loads(line) for line in opts.out.read_text().splitlines()]
         print("\n".join(tally(rows)))
+    else:
+        survey(gate_paths(opts.gate, opts.which) if opts.command == "run" else opts.paths, opts)
     return 0
 
 

@@ -226,11 +226,11 @@ def test_calls_with_no_state_their_events_depend_on_are_one_call():
     assert got[4]["route"] == "fed" and got[4]["fed"] == 0
 
 
-def kept_route(src, limit, learn=1 << 10):
-    """:func:`proven` of ``src`` learning from ``learn`` calls, which must take the kept route."""
+def kept_route(src, limit, learn=1 << 10, route="kept"):
+    """:func:`proven` of ``src`` learning from ``learn`` calls, which must take ``route``."""
     ram, s = image(src)
     got = proven(ram, limit, learn=learn)
-    assert got[4]["route"] == "kept", got[4]
+    assert got[4]["route"] == route, got[4]
     return got, s
 
 
@@ -424,9 +424,8 @@ def far_route(src, limit, cells, learn=1 << 10):
     """:func:`proven` of ``src`` by the fed cells' repeat past ``learn`` calls, its sets
     those of the brute-force orbit over ``cells`` alone (symbols, ``+`` an offset), which
     must close."""
-    ram, s = image(src)
-    got = proven(ram, limit, learn=learn)
-    assert got[4]["route"] == "fed-far", got[4]
+    got, s = kept_route(src, limit, learn, "fed-far")
+    ram = image(src)[0]
     over = [s[c.split("+")[0]] + int(c.partition("+")[2] or 0) for c in cells]
     (end, _, accesses, edges), _ = brute_force(ram, limit, cells=over, volatile=RAM["volatile"])
     assert end == "closed" and (list(got[2]), list(got[3])) == (accesses, edges)
