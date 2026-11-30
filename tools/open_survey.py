@@ -301,27 +301,8 @@ def run(conn, job):
 
 
 def contained(job, wall, ctx):
-    """The record of ``job``, killed past ``wall`` seconds."""
-    recv, send = ctx.Pipe(duplex=False)
-    proc = ctx.Process(target=run, args=(send, job), daemon=True)
-    start = time.time()
-    proc.start()
-    send.close()
-    rec = {"stage": "start"}
-    while rec["stage"] != "done":
-        if time.time() > start + wall:
-            rec["why"] = "wall"
-            break
-        try:
-            if recv.poll(2):
-                rec = recv.recv()
-        except (EOFError, OSError):
-            rec["why"] = "died"
-            break
-    proc.kill()
-    proc.join()
-    rec["wall"] = round(time.time() - start, 2)
-    return rec
+    """The record of ``job``, killed past ``wall`` seconds (:func:`flow_survey.contained`)."""
+    return flow_survey.contained(job, wall, ctx, run)
 
 
 def picked(rec, which):

@@ -70,10 +70,11 @@ def run(conn, job):
     )
 
 
-def contained(job, wall, ctx):
-    """The last record of ``job`` (as :func:`run` takes it), killed past ``wall`` seconds."""
+def contained(job, wall, ctx, target=None):
+    """The last record of ``job`` run by ``target`` (default :func:`run`), killed past ``wall``
+    seconds; a child that ends its run is left to exit, holding no lock it shares when killed."""
     recv, send = ctx.Pipe(duplex=False)
-    proc = ctx.Process(target=run, args=(send, job), daemon=True)
+    proc = ctx.Process(target=target or run, args=(send, job), daemon=True)
     start = time.time()
     proc.start()
     send.close()
