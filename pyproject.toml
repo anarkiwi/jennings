@@ -67,6 +67,8 @@ ignore-dists = ["py65"]
 "tests/test_coverage_report.py:_analysis -> coverage:Coverage.analysis" = "wraps analysis2 and branch_stats for the plugin's file, not the deprecated analysis()"
 "jennings/coverage/facts.py:_joined -> deity_informant.cgen.facts:union" = "the per-state access join of the facts producer, which imports nothing of deity-informant"
 "tools/bench.py:ORG -> deity_informant.hello_world:ORG" = "arbitrary load address that happens to equal the example's"
+"jennings/coverage/facts.py:slots -> tests/facts_reference.py:slots" = "the numpy split each native slot replay is tested against, kept apart on purpose"
+"tests/facts_reference.py:fetches_per_call -> tests/facts_reference.py:fetches" = "the per-write loop and the batched numpy path are separate references for the native fetches"
 
 [tool.black]
 line-length = 100
