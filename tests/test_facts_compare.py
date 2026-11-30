@@ -31,7 +31,9 @@ def test_equal_facts_and_refusals_pass(tmp_path, capsys):
     paths = [_saved(tmp_path, PATCHER, "patcher"), _saved(tmp_path, STEERED, "steered")]
     assert facts_compare.main([F.__file__, *map(str, paths)]) == 0
     recs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert len(recs) == 2 and all(r["equal"] and r["new_s"] >= 0 and r["ref_s"] >= 0 for r in recs)
+    assert len(recs) == 2 and all(
+        r["equal"] and min(r["new_s"], r["ref_s"], r["certificate_s"]) >= 0 for r in recs
+    )
 
 
 def test_differing_facts_fail(tmp_path, capsys):
@@ -41,6 +43,10 @@ def test_differing_facts_fail(tmp_path, capsys):
     ref.write_text(text.replace("the host calls the entry", "a host"), encoding="utf-8")
     path = str(_saved(tmp_path, PATCHER, "patcher"))
     assert facts_compare.main([str(ref), path]) == 1
+    assert facts_compare.main([F.__file__, path, "--also", str(ref)]) == 1
+    rec = facts_compare.compare(F.__file__, path, also=[str(ref)])
+    assert rec["equal"] and rec["also_ref_equal"] is False and rec["also_ref_s"] >= 0
     assert facts_compare.compare(str(ref), path, "new").keys() >= {"new_s"}
     assert "equal" not in facts_compare.compare(str(ref), path, "ref")
-    assert json.loads(capsys.readouterr().out)["equal"] is False
+    first, second = map(json.loads, capsys.readouterr().out.splitlines())
+    assert first["equal"] is False and second["equal"] and not second["also_ref_equal"]
