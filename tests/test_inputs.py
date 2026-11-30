@@ -410,14 +410,15 @@ def test_a_check_is_verdict_fields(found, failed, monkeypatch):
 
 
 def test_the_calls_are_checked_in_parts_each_with_its_share_of_the_lead(monkeypatch):
-    made, ran = [], []
+    made, ran, leads = [], [], [C.CHUNK + 5, 5, 0]
 
     class Part:  # pylint: disable=too-few-public-methods
-        """A core check that records what it is made with and what it runs."""
+        """A core check that records what it is made with and what it runs, the part it is
+        known by its share of the lead, whatever thread makes it first."""
 
         def __init__(self, *args):
             made.append(args)
-            self.k = len(made) - 1
+            self.k = leads.index(args[3])
 
         def checked(self):
             row = (0x1000, 0xD41B, 2, 0x80, "access", 0x1006, 0, 0, 0)
@@ -443,8 +444,8 @@ def test_the_calls_are_checked_in_parts_each_with_its_share_of_the_lead(monkeypa
         C, "starts", lambda state, pc, bounds, *run: [Machine() for _ in bounds[1:]]
     )
     got = I.check(b"", 0x1000, 3 * C.CHUNK, V.VOICE3, cuts=(0x1010,), lead=C.CHUNK + 5)
-    leads = [args[3] for args in made]
-    assert leads == [C.CHUNK + 5, 5, 0] and {args[4] for args in made} == {I.MAX_FORKS // 3}
+    assert sorted(args[3] for args in made) == sorted(leads)
+    assert {args[4] for args in made} == {I.MAX_FORKS // 3}
     assert all(args[2] == [0x1010] for args in made) and len(made[0][0]) == 64
     assert sum(args[-2] for _, args in ran) == 3 * C.CHUNK
     assert got.segments == tuple((0x1000, 0xD41B, k) for k in range(3)) and got.forks == 21
