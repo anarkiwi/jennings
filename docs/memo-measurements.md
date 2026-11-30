@@ -196,29 +196,30 @@ before wrote. Trinket's time is the taint learning, which this does not change.
 
 ### Repeats past the calls learned
 
-The same gate with the `fed-far` and `kept-far` routes ([memo.md](memo.md#proven-orbit-from-the-flow-of-the-calls)),
-16 jobs of 2 CPUs on a 72-CPU host shared with other work:
+The same gate with the `fed-far` and `kept-far` routes ([memo.md](memo.md#proven-orbit-from-the-flow-of-the-calls))
+taken where the fallback stays open, 16 jobs of 2 CPUs on a 72-CPU host shared with other work:
 
 | sample | same | wrong | reference open | reference volatile | memo-first | fed | kept | fed-far | kept-far | fallback |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 10,000, seed 20261129 | 8,806 | 0 | 311 | 883 | 9,298 | 148 | 188 | 178 | 9 | 179 |
-| 2,000, seed 7 | 1,744 | 0 | 76 | 179 (and 1 jam) | 1,836 | 36 | 31 | 49 | 2 | 46 |
+| 10,000, seed 20261129 | 8,806 | 0 | 311 | 883 | 9,298 | 148 | 188 | 9 | 9 | 348 |
+| 2,000, seed 7 | 1,744 | 0 | 76 | 179 (and 1 jam) | 1,836 | 36 | 31 | 3 | 2 | 92 |
 
-Every tune the fallback closed before takes `fed-far` and has the reference's sets: 169 on the
-first sample and 46 on the second. Of the tunes the fallback left open, `fed-far` proves 9 and
-3 and `kept-far` 9 and 2; no other tune changes route.
+Of the tunes the fallback left open, `fed-far` proves 9 and 3 and `kept-far` 9 and 2; every other
+tune takes the route it took before. The 215 tunes the fallback closes (169 and 46) were also
+gated with `fed-far` taken before the fallback: each took `fed-far` and had the reference's sets.
 
-| route | memo ends | tunes | flow | memo |
-|---|---|---|---|---|
-| fed-far | closed | 169 | 3,554.7 | 473.9 |
-| fed-far | open | 9 | 140.2 | 76.6 |
-| kept-far | open | 9 | 515.0 | 96.2 |
-| fallback | open | 179 | 7,342.5 | 1,911.3 |
+Seconds of the 463 tunes of both samples that reach the fallback, against the same tunes with
+`fed-far` and `kept-far` taken before it, and the memo over the whole state:
 
-Seconds on the 10,000-tune sample. A `fed-far` result pays for the memo-first calls, the
-learning and trajectory of the calls learned, the memo over the fed cells and the learning
-over the calls to their repeat; where the whole state closes soon after the fed cells, the memo
-over it alone is quicker. A tune left open pays for both routes' memos before the fallback.
+| route | memo ends | tunes | flow | flow, far routes first | memo |
+|---|---|---|---|---|---|
+| fallback | closed | 215 | 1,235.1 | 4,498.5 | 577.0 |
+| fallback | open | 225 | 8,719.8 | 8,927.0 | 2,268.2 |
+| fed-far | open | 12 | 317.1 | 216.5 | 104.5 |
+| kept-far | open | 11 | 701.6 | 596.9 | 111.6 |
+
+A tune the far routes prove pays for the fallback's memo first; one left open pays for the
+fallback and both routes' memos.
 
 `tools/open_survey.py` on the 248 tunes the fallback left open on both samples before these
 routes, the fed cells learned over 2^18 calls and the window 2^20:
