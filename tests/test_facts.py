@@ -1,11 +1,13 @@
 """jennings.coverage.facts: run facts of an entry from its start states, proven by a certificate."""
 
 import dataclasses
+import random
 
 import numpy as np
 import pytest
 
 import helpers as H
+from test_memo import _soup
 from jennings.coverage import components as C
 from jennings.coverage import facts as F
 from jennings.memory import NATIVE
@@ -372,3 +374,102 @@ def test_states_in_order_with_repeats():
     ]
     assert facts.certificates[0] == facts.certificates[2]
     assert facts.accesses[(ind, False)] == ptr | {tab + k for k in range(3)}
+
+
+def _held_reference(at, steps, held, mask, w):
+    """:func:`F._held` as a loop over each write: the latest earlier write of a cell wins."""
+    v = held[at].copy()
+    cell = mask[at]
+    for step, addr, value in w:
+        v[cell & (at == addr) & (steps > step)] = value
+    return v
+
+
+def _call_reference(pcs, base, held, mask, writes, out):
+    """:func:`F._call` over :func:`_held_reference`, the cells left by a loop over the writes."""
+    steps = base + np.arange(len(pcs))
+    w = np.array(writes, np.int64).reshape(-1, 3)
+    ops = None
+    for j in range(3):
+        at = (pcs + j) & 0xFFFF
+        hit = mask[at]
+        if j and hit.any():
+            ops = _held_reference(pcs, steps, held, mask, w)
+            hit &= F.LENGTH[ops] > j
+        if not hit.any():
+            continue
+        out[0].append(at[hit])
+        out[1].append(_held_reference(at[hit], steps[hit], held, mask, w))
+        out[2].append(F.ADDRESSING[ops[hit]] if j else np.zeros(int(hit.sum()), bool))
+    for _, addr, value in w:
+        held[addr] = value
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_held_is_the_latest_earlier_write_of_each_cell(seed):
+    """Fetches at random indices of a few addresses, some no cell, against writes in any
+    order with repeated indices and addresses: each the reference loop's byte; the cells left
+    at the return the last write of each."""
+    rng = np.random.default_rng(seed)
+    pool = rng.choice(0x10000, 6, replace=False)
+    mask = np.zeros(0x10000, bool)
+    mask[pool[:4]] = True
+    held = rng.integers(0, 256, 0x10000).astype(np.uint8)
+    base = int(rng.integers(0, 1 << 40))
+    n = int(rng.integers(0, 60))
+    w = np.stack(
+        [
+            base + rng.integers(-3, 50, n),
+            rng.choice(pool[: 4 + seed % 3], n),
+            rng.integers(0, 256, n),
+        ],
+        axis=1,
+    ).reshape(-1, 3)
+    if seed % 2:
+        w = w[np.argsort(w[:, 0], kind="stable")]
+    at = rng.choice(np.r_[pool, rng.integers(0, 0x10000, 2)], 200)
+    steps = base + rng.integers(-5, 55, at.size)
+    got = F._held(at, steps, held, mask, F._writes(w))
+    want = _held_reference(at, steps, held, mask, w)
+    assert got.dtype == want.dtype and np.array_equal(got, want)
+    if n and seed % 3 == 0:
+        assert not np.array_equal(want, held[at])
+    pcs = rng.choice(np.r_[pool, pool - 1, pool - 2], 30) & 0xFFFF
+    mine, theirs = held.copy(), held.copy()
+    a, b = ([], [], []), ([], [], [])
+    F._call(pcs, base, mine, mask, w.tolist(), a)
+    _call_reference(pcs, base, theirs, mask, w.tolist(), b)
+    assert np.array_equal(mine, theirs)
+    assert all(
+        np.array_equal(np.concatenate(x or [[]]), np.concatenate(y or [[]])) for x, y in zip(a, b)
+    )
+
+
+def _fetched(image, play, calls, mask, call, monkeypatch):
+    """:func:`F.fetches` with `call` for :func:`F._call`."""
+    with monkeypatch.context() as m:
+        m.setattr(F, "_call", call)
+        return F.fetches(image, play, calls, mask)
+
+
+@pytest.mark.parametrize("seed", range(24))
+def test_fetches_equal_the_reference_on_self_modifying_routines(seed, monkeypatch):
+    """Random routines storing into their own operands and opcodes, every byte of them a cell:
+    each fetch's address, value and kind as the reference gives them, some value patched."""
+    ram, syms = H.image("    inc imm0+1\n    sta imm1+1\n" + _soup(random.Random(seed)))
+    mask = np.zeros(0x10000, bool)
+    mask[0x1000 : syms["c0"]] = True
+    got = _fetched(ram, 0x1000, 12, mask, F._call, monkeypatch)
+    want = _fetched(ram, 0x1000, 12, mask, _call_reference, monkeypatch)
+    assert all(g.dtype == w.dtype and np.array_equal(g, w) for g, w in zip(got, want))
+    assert want[0].size and (want[1] != np.asarray(ram, np.uint8)[want[0]]).any()
+
+
+def test_fetches_equal_the_reference_on_an_incremented_immediate(monkeypatch):
+    """A read-modify-write of an immediate, written twice in its instruction, fetched later
+    as the value it left."""
+    image, play, _, facts, _ = _patched()
+    _, stored, code = F.footprint(facts, image)
+    got = _fetched(image, play, 40, code & stored, F._call, monkeypatch)
+    want = _fetched(image, play, 40, code & stored, _call_reference, monkeypatch)
+    assert all(np.array_equal(g, w) for g, w in zip(got, want)) and len(set(want[1])) > 8

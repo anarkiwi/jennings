@@ -58,12 +58,16 @@ its inclusive `[lo, hi]` runs.
 A *cell* is a byte of a run instruction that a proven store may write. `cell_values(image, pc,
 cert, facts)` gives `(values, how, open)`: each cell's values as fetched, opcode or operand, its
 start value included, over the certificate's calls (`fetches` reads them off a traced run with
-the cells' writes logged). A cell is bound where every fetch of it forms an address or a
-transfer (`ADDRESSING`) or it is in the certificate's feed; where some cell is not, the values
-are taken over `certificate.closure`'s calls to the whole state's repeat (`how` `closure`),
-and where that does not close within `limit` calls on the certificate's accesses and edges, the
-cells left are `open`. Records hold `cells` (`{"addr": values}`), `cells_by` and
-`cells_open`.
+the cells' writes logged). Each fetch's value is the call's latest write to its cell at an
+earlier instruction index, else the value at the call's entry: per call the writes are sorted by
+address then index once, with the latest write so far of each address, and every fetch is one
+binary search into them, so a call costs about its trace and writes times a logarithm
+(`tools/facts_compare.py` checks `certify` against a reference module on saved inputs). A cell
+is bound where every fetch of it forms an address or a transfer (`ADDRESSING`) or it is in the
+certificate's feed; where some cell is not, the values are taken over `certificate.closure`'s
+calls to the whole state's repeat (`how` `closure`), and where that does not close within
+`limit` calls on the certificate's accesses and edges, the cells left are `open`. Records hold
+`cells` (`{"addr": values}`), `cells_by` and `cells_open`.
 
 ## Scratch
 

@@ -463,30 +463,54 @@ def _call(pcs, base, held, mask, writes, out):
     """Add one call's fetches of `mask` bytes to `out`, `held` the cells' values at its entry
     (left at its return), `writes` its ``(instruction index, address, value)``."""
     steps = base + np.arange(len(pcs))
-    w = np.array(writes, np.int64).reshape(-1, 3)
+    w = _writes(np.array(writes, np.int64).reshape(-1, 3))
     ops = None
     for j in range(3):
         at = (pcs + j) & 0xFFFF
         hit = mask[at]
         if j and hit.any():
-            ops = _held(pcs, steps, held, mask, w)
+            if ops is None:
+                ops = _held(pcs, steps, held, mask, w)
             hit &= LENGTH[ops] > j
         if not hit.any():
             continue
         out[0].append(at[hit])
         out[1].append(_held(at[hit], steps[hit], held, mask, w))
         out[2].append(ADDRESSING[ops[hit]] if j else np.zeros(int(hit.sum()), bool))
-    for _, addr, value in w:
-        held[addr] = value
+    if w is not None:
+        _, addr, last, value, _, _ = w
+        end = np.r_[addr[1:] != addr[:-1], True]
+        held[addr[end]] = value[last[end]]
+
+
+def _writes(w):
+    """One call's writes `w` (rows ``(instruction index, address, value)``, in order) sorted
+    by address then index: ``(keys, address, last, value, low, span)``, ``last`` the latest
+    write so far of its address; None where there are none."""
+    if not w.shape[0]:
+        return None
+    order = np.lexsort((w[:, 0], w[:, 1]))
+    step, addr = w[order, 0], w[order, 1]
+    low = int(step.min())
+    span = int(step.max()) - low + 2
+    group = np.r_[0, np.cumsum(addr[1:] != addr[:-1])]
+    last = np.maximum.accumulate(order + group * len(w)) - group * len(w)
+    return addr * span + (step - low), addr, last, w[:, 2], low, span
 
 
 def _held(at, steps, held, mask, w):
     """The byte at each of `at` as fetched at instruction indices `steps`: `held` at the
-    call's entry where it is no cell of `mask` or no write of `w` before it, else the last."""
+    call's entry where it is no cell of `mask` or no write of `w` (:func:`_writes`) before
+    it, else the latest."""
     v = held[at].copy()
-    cell = mask[at]
-    for step, addr, value in w:
-        v[cell & (at == addr) & (steps > step)] = value
+    if w is None:
+        return v
+    keys, addr, last, value, low, span = w
+    q = at * span + np.clip(steps - low, 0, span - 1)
+    pos = np.searchsorted(keys, q) - 1
+    hit = mask[at] & (pos >= 0)
+    hit[hit] = addr[pos[hit]] == at[hit]
+    v[hit] = value[last[pos[hit]]]
     return v
 
 
