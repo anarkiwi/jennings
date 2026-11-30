@@ -37,7 +37,7 @@ hit !byte 0
 
 
 def states(psid):
-    """``(play, states)`` of a test "PSID": 64 KiB of RAM played at :data:`PLAY`."""
+    """``(play, states)`` of a test "PSID": the whole RAM image played at :data:`PLAY`."""
     return PLAY, [bytes(psid)]
 
 
@@ -137,7 +137,6 @@ def test_gate_records_are_picked_run_contained_and_tallied(tmp_path, monkeypatch
         out=tmp_path / "out.jsonl", limit=1 << 18, window=1 << 12, memory=4, wall=120, jobs=1
     )
     opts.states = f"{__name__}:states"
-    monkeypatch.setattr(open_survey.multiprocessing, "get_context", lambda _: FORK)
     open_survey.survey([tmp_path / "t.sid"], opts)
     open_survey.survey([tmp_path / "t.sid"], opts)
     recs = [json.loads(line) for line in opts.out.read_text().splitlines()]
