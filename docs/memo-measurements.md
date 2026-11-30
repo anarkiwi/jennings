@@ -193,3 +193,48 @@ the gate's seconds are not compared with those above.
 On Waiting the memo replays 22 units per situation: 4,128,127 situations emulate 956,632
 instructions in all. The rest is setting each situation's cells and putting back what the one
 before wrote. Trinket's time is the taint learning, which this does not change.
+
+### Repeats past the calls learned
+
+The same gate with the `fed-far` and `kept-far` routes ([memo.md](memo.md#proven-orbit-from-the-flow-of-the-calls)),
+16 jobs of 2 CPUs on a 72-CPU host shared with other work:
+
+| sample | same | wrong | reference open | reference volatile | memo-first | fed | kept | fed-far | kept-far | fallback |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 10,000, seed 20261129 | 8,806 | 0 | 311 | 883 | 9,298 | 148 | 188 | 178 | 9 | 179 |
+| 2,000, seed 7 | 1,744 | 0 | 76 | 179 (and 1 jam) | 1,836 | 36 | 31 | 49 | 2 | 46 |
+
+Every tune the fallback closed before takes `fed-far` and has the reference's sets: 169 on the
+first sample and 46 on the second. Of the tunes the fallback left open, `fed-far` proves 9 and
+3 and `kept-far` 9 and 2; no other tune changes route.
+
+| route | memo ends | tunes | flow | memo |
+|---|---|---|---|---|
+| fed-far | closed | 169 | 3,554.7 | 473.9 |
+| fed-far | open | 9 | 140.2 | 76.6 |
+| kept-far | open | 9 | 515.0 | 96.2 |
+| fallback | open | 179 | 7,342.5 | 1,911.3 |
+
+Seconds on the 10,000-tune sample. A `fed-far` result pays for the memo-first calls, the
+learning and trajectory of the calls learned, the memo over the fed cells and the learning
+over the calls to their repeat; where the whole state closes soon after the fed cells, the memo
+over it alone is quicker. A tune left open pays for both routes' memos before the fallback.
+
+`tools/open_survey.py` on the 248 tunes the fallback left open on both samples before these
+routes, the fed cells learned over 2^18 calls and the window 2^20:
+
+| class | tunes |
+|---|---|
+| fed cells repeat within 4,000,000 calls (all now `fed-far`) | 12 |
+| kept cells repeat past the calls learned | 23 (11 now `kept-far`) |
+| a unit's following passes `kept.RUNS` | 65 |
+| a unit's following passes `kept.CHAIN` or fails a check | 11 |
+| a fed cell without a period of its own over the window | 82 |
+| every fed cell periodic, their least common multiple past the limit | 55 |
+
+The cells that keep the whole state of the first class from repeating are stored and never read
+into an address or a branch: song clocks that a note's start steps, 16-bit timers and bytes of
+the stack page. In the last two classes the cells without a period are mostly ones a branch reads
+directly (704 of 776): filter and pulse-width sweeps whose carry or end value a branch tests,
+counters a note's length resets, and the carry flag at entry. Their least common multiples run
+from 4,173,312 to 399,188,173,824, median 18,144,504.
