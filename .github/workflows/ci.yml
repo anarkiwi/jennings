@@ -90,7 +90,7 @@ jobs:
           cache-from: type=gha,scope=native-${{ matrix.python }}
           cache-to: type=gha,scope=native-${{ matrix.python }},mode=max
       - name: Test
-        run: docker run --rm jennings-native:${{ matrix.python }}
+        run: timeout 2700 docker run --rm --init jennings-native:${{ matrix.python }}
 
   sdist:
     runs-on: ubuntu-latest
