@@ -495,3 +495,28 @@ def test_slots_equal_the_reference_through_pointers():
     for state in states:
         got = F.slots(state, play, C.CHUNK + 9, np.zeros(0x10000, bool))
         assert got == FR.slots(state, play, C.CHUNK + 9, np.zeros(0x10000, bool)) and got[1]
+
+
+#: Play indexing page zero past its end: ``zp,X`` and ``zp,Y`` wrap within the page.
+WRAPPING = """
+play:
+    inc pos
+    ldx pos
+    lda $f0,x
+    sta out
+    ldy pos
+    ldx $f8,y
+    stx out
+    rts
+pos !byte $0c
+out !byte 0
+"""
+
+
+def test_slots_equal_the_reference_where_page_zero_wraps():
+    """Each page-zero indexed access pairs its operand with an index wrapped in the page."""
+    ram, syms = H.image(WRAPPING)
+    got = F.slots(ram, syms["play"], 300, np.zeros(0x10000, bool))
+    assert got == FR.slots(ram, syms["play"], 300, np.zeros(0x10000, bool))
+    (pairs,) = [v for (q, _, _), v in got[1].items() if q == syms["play"] + 6]
+    assert (0xF0, 0x12) in pairs and max(i for _, i in pairs) == 0xFF
