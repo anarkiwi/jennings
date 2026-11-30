@@ -95,3 +95,28 @@ an instruction neither joins is open. Records hold `slots` (`{"pc:store:i": addr
 `pairs` (`{"pc:store:i": [[base, index]]}`), `slots_by` and `slots_open`; `slot_sets` gives
 the joined and per-state sets, an instruction any state leaves open left out of all. `i` is
 stable per `(pc, store)` across states and replays.
+
+## Measurements
+
+`tools/facts_compare.py` with the module before batched fetches as the reference, on the same
+native core, 20 inputs at a time on a shared 72-CPU host (wall seconds of `certify` with
+values; each input's facts equal on both sides):
+
+| input | states | before s | after s |
+|---|---|---|---|
+| GI emomyst `big_fx` variant | 1 | 2022.7 | 770.3 |
+| GI eventlog `test_fuzz[13-smc-shadow_next]` | 1 | 1471.4 | 326.4 |
+| GI commando `test_relocated[all]`, three calls | 1 each | 199.8, 243.6, 247.7 | 193.5, 204.8, 207.5 |
+| GI Ghouls'n Ghosts, every song | 32 | 63.9 | 46.5 |
+| Cybernoid (Tel) | 2 | 849.7 | 335.1 |
+| Automatas | 1 | 214.8 | 64.0 |
+| Emomyst | 1 | 15.7 | 5.7 |
+| Commando (Hubbard) | 4 | 206.9 | 209.2 |
+| Monty on the Run | 4 | 305.9 | 314.3 |
+| Wizball | 4 | 255.7 | 232.0 |
+| Ghouls'n Ghosts, first four songs | 4 | 6.6 | 8.2 |
+| 41 other HVSC tunes, median | 1-4 | 5.7 | 3.9 |
+
+What is left in the slow cases is a cost per call: one traced run and one Python write callback
+per logged write in `fetches`, and `slots`' per-call split of the access log, over the
+certificate's and the closure's calls.
