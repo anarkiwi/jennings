@@ -294,16 +294,19 @@ which is `memo.state_cells`. `stats["route"]` names the route each result took:
   within the calls learned from (`learn`, 2^18). The result is the events of the calls before
   that repeat; `states` is 0.
 - `kept`: where the fed cells do not repeat, the sink groups among them are left out (below).
-- `fed-far`: where neither repeats within the calls learned, the memo over the fed cells alone
-  (`cells`), to their first repeat within `limit` calls; the calls are learned again up to that
-  repeat, and the memo run again over the fed cells those calls give, until no call before the
-  repeat adds one. The result is the events of the calls before it; `states` is 0.
-- `kept-far`: where the fed cells do not repeat within `limit` calls, the memo over the kept
-  cells alone (`cells`) to their first repeat within `limit` calls, and the kept route over
+- `fallback`: the memo over the whole state to `limit` calls, where a call fails, loads a
+  volatile address or neither the fed nor the kept route completes. Its result is returned
+  unless it stays open.
+- `fed-far`: where the fallback stays open, the memo over the fed cells alone (`cells`), from
+  the state the calls start in, to their first repeat within `limit` calls; the calls are
+  learned again up to that repeat, and the memo run again over the fed cells those calls give,
+  until no call before the repeat adds one. The result is the events of the calls before it;
+  `states` is 0.
+- `kept-far`: where the fed cells do not repeat within `limit` calls either, the memo over the
+  kept cells alone (`cells`) to their first repeat within `limit` calls, and the kept route over
   the calls to it, learned from them all. A kept repeat within calls already learned from, where
-  the kept route has failed, is not taken again.
-- `fallback`: the memo over the whole state, where a call fails, loads a volatile address or
-  none of the fed, kept, fed-far and kept-far routes completes.
+  the kept route has failed, is not taken again. Where this fails too, the open fallback is the
+  result.
 
 Why a `fed` result is the whole orbit's. In every call stepped, the path taken and the
 addresses accessed depend only on the fed cells, since nothing else taints a branch or an

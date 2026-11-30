@@ -165,7 +165,7 @@ def flow(mpu, pc, acc, max_cycles, limit, quick=QUICK, learn=QUICK, **state):
     The memo's over :func:`state_cells` of ``state``'s ``keep`` and ``volatile`` where it ends
     within ``quick`` calls or the limit; else every access and edge, ``states`` 0, from a repeat
     within ``learn`` calls of the cells the calls' events depend on (``docs/memo.md``); else
-    the memo's.
+    the memo's over the limit, or where that stays open a repeat within it of those cells.
     """
     C = importlib.import_module("jennings.coverage.components")
     state = {"cells": state_cells(**state), "volatile": state.get("volatile", ())}
@@ -175,11 +175,14 @@ def flow(mpu, pc, acc, max_cycles, limit, quick=QUICK, learn=QUICK, **state):
     volatile = [range(lo, hi) for lo, hi in _spans(state.get("volatile", ()))]
     learned = min(limit, max(learn, FIRST))
     fed = _fed(mpu, pc, acc, max_cycles, learned, volatile)
-    if fed is None and limit > learned:
-        fed = _far(mpu, pc, acc, max_cycles, limit, learned, volatile)
     if fed is not None:
         return "closed", 0, fed[0], fed[1], fed[2]
+    start = C.machine(mpu)
     got = orbit(mpu, pc, acc, max_cycles, limit, **state)
+    if got[0] == "open" and limit > learned:
+        fed = _far(start, pc, acc, max_cycles, limit, learned, volatile)
+        if fed is not None:
+            return "closed", 0, fed[0], fed[1], fed[2]
     return (*got[:4], {"route": "fallback", **got[4]})
 
 
