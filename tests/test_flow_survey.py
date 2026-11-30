@@ -3,6 +3,7 @@
 import json
 import multiprocessing
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -71,3 +72,20 @@ def test_a_wall_limit_kills_the_run():
     ctx = multiprocessing.get_context("fork")
     rec = flow_survey.contained(("/nonexistent", "memo", 1, 4, f"{__name__}:states"), 0.01, ctx)
     assert rec["stage"] != "done"
+
+
+def _done_then_locked(conn, job):
+    """Send a finished record, then hold the lock ``job`` shares with the parent a moment."""
+    lock, held = job
+    conn.send({"stage": "done"})
+    with lock:
+        held.set()
+        time.sleep(0.5)
+
+
+def test_a_finished_run_is_left_to_release_the_locks_it_shares():
+    ctx = multiprocessing.get_context("fork")
+    lock, held = ctx.Lock(), ctx.Event()
+    rec = flow_survey.contained((lock, held), 60, ctx, _done_then_locked)
+    assert rec["why"] is None and rec["exit"] == 0 and held.is_set()
+    assert lock.acquire(timeout=5)

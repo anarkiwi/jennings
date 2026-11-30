@@ -226,11 +226,11 @@ def test_calls_with_no_state_their_events_depend_on_are_one_call():
     assert got[4]["route"] == "fed" and got[4]["fed"] == 0
 
 
-def kept_route(src, limit, learn=1 << 10):
-    """:func:`proven` of ``src`` learning from ``learn`` calls, which must take the kept route."""
+def kept_route(src, limit, learn=1 << 10, route="kept"):
+    """:func:`proven` of ``src`` learning from ``learn`` calls, which must take ``route``."""
     ram, s = image(src)
     got = proven(ram, limit, learn=learn)
-    assert got[4]["route"] == "kept", got[4]
+    assert got[4]["route"] == route, got[4]
     return got, s
 
 
@@ -388,3 +388,127 @@ def test_situations_run_through_the_memo_are_those_run_alone(seed, monkeypatch):
 
     monkeypatch.setattr(kept, "_core", lambda: Alone)
     _same(got, proven(ram, 1 << 16, learn=1 << 10))
+
+
+#: A 16-bit counter whose high byte reaches 200 only after the calls learned, a counter ``k``
+#: it then resets, and a 24-bit counter ``v`` nothing branches on that keeps the whole state
+#: from repeating within the limit.
+LATE = """
+    inc w
+    bne +
+    inc w+1
++   lda w+1
+    cmp #200
+    bne +
+    lda #3
+    sta k
+    sta hit
++   inc k
+    lda k
+    and #7
+    sta k
+    inc v
+    bne +
+    inc v+1
+    bne +
+    inc v+2
++   rts
+w   !word 0
+k   !byte 0
+hit !byte 0
+v   !fill 3, 0
+"""
+
+
+def far_route(src, limit, cells, learn=1 << 10):
+    """:func:`proven` of ``src`` by the fed cells' repeat past ``learn`` calls, its sets
+    those of the brute-force orbit over ``cells`` alone (symbols, ``+`` an offset), which
+    must close."""
+    got, s = kept_route(src, limit, learn, "fed-far")
+    ram = image(src)[0]
+    over = [s[c.split("+")[0]] + int(c.partition("+")[2] or 0) for c in cells]
+    (end, _, accesses, edges), _ = brute_force(ram, limit, cells=over, volatile=RAM["volatile"])
+    assert end == "closed" and (list(got[2]), list(got[3])) == (accesses, edges)
+    return got, s
+
+
+def test_fed_cells_repeating_past_the_calls_learned_close_without_the_rest():
+    got, s = far_route(LATE, 1 << 18, ["w", "w+1", "k"])
+    whole = brute_force(image(LATE)[0], 1 << 18, cells=WHOLE, volatile=RAM["volatile"])[0]
+    assert whole[0] == "open" and stored(got, s["hit"])
+    assert got[4]["learned"] > 1 << 10
+
+
+def test_a_cell_first_branched_on_past_the_calls_learned_is_learned_into_the_fed_cells():
+    src = """
+    inc w
+    bne +
+    inc w+1
++   lda w+1
+    cmp #200
+    bne skip
+    lda w
+    bne skip
+    ldx z
+    sta tab,x
+skip
+    inc z
+    lda z
+    cmp #3
+    bne +
+    lda #0
+    sta z
++   inc v
+    bne +
+    inc v+1
+    bne +
+    inc v+2
++   rts
+w   !word 0
+z   !byte 0
+v   !fill 3, 0
+tab !fill 3, 0
+"""
+    got, s = far_route(src, 1 << 18, ["w", "w+1", "z"])
+    assert all(stored(got, s["tab"] + i) for i in range(3)) and got[4]["learned"] == 3 << 16
+
+
+def test_fed_cells_that_do_not_repeat_within_the_limit_fall_back_to_the_memo():
+    src = LATE.replace("cmp #200", "cmp v+2")
+    got = proven(image(src)[0], 1 << 16, learn=1 << 10)
+    assert got[4]["route"] == "fallback" and got[0] == "open"
+
+
+def test_kept_cells_repeating_past_the_calls_learned_are_followed_from_their_repeat():
+    src = """
+    inc a
+    lda a
+    cmp #31
+    bne +
+    lda #0
+    sta a
++   inc b
+    lda b
+    cmp #37
+    bne +
+    lda #0
+    sta b
++   lda a
+    ora b
+    bne +
+    inc u
++   ldx u
+    sta tab,x
+    rts
+a   !byte 0
+b   !byte 0
+u   !byte 0
+tab !fill 256, 0
+"""
+    ram, s = image(src)
+    got = proven(ram, 1 << 18, learn=1 << 10)
+    assert got[4]["route"] == "kept-far" and got[4]["learned"] == 31 * 37, got[4]
+    over = [s["a"], s["b"], s["u"]]
+    (end, _, accesses, edges), _ = brute_force(ram, 1 << 20, cells=over, volatile=RAM["volatile"])
+    assert end == "closed" and (list(got[2]), list(got[3])) == (accesses, edges)
+    assert all(stored(got, s["tab"] + i) for i in range(256))
