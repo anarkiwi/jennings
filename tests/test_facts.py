@@ -377,7 +377,8 @@ def test_states_in_order_with_repeats():
 
 
 def _held_reference(at, steps, held, mask, w):
-    """:func:`F._held` as a loop over each write: the latest earlier write of a cell wins."""
+    """The byte at each of `at` fetched at `steps` by a loop over each write `w`: the latest
+    earlier write of a cell of `mask` wins, else `held`."""
     v = held[at].copy()
     cell = mask[at]
     for step, addr, value in w:
@@ -386,7 +387,8 @@ def _held_reference(at, steps, held, mask, w):
 
 
 def _call_reference(pcs, base, held, mask, writes, out):
-    """:func:`F._call` over :func:`_held_reference`, the cells left by a loop over the writes."""
+    """One call's fetches of `mask` bytes added to `out` by :func:`_held_reference`, `held`
+    left as the call leaves it."""
     steps = base + np.arange(len(pcs))
     w = np.array(writes, np.int64).reshape(-1, 3)
     ops = None
@@ -405,71 +407,97 @@ def _call_reference(pcs, base, held, mask, writes, out):
         held[addr] = value
 
 
+def _fetches_reference(image, pc, calls, mask, max_cycles=F.MAX_CYCLES):
+    """:func:`F.fetches` call by call over :func:`_call_reference`."""
+    m = C.machine(F._flat(image))
+    held = np.frombuffer(F._flat(image), np.uint8).copy()
+    writes = []
+    m.memory.subscribe_to_write(np.flatnonzero(mask).tolist(), F._logger(m, writes))
+    out = ([], [], [])
+    for _ in range(calls):
+        base = m.steps
+        writes.clear()
+        trace = m.run_to_rts_traced(pc, 0, max_cycles)
+        _call_reference(np.asarray(trace.pc, np.int64), base, held, mask, writes, out)
+    return tuple(np.concatenate(x) if x else np.zeros(0, np.int64) for x in out)
+
+
+def _joined(out):
+    """Each of `out`'s three lists of arrays as one array."""
+    return [np.concatenate(x) if x else np.zeros(0, np.int64) for x in out]
+
+
 @pytest.mark.parametrize("seed", range(40))
-def test_held_is_the_latest_earlier_write_of_each_cell(seed):
-    """Fetches at random indices of a few addresses, some no cell, against writes in any
-    order with repeated indices and addresses: each the reference loop's byte; the cells left
-    at the return the last write of each."""
+def test_calls_fetch_the_latest_earlier_write_of_each_cell(seed):
+    """Random calls fetching a few addresses, some no cell, under writes at indices before,
+    within and past each call's, repeated at one index and address: the fetches, in order,
+    and the cells left are the call by call reference's, some value written."""
     rng = np.random.default_rng(seed)
-    pool = rng.choice(0x10000, 6, replace=False)
+    pool = rng.choice(np.arange(3, 0x10000), 6, replace=False)
     mask = np.zeros(0x10000, bool)
     mask[pool[:4]] = True
     held = rng.integers(0, 256, 0x10000).astype(np.uint8)
-    base = int(rng.integers(0, 1 << 40))
-    n = int(rng.integers(0, 60))
-    w = np.stack(
-        [
-            base + rng.integers(-3, 50, n),
-            rng.choice(pool[: 4 + seed % 3], n),
-            rng.integers(0, 256, n),
-        ],
-        axis=1,
-    ).reshape(-1, 3)
-    if seed % 2:
-        w = w[np.argsort(w[:, 0], kind="stable")]
-    at = rng.choice(np.r_[pool, rng.integers(0, 0x10000, 2)], 200)
-    steps = base + rng.integers(-5, 55, at.size)
-    got = F._held(at, steps, held, mask, F._writes(w))
-    want = _held_reference(at, steps, held, mask, w)
-    assert got.dtype == want.dtype and np.array_equal(got, want)
-    if n and seed % 3 == 0:
-        assert not np.array_equal(want, held[at])
-    pcs = rng.choice(np.r_[pool, pool - 1, pool - 2], 30) & 0xFFFF
-    mine, theirs = held.copy(), held.copy()
-    a, b = ([], [], []), ([], [], [])
-    F._call(pcs, base, mine, mask, w.tolist(), a)
-    _call_reference(pcs, base, theirs, mask, w.tolist(), b)
-    assert np.array_equal(mine, theirs)
-    assert all(
-        np.array_equal(np.concatenate(x or [[]]), np.concatenate(y or [[]])) for x, y in zip(a, b)
-    )
+    step = int(rng.integers(0, 1 << 40))
+    traces, starts, writes, per = [], [], [], []
+    for _ in range(int(rng.integers(1, 8))):
+        pcs = rng.choice(np.r_[pool, pool - 1, pool - 2, rng.integers(0, 0x10000, 2)], 30)
+        n = int(rng.integers(0, 12))
+        mine = np.stack(
+            [
+                step + rng.integers(-3, pcs.size + 3, n),
+                rng.choice(pool[: 4 + seed % 3], n),
+                rng.integers(0, 256, n),
+            ],
+            axis=1,
+        ).tolist()
+        if seed % 2:
+            mine.sort(key=lambda r: r[0])
+        traces.append(pcs.astype(np.int64))
+        starts.append((step, len(writes)))
+        per.append((step, mine))
+        writes += mine
+        step += pcs.size + int(rng.integers(0, 3))
+    got, want = ([], [], []), ([], [], [])
+    left, start = held.copy(), held.copy()
+    F._calls(traces, np.array(starts, np.int64), left, mask, writes, got)
+    for pcs, (base, mine) in zip(traces, per):
+        _call_reference(pcs, base, held, mask, mine, want)
+    assert np.array_equal(left, held)
+    for g, w in zip(_joined(got), _joined(want)):
+        assert np.array_equal(g, w)
+    assert not writes or not np.array_equal(left, start)
 
 
-def _fetched(image, play, calls, mask, call, monkeypatch):
-    """:func:`F.fetches` with `call` for :func:`F._call`."""
-    with monkeypatch.context() as m:
-        m.setattr(F, "_call", call)
-        return F.fetches(image, play, calls, mask)
+def _routine(seed):
+    """(image, cells) of a random routine that stores into its own operands from the start."""
+    ram, syms = H.image("    inc imm0+1\n    sta imm1+1\n" + _soup(random.Random(seed)))
+    mask = np.zeros(0x10000, bool)
+    mask[0x1000 : syms["c0"]] = True
+    return ram, mask
 
 
 @pytest.mark.parametrize("seed", range(24))
 def test_fetches_equal_the_reference_on_self_modifying_routines(seed, monkeypatch):
-    """Random routines storing into their own operands and opcodes, every byte of them a cell:
-    each fetch's address, value and kind as the reference gives them, some value patched."""
-    ram, syms = H.image("    inc imm0+1\n    sta imm1+1\n" + _soup(random.Random(seed)))
-    mask = np.zeros(0x10000, bool)
-    mask[0x1000 : syms["c0"]] = True
-    got = _fetched(ram, 0x1000, 12, mask, F._call, monkeypatch)
-    want = _fetched(ram, 0x1000, 12, mask, _call_reference, monkeypatch)
-    assert all(g.dtype == w.dtype and np.array_equal(g, w) for g, w in zip(got, want))
+    """Random routines storing into their own operands and opcodes, every byte of them a cell,
+    traced in batches of any size: each fetch's address, value and kind, in order, as the
+    reference gives them, some value patched."""
+    ram, mask = _routine(seed)
+    want = _fetches_reference(ram, 0x1000, 12, mask)
     assert want[0].size and (want[1] != np.asarray(ram, np.uint8)[want[0]]).any()
+    for batch in (F.BATCH, 1, 1 + seed * 13):
+        monkeypatch.setattr(F, "BATCH", batch)
+        got = F.fetches(ram, 0x1000, 12, mask)
+        assert all(g.dtype == w.dtype and np.array_equal(g, w) for g, w in zip(got, want))
 
 
 def test_fetches_equal_the_reference_on_an_incremented_immediate(monkeypatch):
     """A read-modify-write of an immediate, written twice in its instruction, fetched later
-    as the value it left."""
+    as the value it left, in one batch or one per call."""
     image, play, _, facts, _ = _patched()
     _, stored, code = F.footprint(facts, image)
-    got = _fetched(image, play, 40, code & stored, F._call, monkeypatch)
-    want = _fetched(image, play, 40, code & stored, _call_reference, monkeypatch)
-    assert all(np.array_equal(g, w) for g, w in zip(got, want)) and len(set(want[1])) > 8
+    want = _fetches_reference(image, play, 40, code & stored)
+    assert len(set(want[1].tolist())) > 8
+    for batch in (F.BATCH, 1):
+        monkeypatch.setattr(F, "BATCH", batch)
+        got = F.fetches(image, play, 40, code & stored)
+        assert all(np.array_equal(g, w) for g, w in zip(got, want))

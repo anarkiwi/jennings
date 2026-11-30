@@ -433,6 +433,10 @@ def cell_sets(facts):
     return {a: sorted(v) for a, v in sorted(out.items())}
 
 
+#: The instructions :func:`fetches` traces before it resolves their fetches together.
+BATCH = 1 << 20
+
+
 def fetches(image, pc, calls, mask, *, max_cycles=MAX_CYCLES):
     """``(addr, value, operand)`` arrays: each fetch, over `calls` calls of entry `pc` from the
     flat `image`, of a byte of bool `mask` as an executed instruction's opcode or operand,
@@ -442,11 +446,15 @@ def fetches(image, pc, calls, mask, *, max_cycles=MAX_CYCLES):
     writes = []
     m.memory.subscribe_to_write(np.flatnonzero(mask).tolist(), _logger(m, writes))
     out = ([], [], [])
-    for _ in tqdm(range(calls), desc="fetches", unit="call", leave=False):
-        base = m.steps
-        writes.clear()
-        trace = m.run_to_rts_traced(pc, 0, max_cycles)
-        _call(np.asarray(trace.pc, np.int64), base, held, mask, writes, out)
+    traces, starts, size = [], [], 0
+    for i in tqdm(range(calls), desc="fetches", unit="call", leave=False):
+        starts.append((m.steps, len(writes)))
+        traces.append(np.asarray(m.run_to_rts_traced(pc, 0, max_cycles).pc, np.int64))
+        size += traces[-1].size
+        if size >= BATCH or i == calls - 1:
+            _calls(traces, np.array(starts, np.int64), held, mask, writes, out)
+            traces, starts, size = [], [], 0
+            writes.clear()
     return tuple(np.concatenate(x) if x else np.zeros(0, np.int64) for x in out)
 
 
@@ -459,55 +467,62 @@ def _logger(m, writes):
     return log
 
 
-def _call(pcs, base, held, mask, writes, out):
-    """Add one call's fetches of `mask` bytes to `out`, `held` the cells' values at its entry
-    (left at its return), `writes` its ``(instruction index, address, value)``."""
-    steps = base + np.arange(len(pcs))
-    w = _writes(np.array(writes, np.int64).reshape(-1, 3))
-    ops = None
+def _calls(traces, starts, held, mask, writes, out):
+    """Add consecutive calls' fetches of `mask` bytes to `out`, call by call, `held` the cells'
+    values at the first's entry (left at the last's return), `traces` each call's pcs,
+    `starts` each call's ``(instruction index, writes before)``, `writes` as :func:`_logger`."""
+    lens = np.array([t.size for t in traces], np.int64)
+    off = np.r_[0, np.cumsum(lens)]
+    pcs = np.concatenate(traces) if traces else np.zeros(0, np.int64)
+    call = np.repeat(np.arange(lens.size), lens)
+    times = 2 * np.arange(pcs.size)
+    w = np.array(writes, np.int64).reshape(-1, 3)
+    of = np.searchsorted(starts[:, 1], np.arange(len(w)), "right") - 1
+    rel = np.clip(w[:, 0] - starts[of, 0], -1, lens[of] - 1)
+    w = _writes(w[:, 1], 2 * (off[of] + rel) + 1, w[:, 2], 2 * pcs.size + 2)
+    ops, got = None, []
     for j in range(3):
         at = (pcs + j) & 0xFFFF
         hit = mask[at]
         if j and hit.any():
             if ops is None:
-                ops = _held(pcs, steps, held, mask, w)
+                ops = _held(pcs, times, held, mask, w)
             hit &= LENGTH[ops] > j
         if not hit.any():
             continue
-        out[0].append(at[hit])
-        out[1].append(_held(at[hit], steps[hit], held, mask, w))
-        out[2].append(ADDRESSING[ops[hit]] if j else np.zeros(int(hit.sum()), bool))
+        kind = ADDRESSING[ops[hit]] if j else np.zeros(int(hit.sum()), bool)
+        got.append((call[hit] * 3 + j, at[hit], _held(at[hit], times[hit], held, mask, w), kind))
+    if got:
+        order = np.argsort(np.concatenate([g[0] for g in got]), kind="stable")
+        for k in range(3):
+            out[k].append(np.concatenate([g[k + 1] for g in got])[order])
     if w is not None:
-        _, addr, last, value, _, _ = w
+        _, addr, last, value, _ = w
         end = np.r_[addr[1:] != addr[:-1], True]
         held[addr[end]] = value[last[end]]
 
 
-def _writes(w):
-    """One call's writes `w` (rows ``(instruction index, address, value)``, in order) sorted
-    by address then index: ``(keys, address, last, value, low, span)``, ``last`` the latest
-    write so far of its address; None where there are none."""
-    if not w.shape[0]:
+def _writes(addr, times, value, span):
+    """Writes of `value` to `addr` at `times` (each below `span`; later in the list wins at
+    one time) sorted by address then time: ``(keys, address, last, value, span)``, ``last``
+    the latest write so far of its address; None where there are none."""
+    if not addr.size:
         return None
-    order = np.lexsort((w[:, 0], w[:, 1]))
-    step, addr = w[order, 0], w[order, 1]
-    low = int(step.min())
-    span = int(step.max()) - low + 2
+    order = np.lexsort((times, addr))
+    addr = addr[order]
     group = np.r_[0, np.cumsum(addr[1:] != addr[:-1])]
-    last = np.maximum.accumulate(order + group * len(w)) - group * len(w)
-    return addr * span + (step - low), addr, last, w[:, 2], low, span
+    last = np.maximum.accumulate(order + group * addr.size) - group * addr.size
+    return addr * span + times[order], addr, last, value, span
 
 
-def _held(at, steps, held, mask, w):
-    """The byte at each of `at` as fetched at instruction indices `steps`: `held` at the
-    call's entry where it is no cell of `mask` or no write of `w` (:func:`_writes`) before
-    it, else the latest."""
+def _held(at, times, held, mask, w):
+    """The byte at each of `at` as fetched at `times`: `held` where it is no cell of `mask` or
+    no write of `w` (:func:`_writes`) is at an earlier time, else the latest."""
     v = held[at].copy()
     if w is None:
         return v
-    keys, addr, last, value, low, span = w
-    q = at * span + np.clip(steps - low, 0, span - 1)
-    pos = np.searchsorted(keys, q) - 1
+    keys, addr, last, value, span = w
+    pos = np.searchsorted(keys, at * span + times) - 1
     hit = mask[at] & (pos >= 0)
     hit[hit] = addr[pos[hit]] == at[hit]
     v[hit] = value[last[pos[hit]]]
