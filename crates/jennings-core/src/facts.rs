@@ -1,0 +1,344 @@
+//! Replays of an entry's calls for `jennings.coverage.facts`: the bytes of chosen cells as
+//! each executed instruction fetches them ([`fetch_calls`]), and each data access placed in
+//! its instruction ([`slot_calls`]).
+
+use std::collections::{BTreeSet, HashSet};
+
+use crate::access::Accesses;
+use crate::bus::Bus;
+use crate::cpu::Cpu;
+use crate::run::{run_to_rts, AddrSet, Stop};
+
+/// Per-opcode facts the fetch replay takes: instruction length, and whether its operand
+/// bytes form an address or a control transfer.
+pub struct Opcodes {
+    pub length: [u8; 256],
+    pub addressing: [bool; 256],
+}
+
+/// The fetches of cells over calls: `held` each byte as the calls' writes of cells left it
+/// (other bytes as they started), and per fetch of a cell its address, the value it held
+/// then and whether it formed an address or transfer, call by call, each call's opcode
+/// fetches first, then its first and its second operand bytes.
+pub struct Fetches {
+    pub held: Vec<u8>,
+    pub addr: Vec<u16>,
+    pub value: Vec<u8>,
+    pub operand: Vec<bool>,
+    mask: AddrSet,
+    ops: Opcodes,
+    part: [Vec<(u16, u8, bool)>; 3],
+    early: Vec<(u16, u8)>,
+    started: bool,
+    step: u64,
+}
+
+impl Fetches {
+    /// Fetches of the cells `mask` from the 64 KiB `held`.
+    pub fn new(held: Vec<u8>, mask: AddrSet, ops: Opcodes) -> Self {
+        assert_eq!(held.len(), 0x10000, "held is 64 KiB");
+        Fetches {
+            held,
+            addr: Vec::new(),
+            value: Vec::new(),
+            operand: Vec::new(),
+            mask,
+            ops,
+            part: [Vec::new(), Vec::new(), Vec::new()],
+            early: Vec::new(),
+            started: false,
+            step: 0,
+        }
+    }
+
+    /// The byte at `a` as the current instruction fetches it: the call's first instruction
+    /// sees none of the writes made before it, its return address among them.
+    #[inline(always)]
+    fn view(&self, a: u16) -> u8 {
+        if self.step == 0 {
+            if let Some(&(_, v)) = self.early.iter().find(|(e, _)| *e == a) {
+                return v;
+            }
+        }
+        self.held[a as usize]
+    }
+
+    #[inline(always)]
+    fn wrote(&mut self, a: u16, v: u8) {
+        if self.mask.contains(a) {
+            if !self.started && !self.early.iter().any(|(e, _)| *e == a) {
+                self.early.push((a, self.held[a as usize]));
+            }
+            self.held[a as usize] = v;
+        }
+    }
+
+    #[inline(always)]
+    fn instruction(&mut self, pc: u16) {
+        let op = self.view(pc);
+        for j in 0..3u16 {
+            let a = pc.wrapping_add(j);
+            if !self.mask.contains(a) || (j > 0 && self.ops.length[op as usize] as u16 <= j) {
+                continue;
+            }
+            let kind = j > 0 && self.ops.addressing[op as usize];
+            self.part[j as usize].push((a, self.view(a), kind));
+        }
+    }
+
+    fn begin(&mut self) {
+        self.early.clear();
+        self.started = false;
+        self.step = 0;
+    }
+
+    fn end(&mut self) {
+        for p in self.part.iter_mut() {
+            for (a, v, k) in p.drain(..) {
+                self.addr.push(a);
+                self.value.push(v);
+                self.operand.push(k);
+            }
+        }
+    }
+}
+
+/// `inner` with [`Fetches`] noting each instruction's start and each write of a cell.
+struct Fetching<'a, B: Bus> {
+    inner: &'a mut B,
+    f: &'a mut Fetches,
+    last: Option<u64>,
+}
+
+impl<B: Bus> Bus for Fetching<'_, B> {
+    #[inline(always)]
+    fn read(&mut self, addr: u16) -> u8 {
+        self.inner.read(addr)
+    }
+
+    #[inline(always)]
+    fn write(&mut self, addr: u16, v: u8) {
+        self.f.wrote(addr, v);
+        self.inner.write(addr, v)
+    }
+
+    #[inline(always)]
+    fn fetch(&mut self, addr: u16) -> u8 {
+        self.inner.fetch(addr)
+    }
+
+    #[inline(always)]
+    fn load(&mut self, addr: u16) -> u8 {
+        self.inner.load(addr)
+    }
+
+    #[inline(always)]
+    fn store(&mut self, addr: u16, v: u8) {
+        self.f.wrote(addr, v);
+        self.inner.store(addr, v)
+    }
+
+    #[inline(always)]
+    fn stack_read(&mut self, addr: u16) -> u8 {
+        self.inner.stack_read(addr)
+    }
+
+    #[inline(always)]
+    fn stack_write(&mut self, addr: u16, v: u8) {
+        self.f.wrote(addr, v);
+        self.inner.stack_write(addr, v)
+    }
+
+    #[inline(always)]
+    fn sync(&mut self, cpu: &Cpu) {
+        if self.last != Some(cpu.steps) {
+            self.last = Some(cpu.steps);
+            self.f.instruction(cpu.pc);
+            self.f.started = true;
+            self.f.step += 1;
+        }
+        self.inner.sync(cpu)
+    }
+
+    #[inline(always)]
+    fn target(&self, addr: u16) -> Option<i32> {
+        self.inner.target(addr)
+    }
+
+    #[inline(always)]
+    fn peek(&mut self, addr: u16) -> u8 {
+        self.inner.peek(addr)
+    }
+
+    #[inline(always)]
+    fn poke(&mut self, addr: u16, v: u8) {
+        self.inner.poke(addr, v)
+    }
+}
+
+/// `calls` calls of `pc` with `A = acc` (each as [`run_to_rts`], whatever ends it), their
+/// fetches added to `f`; how the last ended.
+#[allow(clippy::too_many_arguments)]
+pub fn fetch_calls<B: Bus, S: FnMut() -> bool>(
+    cpu: &mut Cpu,
+    bus: &mut B,
+    pc: u16,
+    acc: u8,
+    max_cycles: u64,
+    calls: usize,
+    f: &mut Fetches,
+    mut stopped: S,
+) -> Stop {
+    let mut stop = Stop::Sp;
+    for _ in 0..calls {
+        f.begin();
+        let mut b = Fetching {
+            inner: bus,
+            f,
+            last: None,
+        };
+        stop = run_to_rts(cpu, &mut b, pc, acc, None, max_cycles, None, &mut stopped);
+        f.end();
+        if stop == Stop::Stopped {
+            break;
+        }
+    }
+    stop
+}
+
+/// Per-opcode facts the slot replay takes: the data accesses the core logs per execution,
+/// whether its mode indexes or points, its index mask, and whether it is `(zp,X)`.
+pub struct Slots {
+    pub accesses: [u8; 256],
+    pub indexes: [bool; 256],
+    pub wrap: [u16; 256],
+    pub points_x: [bool; 256],
+}
+
+/// What [`slot_calls`] gathers: slot keys `pc << 36 | store << 35 | i << 32 | addr`, pair
+/// keys with the address replaced by `base << 16 | index`, and the PCs no fixed count splits.
+#[derive(Default)]
+pub struct Placed {
+    pub keys: HashSet<u64>,
+    pub pairs: HashSet<u64>,
+    pub open: BTreeSet<u16>,
+}
+
+impl Placed {
+    /// Add one call's data accesses `log` (`pc << 17 | write << 16 | addr`) with their
+    /// `bases`, each opcode read from `code`.
+    pub fn add(&mut self, log: &[u64], bases: &[u16], code: &[u8], t: &Slots) {
+        let mut s = 0;
+        while s < log.len() {
+            let pc = (log[s] >> 17) as u16;
+            let mut e = s + 1;
+            while e < log.len() && (log[e] >> 17) as u16 == pc {
+                e += 1;
+            }
+            let op = code[pc as usize] as usize;
+            let n = t.accesses[op] as usize;
+            if n == 0 || (e - s) % n != 0 {
+                self.open.insert(pc);
+                s = e;
+                continue;
+            }
+            for k in s..e {
+                let i = (k - s) % n;
+                let addr = log[k] & 0xFFFF;
+                let key = (pc as u64) << 36 | (log[k] >> 16 & 1) << 35 | (i as u64) << 32;
+                self.keys.insert(key | addr);
+                if t.indexes[op] && i >= if n >= 3 { 2 } else { 0 } {
+                    let (base, index) = if t.points_x[op] {
+                        (log[k - i] & 0xFFFF, addr)
+                    } else {
+                        let b = bases[k] as u64;
+                        (
+                            b,
+                            (addr as u16).wrapping_sub(b as u16) as u64 & t.wrap[op] as u64,
+                        )
+                    };
+                    self.pairs.insert(key | base << 16 | index);
+                }
+            }
+            s = e;
+        }
+    }
+}
+
+/// `calls` calls of `pc` with `A = acc` (each as [`run_to_rts`], whatever ends it), each
+/// call's data accesses placed into `placed` (opcodes read from `code`); how the last ended.
+#[allow(clippy::too_many_arguments)]
+pub fn slot_calls<B: Bus, S: FnMut() -> bool>(
+    cpu: &mut Cpu,
+    bus: &mut B,
+    pc: u16,
+    acc: u8,
+    max_cycles: u64,
+    calls: usize,
+    code: &[u8],
+    t: &Slots,
+    placed: &mut Placed,
+    mut stopped: S,
+) -> Stop {
+    let mut stop = Stop::Sp;
+    for _ in 0..calls {
+        let mut b = Accesses::with_bases(bus, None);
+        stop = run_to_rts(cpu, &mut b, pc, acc, None, max_cycles, None, &mut stopped);
+        placed.add(&b.log, &b.bases, code, t);
+        if stop == Stop::Stopped {
+            break;
+        }
+    }
+    stop
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Placed, Slots};
+
+    fn tables() -> Slots {
+        let mut t = Slots {
+            accesses: [0; 256],
+            indexes: [false; 256],
+            wrap: [0xFFFF; 256],
+            points_x: [false; 256],
+        };
+        t.accesses[0xAD] = 1;
+        (t.accesses[0xB1], t.indexes[0xB1]) = (3, true);
+        t
+    }
+
+    #[test]
+    fn runs_no_count_splits_are_open() {
+        let mut code = vec![0u8; 0x10000];
+        code[0x1000] = 0xAD;
+        let log = [0x1000u64 << 17 | 0x20, 0x1000 << 17 | 0x21];
+        let mut p = Placed::default();
+        p.add(&log[..1], &[0x20], &code, &tables());
+        assert_eq!(p.keys.len(), 1);
+        assert!(p.pairs.is_empty() && p.open.is_empty());
+        code[0x1000] = 0xB1;
+        let mut p = Placed::default();
+        p.add(&log, &[0x20, 0x21], &code, &tables());
+        assert!(p.keys.is_empty() && p.open.contains(&0x1000));
+    }
+
+    #[test]
+    fn a_pointer_access_pairs_its_base_and_index() {
+        let mut code = vec![0u8; 0x10000];
+        code[0x1000] = 0xB1;
+        let log = [
+            0x1000u64 << 17 | 0x10,
+            0x1000 << 17 | 0x11,
+            0x1000 << 17 | 0x2005,
+        ];
+        let mut p = Placed::default();
+        p.add(&log, &[0x10, 0x11, 0x2000], &code, &tables());
+        assert_eq!(p.keys.len(), 3);
+        let key = 0x1000u64 << 36 | 2 << 32;
+        assert_eq!(
+            p.pairs.iter().copied().collect::<Vec<_>>(),
+            [key | 0x2000 << 16 | 5]
+        );
+    }
+}

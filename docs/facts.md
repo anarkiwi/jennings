@@ -57,18 +57,18 @@ its inclusive `[lo, hi]` runs.
 
 A *cell* is a byte of a run instruction that a proven store may write. `cell_values(image, pc,
 cert, facts)` gives `(values, how, open)`: each cell's values as fetched, opcode or operand, its
-start value included, over the certificate's calls (`fetches` reads them off a traced run with
-the cells' writes logged). Each fetch's value is the latest earlier write to its cell, else the
-value at the call's entry: `fetches` traces calls until it holds `BATCH` instructions, sorts
-their writes by address then time once, with the latest write so far of each address, and finds
-every fetch's by one binary search into them, so its cost is about the instructions and writes
-times a logarithm, with no pass per write or per call beyond tracing and logging them
-(`tools/facts_compare.py` checks `certify` against a reference module on saved inputs). A cell
-is bound where every fetch of it forms an address or a transfer (`ADDRESSING`) or it is in the
-certificate's feed; where some cell is not, the values are taken over `certificate.closure`'s
-calls to the whole state's repeat (`how` `closure`), and where that does not close within
-`limit` calls on the certificate's accesses and edges, the cells left are `open`. Records hold
-`cells` (`{"addr": values}`), `cells_by` and `cells_open`.
+start value included, over the certificate's calls (`fetches`, the native core's `fetch_calls`,
+replays them in chunks of calls). Each fetch's value is the latest write to its cell by an
+earlier instruction of the call, or the cell's value at the call's entry; the core keeps each
+cell's value as the calls write it and reads it at each instruction's start, so the call's first
+instruction does not see its pushed return address. `tests/facts_reference.py` keeps the numpy
+path and the per-write loop before it as references, and `tools/facts_compare.py` checks
+`certify` against a reference copy of the module on saved inputs. A cell is bound where every
+fetch of it forms an address or a transfer (`ADDRESSING`) or it is in the certificate's feed;
+where some cell is not, the values are taken over `certificate.closure`'s calls to the whole
+state's repeat (`how` `closure`), and where that does not close within `limit` calls on the
+certificate's accesses and edges, the cells left are `open`. Records hold `cells` (`{"addr":
+values}`), `cells_by` and `cells_open`.
 
 ## Scratch
 
@@ -86,8 +86,9 @@ execution, a `(zp),Y` or `(zp,X)` pointer's two bytes, then its data access; a
 read-modify-write's load, then its store. `pairs` gives `(base, index)` of the indexed and
 indirect data accesses: `abs,X/Y` and `zp,X/Y` the operand and the index register (zero page
 wrapping), `(zp),Y` the pointer word and Y, `(zp,X)` the pointer's address and the pointer. An
-instruction whose run of accesses its per-execution count does not split (`split_log`), or
-whose opcode `stored` may write, is open and left out.
+instruction whose run of accesses its per-execution count does not split, or whose opcode
+`stored` may write, is open and left out. The native core's `slot_calls` replays the calls and
+places the accesses, from per-opcode tables `facts` gives it.
 
 `slot_values(image, pc, cert, facts)` takes them over the certificate's calls where each site's
 slots join to its certified addresses (`differ`), else over the closure's calls (`closure`);

@@ -12,10 +12,11 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering}
 
 use jennings_core::kept::{follow_all, Cycle as KeptCycle, Routine, Unit as KeptUnit};
 use jennings_core::{
-    cells_digest, cut_calls_given, memo_orbit, memo_orbit_fibre, orbit, periods, run_to_rts,
-    run_until, trajectory, Access, Accesses, AddrSet, Bus, Census, Change, Check, Cpu, End,
-    FlatBus, FlatMemory, Given, Grain, Hooks, Learn, Periodic, RamBus, Remap, Segment, Stop, Trace,
-    Until, BASE, CONST, MAX_FORKS, MAX_SEGMENTS, REG,
+    cells_digest, cut_calls_given, fetch_calls, memo_orbit, memo_orbit_fibre, orbit, periods,
+    run_to_rts, run_until, slot_calls, trajectory, Access, Accesses, AddrSet, Bus, Census, Change,
+    Check, Cpu, End, Fetches, FlatBus, FlatMemory, Given, Grain, Hooks, Learn, Opcodes, Periodic,
+    Placed, RamBus, Remap, Segment, Slots, Stop, Trace, Until, BASE, CONST, MAX_FORKS,
+    MAX_SEGMENTS, REG,
 };
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
@@ -135,6 +136,13 @@ fn octets(obj: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
     obj.try_iter()?
         .map(|v| v.and_then(|v| v.extract::<i64>()).and_then(byte))
         .collect()
+}
+
+/// One byte per opcode from any buffer or iterable of ints.
+fn table(obj: &Bound<'_, PyAny>) -> PyResult<[u8; 256]> {
+    octets(obj)?
+        .try_into()
+        .map_err(|_| PyValueError::new_err("a table has one entry per opcode"))
 }
 
 fn addrs(it: &Bound<'_, PyAny>) -> PyResult<Vec<u16>> {
@@ -1132,6 +1140,122 @@ impl Core {
             cycles,
             PyBytes::new(py, &bytes),
             bases.then(|| PyBytes::new(py, &based)),
+        ))
+    }
+
+    /// `calls` calls of `pc` with `acc`, each as `run_to_rts` whatever ends it, and each
+    /// fetch by an executed instruction of a cell of `mask` (64 KiB of 0/1) as an opcode or
+    /// operand byte: `(stop, addr, value, operand, held)`, little-endian uint16 addresses, the
+    /// values held then, whether each formed an address or transfer (`addressing` per opcode,
+    /// operand bytes counted by `length`), call by call opcodes first; `held` 64 KiB of the
+    /// cells' values left by their writes, the bytes it was given otherwise.
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn fetch_calls<'py>(
+        &self,
+        py: Python<'py>,
+        pc: u16,
+        acc: i64,
+        max_cycles: u64,
+        calls: usize,
+        mask: &Bound<'py, PyAny>,
+        held: &Bound<'py, PyAny>,
+        length: &Bound<'py, PyAny>,
+        addressing: &Bound<'py, PyAny>,
+    ) -> PyResult<(
+        &'static str,
+        Bound<'py, PyBytes>,
+        Bound<'py, PyBytes>,
+        Bound<'py, PyBytes>,
+        Bound<'py, PyBytes>,
+    )> {
+        let (mask, held) = (octets(mask)?, octets(held)?);
+        if mask.len() != 0x10000 || held.len() != 0x10000 {
+            return Err(PyValueError::new_err("mask and held are 64 KiB"));
+        }
+        let ops = Opcodes {
+            length: table(length)?,
+            addressing: table(addressing)?.map(|v| v != 0),
+        };
+        let cells = (0..=0xFFFFu16).filter(|&a| mask[a as usize] != 0).collect();
+        let mut f = Fetches::new(held, cells, ops);
+        let r = self.drive(py, true, |cpu, bus, stop| {
+            fetch_calls(cpu, bus, pc, acc as u8, max_cycles, calls, &mut f, || {
+                stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed)
+            })
+        })?;
+        let addr: Vec<u8> = f.addr.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let operand: Vec<u8> = f.operand.iter().map(|&k| k as u8).collect();
+        Ok((
+            reason(r),
+            PyBytes::new(py, &addr),
+            PyBytes::new(py, &f.value),
+            PyBytes::new(py, &operand),
+            PyBytes::new(py, &f.held),
+        ))
+    }
+
+    /// `calls` calls of `pc` with `acc`, each as `run_to_rts` whatever ends it, each data
+    /// access placed in its instruction by the per-opcode `accesses`, `indexes`, `wrap`
+    /// (uint16 per opcode) and `points_x`, opcodes read from the 64 KiB `code`: `(stop, keys,
+    /// pairs, open)`, ascending distinct little-endian uint64 slot keys `pc << 36 | store << 35
+    /// | i << 32 | addr` and pair keys (the address replaced by `base << 16 | index`), and
+    /// the PCs whose runs of accesses no fixed count splits, ascending.
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn slot_calls<'py>(
+        &self,
+        py: Python<'py>,
+        pc: u16,
+        acc: i64,
+        max_cycles: u64,
+        calls: usize,
+        code: &Bound<'py, PyAny>,
+        accesses: &Bound<'py, PyAny>,
+        indexes: &Bound<'py, PyAny>,
+        wrap: Vec<u16>,
+        points_x: &Bound<'py, PyAny>,
+    ) -> PyResult<(
+        &'static str,
+        Bound<'py, PyBytes>,
+        Bound<'py, PyBytes>,
+        Vec<u16>,
+    )> {
+        let code = octets(code)?;
+        if code.len() != 0x10000 {
+            return Err(PyValueError::new_err("code is 64 KiB"));
+        }
+        let t = Slots {
+            accesses: table(accesses)?,
+            indexes: table(indexes)?.map(|v| v != 0),
+            wrap: wrap
+                .try_into()
+                .map_err(|_| PyValueError::new_err("wrap has one entry per opcode"))?,
+            points_x: table(points_x)?.map(|v| v != 0),
+        };
+        let mut placed = Placed::default();
+        let r = self.drive(py, true, |cpu, bus, stop| {
+            slot_calls(
+                cpu,
+                bus,
+                pc,
+                acc as u8,
+                max_cycles,
+                calls,
+                &code,
+                &t,
+                &mut placed,
+                || stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed),
+            )
+        })?;
+        let sorted = |set: std::collections::HashSet<u64>| {
+            let mut v: Vec<u64> = set.into_iter().collect();
+            v.sort_unstable();
+            le(&v)
+        };
+        Ok((
+            reason(r),
+            PyBytes::new(py, &sorted(placed.keys)),
+            PyBytes::new(py, &sorted(placed.pairs)),
+            placed.open.into_iter().collect(),
         ))
     }
 

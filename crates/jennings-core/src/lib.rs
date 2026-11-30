@@ -7,7 +7,7 @@
 //! state before it, from the classes of calls a [`census`] finds; [`period`] finds where a
 //! trajectory repeats; [`segments`] cuts calls at chosen PCs and says what each part reads
 //! before writing and what it leaves; [`inputs`] makes each load of an input address again
-//! with every other byte.
+//! with every other byte; [`facts`] replays calls for the facts of cells and slots.
 
 pub mod access;
 pub mod bus;
@@ -16,6 +16,7 @@ pub mod cpu;
 #[rustfmt::skip]
 #[allow(clippy::all, unused_parens, unused_variables)]
 mod cpu_gen;
+pub mod facts;
 pub mod flat;
 #[rustfmt::skip]
 mod flow_gen;
@@ -32,6 +33,7 @@ pub use access::{access_key, base_of, Accesses, Base, Redirect, Remap, AS_IS, ZE
 pub use bus::Bus;
 pub use census::Census;
 pub use cpu::Cpu;
+pub use facts::{fetch_calls, slot_calls, Fetches, Opcodes, Placed, Slots};
 pub use flat::{Access, FlatBus, FlatMemory, Hooks, NoHooks, RamBus};
 pub use inputs::{Change, Check, Checked, Depends};
 pub use memo::{memo_orbit, memo_orbit_fibre, Grain, MemoStats};
