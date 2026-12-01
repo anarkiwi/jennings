@@ -99,25 +99,30 @@ stable per `(pc, store)` across states and replays.
 
 ## Measurements
 
-`tools/facts_compare.py` with the module before batched fetches as the reference, on the same
-native core, 20 inputs at a time on a shared 72-CPU host (wall seconds of `certify` with
-values; each input's facts equal on both sides):
+`tools/facts_compare.py` on the same native core with the module of jennings 0.28.2 (one pass
+over every write per fetch), then with the numpy path that batched calls' fetches, as
+references against the native replays; two runs of 20 inputs at a time side by side on a
+shared 72-CPU host (wall seconds of `certify` with values, native from the first run; every
+input's facts equal in both):
 
-| input | states | before s | after s |
-|---|---|---|---|
-| GI emomyst `big_fx` variant | 1 | 2022.7 | 770.3 |
-| GI eventlog `test_fuzz[13-smc-shadow_next]` | 1 | 1471.4 | 326.4 |
-| GI commando `test_relocated[all]`, three calls | 1 each | 199.8, 243.6, 247.7 | 193.5, 204.8, 207.5 |
-| GI Ghouls'n Ghosts, every song | 32 | 63.9 | 46.5 |
-| Cybernoid (Tel) | 2 | 849.7 | 335.1 |
-| Automatas | 1 | 214.8 | 64.0 |
-| Emomyst | 1 | 15.7 | 5.7 |
-| Commando (Hubbard) | 4 | 206.9 | 209.2 |
-| Monty on the Run | 4 | 305.9 | 314.3 |
-| Wizball | 4 | 255.7 | 232.0 |
-| Ghouls'n Ghosts, first four songs | 4 | 6.6 | 8.2 |
-| 41 other HVSC tunes, median | 1-4 | 5.7 | 3.9 |
+| input | states | 0.28.2 s | numpy s | native s |
+|---|---|---|---|---|
+| GI emomyst `big_fx` variant | 1 | 2013.2 | 707.1 | 258.0 |
+| GI eventlog `test_fuzz[13-smc-shadow_next]` | 1 | 1480.0 | 324.0 | 101.3 |
+| GI commando `test_relocated[all]`, three calls | 1 each | 207, 262, 261 | 194, 213, 213 | 83, 88, 90 |
+| GI Ghouls'n Ghosts, every song | 32 | 73.3 | 62.0 | 25.2 |
+| Cybernoid (Tel) | 2 | 944.3 | 317.9 | 144.8 |
+| Automatas | 1 | 240.8 | 79.9 | 31.7 |
+| Emomyst | 1 | 20.8 | 10.6 | 2.8 |
+| Commando (Hubbard) | 4 | 228.1 | 208.6 | 88.5 |
+| Monty on the Run | 4 | 313.1 | 302.3 | 340.2 |
+| Wizball | 4 | 247.8 | 233.9 | 84.8 |
+| Ghouls'n Ghosts, first four songs | 4 | 12.0 | 11.7 | 2.8 |
+| 41 other HVSC tunes, median | 1-4 | 6.4 | 6.0 | 2.2 |
 
-What is left in the slow cases is a cost per call: one traced run and one Python write callback
-per logged write in `fetches`, and `slots`' per-call split of the access log, over the
-certificate's and the closure's calls.
+Maenner, the 58th input, is unverified: its certificate alone, the same on every side, had not
+finished after more than three hours of one CPU (the `components.widen` and `closures` rounds
+rebuilding the condensation each time), in each of three runs.
+
+Monty on the Run is refused, with no cover point within the limit: its time is that search, on
+every side.
