@@ -1,11 +1,14 @@
 """jennings.coverage.facts: run facts of an entry from its start states, proven by a certificate."""
 
 import dataclasses
+import random
 
 import numpy as np
 import pytest
 
+import facts_reference as FR
 import helpers as H
+from test_memo import _soup
 from jennings.coverage import components as C
 from jennings.coverage import facts as F
 from jennings.memory import NATIVE
@@ -302,12 +305,12 @@ def test_slots_leave_split_failures_open():
     mem = np.zeros(0x10000, np.uint8)
     mem[0x1000] = 0xAD  # lda abs: one access
     log = np.array([0x1000 << 17 | 0x20, 0x1000 << 17 | 0x21], np.int64)
-    keys, pairs, bad = F.split_log(log[:1], log[:1] & 0xFFFF, mem)
+    keys, pairs, bad = FR.split_log(log[:1], log[:1] & 0xFFFF, mem)
     assert bad == [] and keys.size == 1 and pairs.size == 0
     mem[0x1000] = 0xB1  # lda (zp),y: three accesses
-    assert F.split_log(log, log & 0xFFFF, mem)[2] == [0x1000]
+    assert FR.split_log(log, log & 0xFFFF, mem)[2] == [0x1000]
     empty = np.zeros(0, np.int64)
-    keys, pairs, bad = F.split_log(empty, empty, mem)
+    keys, pairs, bad = FR.split_log(empty, empty, mem)
     assert (keys.size, pairs.size, bad) == (0, 0, [])
     got = {(0x1000, False, 0): frozenset({0x20})}
     assert F.differ(got, {(0x1000, False): frozenset({0x21})}, []) == {0x1000}
@@ -372,3 +375,148 @@ def test_states_in_order_with_repeats():
     ]
     assert facts.certificates[0] == facts.certificates[2]
     assert facts.accesses[(ind, False)] == ptr | {tab + k for k in range(3)}
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_batched_calls_fetch_the_latest_earlier_write_of_each_cell(seed):
+    """Random calls fetching a few addresses, some no cell, under writes at indices before,
+    within and past each call's, repeated at one index and address: the numpy reference's
+    fetches, in order, and the cells left are the call by call reference's."""
+    rng = np.random.default_rng(seed)
+    pool = rng.choice(np.arange(3, 0x10000), 6, replace=False)
+    mask = np.zeros(0x10000, bool)
+    mask[pool[:4]] = True
+    held = rng.integers(0, 256, 0x10000).astype(np.uint8)
+    step = int(rng.integers(0, 1 << 40))
+    traces, starts, writes, per = [], [], [], []
+    for _ in range(int(rng.integers(1, 8))):
+        pcs = rng.choice(np.r_[pool, pool - 1, pool - 2, rng.integers(0, 0x10000, 2)], 30)
+        n = int(rng.integers(0, 12))
+        mine = np.stack(
+            [
+                step + rng.integers(-3, pcs.size + 3, n),
+                rng.choice(pool[: 4 + seed % 3], n),
+                rng.integers(0, 256, n),
+            ],
+            axis=1,
+        ).tolist()
+        if seed % 2:
+            mine.sort(key=lambda r: r[0])
+        traces.append(pcs.astype(np.int64))
+        starts.append((step, len(writes)))
+        per.append((step, mine))
+        writes += mine
+        step += pcs.size + int(rng.integers(0, 3))
+    got, want = ([], [], []), ([], [], [])
+    left, start = held.copy(), held.copy()
+    FR.calls_batched(traces, np.array(starts, np.int64), left, mask, writes, got)
+    for pcs, (base, mine) in zip(traces, per):
+        FR.call_per_write(pcs, base, held, mask, mine, want)
+    assert np.array_equal(left, held)
+    for g, w in zip(_joined(got), _joined(want)):
+        assert np.array_equal(g, w)
+    assert not writes or not np.array_equal(left, start)
+
+
+def _joined(out):
+    """Each of `out`'s three lists of arrays as one array."""
+    return [np.concatenate(x) if x else np.zeros(0, np.int64) for x in out]
+
+
+def _routine(seed):
+    """(image, cells) of a random routine that stores into its own operands from the start."""
+    ram, syms = H.image("    inc imm0+1\n    sta imm1+1\n" + _soup(random.Random(seed)))
+    mask = np.zeros(0x10000, bool)
+    mask[0x1000 : syms["c0"]] = True
+    return ram, mask
+
+
+def _same(got, want):
+    """Whether arrays `got` and `want` are equal, dtypes included."""
+    return all(g.dtype == w.dtype and np.array_equal(g, w) for g, w in zip(got, want))
+
+
+@pytest.mark.parametrize("seed", range(24))
+def test_fetches_equal_the_references_on_self_modifying_routines(seed, monkeypatch):
+    """Random routines storing into their own operands and opcodes, every byte of them a cell:
+    each native fetch's address, value and kind, in order, as the call by call reference and
+    the numpy reference in batches of any size give them, some value patched."""
+    ram, mask = _routine(seed)
+    calls = 12 + seed * 40
+    want = FR.fetches_per_call(ram, 0x1000, calls, mask)
+    assert want[0].size and (want[1] != np.asarray(ram, np.uint8)[want[0]]).any()
+    assert _same(F.fetches(ram, 0x1000, calls, mask), want)
+    for batch in (FR.BATCH, 1, 1 + seed * 13):
+        monkeypatch.setattr(FR, "BATCH", batch)
+        assert _same(FR.fetches(ram, 0x1000, calls, mask), want)
+
+
+def test_fetches_equal_the_references_on_an_incremented_immediate():
+    """A read-modify-write of an immediate, written twice in its instruction, fetched later
+    as the value it left, over more calls than one native chunk."""
+    image, play, _, facts, _ = _patched()
+    _, stored, code = F.footprint(facts, image)
+    calls = C.CHUNK + 40
+    want = FR.fetches_per_call(image, play, calls, code & stored)
+    assert len(set(want[1].tolist())) > 8
+    assert _same(F.fetches(image, play, calls, code & stored), want)
+    assert _same(FR.fetches(image, play, calls, code & stored), want)
+
+
+def test_fetches_see_a_write_of_the_return_address_from_the_second_instruction():
+    """An operand on the stack page that the pushed return address overwrites is fetched by
+    the call's first instruction as it was, as the references do; the calls go on through a
+    BRK and its RTI to the RTS."""
+    ram = np.zeros(0x10000, np.uint8)
+    ram[0x1FD:0x202] = [0xA9, 0x55, 0x00, 0xEA, 0x60]  # lda #$55; brk; rts
+    ram[[0xFFFE, 0xFFFF, 0x1000]] = [0x00, 0x10, 0x40]  # irq -> rti
+    mask = np.zeros(0x10000, bool)
+    mask[0x1F0:0x210] = True
+    want = FR.fetches_per_call(ram.tobytes(), 0x1FD, 2, mask, max_cycles=2000)
+    assert want[1][want[0] == 0x1FE][0] == 0x55
+    assert _same(F.fetches(ram.tobytes(), 0x1FD, 2, mask, max_cycles=2000), want)
+
+
+@pytest.mark.parametrize("seed", range(24))
+def test_slots_equal_the_reference_on_random_routines(seed):
+    """Random routines' slots, pairs and open instructions, natively placed, as the numpy
+    split of each call's log gives them, some opcode stored."""
+    ram, mask = _routine(seed)
+    stored = np.zeros(0x10000, bool)
+    stored[np.flatnonzero(mask)[:: 3 + seed % 5]] = True
+    calls = 12 + seed * 40
+    got = F.slots(ram, 0x1000, calls, stored)
+    assert got == FR.slots(ram, 0x1000, calls, stored) and got[0] and got[2]
+
+
+def test_slots_equal_the_reference_through_pointers():
+    """Indexed records and a ``(zp),Y`` pointer per song, over more calls than one chunk."""
+    states, play, _ = _states(RECORDS, songs=(0, 1))
+    for state in states:
+        got = F.slots(state, play, C.CHUNK + 9, np.zeros(0x10000, bool))
+        assert got == FR.slots(state, play, C.CHUNK + 9, np.zeros(0x10000, bool)) and got[1]
+
+
+#: Play indexing page zero past its end: ``zp,X`` and ``zp,Y`` wrap within the page.
+WRAPPING = """
+play:
+    inc pos
+    ldx pos
+    lda $f0,x
+    sta out
+    ldy pos
+    ldx $f8,y
+    stx out
+    rts
+pos !byte $0c
+out !byte 0
+"""
+
+
+def test_slots_equal_the_reference_where_page_zero_wraps():
+    """Each page-zero indexed access pairs its operand with an index wrapped in the page."""
+    ram, syms = H.image(WRAPPING)
+    got = F.slots(ram, syms["play"], 300, np.zeros(0x10000, bool))
+    assert got == FR.slots(ram, syms["play"], 300, np.zeros(0x10000, bool))
+    (pairs,) = [v for (q, _, _), v in got[1].items() if q == syms["play"] + 6]
+    assert (0xF0, 0x12) in pairs and max(i for _, i in pairs) == 0xFF

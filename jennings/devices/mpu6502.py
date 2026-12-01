@@ -319,7 +319,7 @@ class Trace:
         return len(self.pc)
 
 
-class NativeMPU(MPU):
+class NativeMPU(MPU):  # pylint: disable=too-many-public-methods
     """:class:`MPU` on the native core; ``MPU(memory=NativeMemory())`` returns one.
 
     :meth:`step` works as on the Python engine; :meth:`run_until` and the
@@ -522,6 +522,22 @@ class NativeMPU(MPU):
         cells = list(cells)
         stop, rows = self._core.trajectory(pc, acc, max_cycles, calls, cells or [0], remap)
         return stop, np.frombuffer(rows, np.uint8).reshape(-1, len(cells) or 1)[:, : len(cells)]
+
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
+    def fetch_calls(self, pc, acc, max_cycles, calls, mask, held, length, addressing):
+        """``(stop, addr, value, operand, held)``: each fetch by ``calls`` calls of ``pc`` (as
+        :meth:`run_to_rts`, whatever ends them) of a cell of ``mask`` as an opcode or operand
+        byte, as ``jennings.coverage.facts.fetches`` gives them (``Core.fetch_calls``)."""
+        return self._core.fetch_calls(pc, acc, max_cycles, calls, mask, held, length, addressing)
+
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
+    def slot_calls(self, pc, acc, max_cycles, calls, code, accesses, indexes, wrap, points_x):
+        """``(stop, keys, pairs, open)``: the data accesses of ``calls`` calls of ``pc`` (as
+        :meth:`run_to_rts`, whatever ends them) placed in their instructions, as
+        ``jennings.coverage.facts.slots`` takes them (``Core.slot_calls``)."""
+        return self._core.slot_calls(
+            pc, acc, max_cycles, calls, code, accesses, indexes, wrap, points_x
+        )
 
     # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def learn(self, learner, pc, acc, max_cycles, calls, remap=None, census=None):

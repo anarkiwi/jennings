@@ -57,13 +57,18 @@ its inclusive `[lo, hi]` runs.
 
 A *cell* is a byte of a run instruction that a proven store may write. `cell_values(image, pc,
 cert, facts)` gives `(values, how, open)`: each cell's values as fetched, opcode or operand, its
-start value included, over the certificate's calls (`fetches` reads them off a traced run with
-the cells' writes logged). A cell is bound where every fetch of it forms an address or a
-transfer (`ADDRESSING`) or it is in the certificate's feed; where some cell is not, the values
-are taken over `certificate.closure`'s calls to the whole state's repeat (`how` `closure`),
-and where that does not close within `limit` calls on the certificate's accesses and edges, the
-cells left are `open`. Records hold `cells` (`{"addr": values}`), `cells_by` and
-`cells_open`.
+start value included, over the certificate's calls (`fetches`, the native core's `fetch_calls`,
+replays them in chunks of calls). Each fetch's value is the latest write to its cell by an
+earlier instruction of the call, or the cell's value at the call's entry; the core keeps each
+cell's value as the calls write it and reads it at each instruction's start, so the call's first
+instruction does not see its pushed return address. `tests/facts_reference.py` keeps the numpy
+path and the per-write loop before it as references, and `tools/facts_compare.py` checks
+`certify` against a reference copy of the module on saved inputs. A cell is bound where every
+fetch of it forms an address or a transfer (`ADDRESSING`) or it is in the certificate's feed;
+where some cell is not, the values are taken over `certificate.closure`'s calls to the whole
+state's repeat (`how` `closure`), and where that does not close within `limit` calls on the
+certificate's accesses and edges, the cells left are `open`. Records hold `cells` (`{"addr":
+values}`), `cells_by` and `cells_open`.
 
 ## Scratch
 
@@ -81,8 +86,9 @@ execution, a `(zp),Y` or `(zp,X)` pointer's two bytes, then its data access; a
 read-modify-write's load, then its store. `pairs` gives `(base, index)` of the indexed and
 indirect data accesses: `abs,X/Y` and `zp,X/Y` the operand and the index register (zero page
 wrapping), `(zp),Y` the pointer word and Y, `(zp,X)` the pointer's address and the pointer. An
-instruction whose run of accesses its per-execution count does not split (`split_log`), or
-whose opcode `stored` may write, is open and left out.
+instruction whose run of accesses its per-execution count does not split, or whose opcode
+`stored` may write, is open and left out. The native core's `slot_calls` replays the calls and
+places the accesses, from per-opcode tables `facts` gives it.
 
 `slot_values(image, pc, cert, facts)` takes them over the certificate's calls where each site's
 slots join to its certified addresses (`differ`), else over the closure's calls (`closure`);
@@ -90,3 +96,33 @@ an instruction neither joins is open. Records hold `slots` (`{"pc:store:i": addr
 `pairs` (`{"pc:store:i": [[base, index]]}`), `slots_by` and `slots_open`; `slot_sets` gives
 the joined and per-state sets, an instruction any state leaves open left out of all. `i` is
 stable per `(pc, store)` across states and replays.
+
+## Measurements
+
+`tools/facts_compare.py` on the same native core with the module of jennings 0.28.2 (one pass
+over every write per fetch), then with the numpy path that batched calls' fetches, as
+references against the native replays; two runs of 20 inputs at a time side by side on a
+shared 72-CPU host (wall seconds of `certify` with values, native from the first run; every
+input's facts equal in both):
+
+| input | states | 0.28.2 s | numpy s | native s |
+|---|---|---|---|---|
+| GI emomyst `big_fx` variant | 1 | 2013.2 | 707.1 | 258.0 |
+| GI eventlog `test_fuzz[13-smc-shadow_next]` | 1 | 1480.0 | 324.0 | 101.3 |
+| GI commando `test_relocated[all]`, three calls | 1 each | 207, 262, 261 | 194, 213, 213 | 83, 88, 90 |
+| GI Ghouls'n Ghosts, every song | 32 | 73.3 | 62.0 | 25.2 |
+| Cybernoid (Tel) | 2 | 944.3 | 317.9 | 144.8 |
+| Automatas | 1 | 240.8 | 79.9 | 31.7 |
+| Emomyst | 1 | 20.8 | 10.6 | 2.8 |
+| Commando (Hubbard) | 4 | 228.1 | 208.6 | 88.5 |
+| Monty on the Run | 4 | 313.1 | 302.3 | 340.2 |
+| Wizball | 4 | 247.8 | 233.9 | 84.8 |
+| Ghouls'n Ghosts, first four songs | 4 | 12.0 | 11.7 | 2.8 |
+| 41 other HVSC tunes, median | 1-4 | 6.4 | 6.0 | 2.2 |
+
+Maenner, the 58th input, is unverified: its certificate alone, the same on every side, had not
+finished after more than three hours of one CPU (the `components.widen` and `closures` rounds
+rebuilding the condensation each time), in each of three runs.
+
+Monty on the Run is refused, with no cover point within the limit: its time is that search, on
+every side.
