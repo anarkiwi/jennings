@@ -79,6 +79,47 @@ def test_widening_joins_the_cells_that_told_a_conflict_apart_with_their_ancestor
     assert wide.feeding == (0,)
 
 
+#: Three closures tied on size and smallest cell, each a sink with the ancestor 0.
+TIED = {13: {0}, 35: {0}, 36: {0}}
+
+
+def tied_comps(order):
+    """Components over :data:`TIED`, the learner's arrays in the given cell `order`."""
+    deps = {c: TIED[c] for c in order if c in TIED}
+    return C._components(learner_result(order, deps, [], {(0x10, "r"): {13}}), 4, ())
+
+
+def test_closures_tied_on_size_and_smallest_cell_are_ordered_by_their_members():
+    want = (frozenset({0, 13}), frozenset({0, 35}), frozenset({0, 36}))
+    for order in ([0, 13, 35, 36], [36, 35, 13, 0], [35, 0, 36, 13]):
+        deps = {c: TIED[c] for c in reversed(order) if c in TIED}
+        assert C.closures(deps, order)[0] == want
+        assert tied_comps(order).closures == want
+    assert sorted(want, key=C.closure_order) == list(want)
+    assert C.closure_order({3, 1}) < C.closure_order({0, 1, 2})
+
+
+def test_widening_that_adds_nothing_returns_its_input():
+    comps = tied_comps([0, 13, 35, 36])
+    nothing = {i: (0, 1, frozenset()) for i in range(len(comps.closures))}
+    assert C.widen(comps, C.Cycles({}, (0, 1), nothing, 4)) == comps
+
+
+def test_conflicts_no_cell_explains_end_the_widening(monkeypatch):
+    comps, rounds = tied_comps([0, 13, 35, 36]), []
+
+    def measure(_rows, comps, _known=None):
+        rounds.append(comps.closures)
+        assert len(rounds) < 50, "the widening does not end"
+        conflicts = {i: (0, 1, frozenset()) for i in range(len(comps.closures))}
+        return C.Cycles({}, (0, 1), conflicts, 4)
+
+    monkeypatch.setattr(C, "_measure", measure)
+    with pytest.raises(RuntimeError, match="no persistent cell explains"):
+        C._autonomous(np.zeros((5, 4), np.uint8), comps)
+    assert len(rounds) == 1
+
+
 def test_calls_are_driven_in_chunks_and_a_call_not_ending_at_its_rts_raises():
     asked, done = [], []
     C.drive(lambda n: asked.append(n) or "sp", 2 * C.CHUNK + 5, "t", done.append)

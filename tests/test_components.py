@@ -1,8 +1,12 @@
 """jennings.coverage.components: native dependence learning, closures, cycles and cover calls."""
 
 import dataclasses
+import os
 import random
+import subprocess
+import sys
 from collections import defaultdict
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -1099,3 +1103,35 @@ def test_drive_runs_in_chunks_reports_progress_and_raises_on_a_call_that_fails(m
     C.drive(lambda n: "sp", 8, "bar")
     with pytest.raises(RuntimeError, match="a call after 3 ended at 'jam', not its RTS"):
         C.drive(lambda n: "jam" if ran.append(n) or len(ran) > 4 else "sp", 8, "")
+
+
+HASHED = """
+import sys
+from helpers import image
+from jennings.coverage import components as C
+from test_components import PLAY, SONG
+from test_components_parts import tied_comps
+
+calls, comps, _ran = C.cover(image(SONG)[0], PLAY, 5000, first=64)
+for order in ([0, 13, 35, 36], [36, 13, 0, 35]):
+    print(tied_comps(order).closures)
+print(calls, sorted(comps.feed), comps.closures, comps.feeding)
+"""
+
+
+def test_closures_and_cover_do_not_depend_on_the_hash_seed(tmp_path):
+    here = str(Path(__file__).parent)
+    got = set()
+    for seed in ("0", "1", "12345"):
+        env = {**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": here}
+        run = subprocess.run(
+            [sys.executable, "-c", HASHED],
+            env=env,
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=300,
+        )
+        got.add(run.stdout)
+    assert len(got) == 1 and next(iter(got)).count("frozenset") >= 6
