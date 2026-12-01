@@ -343,7 +343,7 @@ def registers_fed(trace):
     run of some segment of ``trace`` reads before writing, :data:`BASE` aside."""
     loc = trace.feed[:, 1]
     regs = np.unique(loc[(loc >= C.REG) & (loc < C.REG + 15)] - C.REG)
-    return int(np.bitwise_or.reduce(np.left_shift(1, regs), initial=0))
+    return int(np.left_shift(1, regs).sum())
 
 
 def _unfed(trace, inputs):
