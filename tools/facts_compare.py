@@ -1,12 +1,13 @@
 """Compare jennings.coverage.facts.certify with a reference copy of its module, per input.
 
     python tools/facts_compare.py REF.py INPUT.pkl... [--also REF2.py]... [--jobs N] [--side S]
-        [--dump DIR] [--against DIR] [--timeout S]
+        [--dump DIR] [--against DIR] [--timeout S] [--whole]
 
 Each input pickles one call's ``{"states", "pc", "volatile", "values", "kwargs"}``; each
 state's certificate is found once and given to every side, so they differ only after it.
 ``--dump`` saves the new side's facts per input and ``--against`` compares them with facts
-another build saved, so two installs (certificates included) are compared whole.
+another build saved, so two installs (certificates included) are compared whole; ``--whole``
+times the new side's ``certify`` with its own certificates, none found beforehand.
 """
 
 import argparse
@@ -111,17 +112,18 @@ def _expire(*_):
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-def compare(ref, path, side="both", also=(), dump=None, against=None, timeout=None):
+def compare(ref, path, side="both", also=(), dump=None, against=None, timeout=None, whole=False):
     """The record of input `path`: its seconds per side run and, with both, whether the facts
     are equal; each of `also`, references beside `ref`, as ``also_<stem>_s`` and
     ``also_<stem>_equal``; ``against_equal`` and ``against_differ`` its new facts against those
-    saved in `against`, after saving them in `dump`. Past `timeout` seconds, ``expired``."""
+    saved in `against`, after saving them in `dump`. Past `timeout` seconds, ``expired``. With
+    `whole`, the new side alone, its certificates its own."""
     rec = {"input": str(path)}
     if timeout:
         signal.signal(signal.SIGALRM, _expire)
         signal.alarm(int(timeout))
     try:
-        _compare(rec, ref, path, side, also, dump, against)
+        _compare(rec, ref, path, side, also, dump, against, whole)
     except Expired:
         rec["expired"] = timeout
     finally:
@@ -131,10 +133,23 @@ def compare(ref, path, side="both", also=(), dump=None, against=None, timeout=No
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-def _compare(rec, ref, path, side, also, dump, against):
+def _compare(rec, ref, path, side, also, dump, against, whole=False):
     """Fill `rec` as :func:`compare` describes."""
     doc = pickle.loads(Path(path).read_bytes())
     rec.update(states=len(doc["states"]), values=bool(doc["values"]))
+    if whole:
+        side, also, t = "new", (), time.perf_counter()
+        try:
+            got = {
+                "new": F.certify(
+                    doc["states"], doc["pc"], doc["volatile"], doc["values"], **doc["kwargs"]
+                )
+            }
+        except F.Unproven as e:
+            got = {"new": f"{type(e).__name__}: {e}"}
+        rec["new_s"] = time.perf_counter() - t
+        _saved(rec, path, got, dump, against)
+        return
     t = time.perf_counter()
     certs = certificates(doc)
     rec["certificate_s"] = time.perf_counter() - t
@@ -148,6 +163,12 @@ def _compare(rec, ref, path, side, also, dump, against):
             name = f"also_{Path(path_).stem}"
             other, rec[f"{name}_s"] = timed(reference(path_), doc, certs)
             rec[f"{name}_equal"] = same(got["new"], other)
+    _saved(rec, path, got, dump, against)
+
+
+def _saved(rec, path, got, dump, against):
+    """Save `got`'s new facts of input `path` in `dump` and compare them with those in
+    `against`, into `rec`."""
     if "new" in got and dump:
         Path(dump).mkdir(parents=True, exist_ok=True)
         saved(path, dump).write_bytes(pickle.dumps(got["new"]))
@@ -168,12 +189,13 @@ def main(argv=None):
     ap.add_argument("--dump", help="a folder to save each input's new facts in")
     ap.add_argument("--against", help="a folder of facts saved by --dump to compare with")
     ap.add_argument("--timeout", type=float, help="seconds an input may take")
+    ap.add_argument("--whole", action="store_true", help="time certify with its own certificates")
     args = ap.parse_args(argv)
     for name in THREADS:
         os.environ.setdefault(name, "2")
     bad = 0
     with ProcessPoolExecutor(args.jobs) as pool:
-        more = (args.dump, args.against, args.timeout)
+        more = (args.dump, args.against, args.timeout, args.whole)
         todo = [pool.submit(compare, args.ref, p, args.side, args.also, *more) for p in args.inputs]
         for fut in tqdm(as_completed(todo), total=len(todo), desc="inputs", unit="input"):
             rec = fut.result()
