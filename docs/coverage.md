@@ -658,6 +658,20 @@ learned.
 `REG + index`) for the state, e.g. `comps.feed`, where RAM holding stale scratch would not
 repeat.
 
+Each taint is an interned sorted set of locations, and every union of two is memoised by the
+pair. Under a profile of the learner (Crank Crank Revolution, Hallax 2 Niobia test and A
+Pointless Quest, 2^18 calls each), a third of the learning is in that union, most of it the
+memo's hash probes and inserts rather than merging the sets. Holding each set as a bitset over
+a dense index of the locations met (two to four 64-bit words on most tunes, 13 on Crank) and
+gathering an instruction's inputs into one bitset interned once, in place of a memoised union
+per input, learned the same on all 49 states tried (`Learner.learned()` equal for both
+learners) but took 20 % longer, side by side on two CPUs each of a shared host: 75.1 s against
+90.2 s by data and control, 53.0 s against 62.9 s explicit. A memo hit is one probe with an
+inline key, and interning a gathered set probes too, after copying and combining its words;
+holding the sets as bitsets therefore does not pay, and the sets stay as they are.
+`python tools/learn_bench.py STATES.pkl... [--dump DIR] [--against DIR]` times both learners on
+saved states and compares what they learn with another build's.
+
 ### Certificates and their verification
 
 `jennings.coverage.certificate` puts a cover claim in a record that is checked without the
