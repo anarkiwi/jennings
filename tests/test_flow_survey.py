@@ -89,3 +89,58 @@ def test_a_finished_run_is_left_to_release_the_locks_it_shares():
     rec = flow_survey.contained((lock, held), 60, ctx, _done_then_locked)
     assert rec["why"] is None and rec["exit"] == 0 and held.is_set()
     assert lock.acquire(timeout=5)
+
+
+def test_two_runs_are_compared_by_their_flows(tmp_path, capsys):
+    """Runs of the same paths differ where a flow's route, stats or sets do; seconds are summed
+    per route and a run that did not finish is named."""
+    got = {"stage": "done", "end": "closed", "calls": 0, "route": "fed", "seconds": 2.0}
+    got.update(stats={"learned": 1024}, digest=flow_survey.digest([3, 1, 3], [7]))
+    rows = [{"path": p, "verdict": "same", "got": got} for p in ("a", "b", "c")]
+    other = [dict(r) for r in rows]
+    other[1] = {**rows[1], "got": {**got, "digest": flow_survey.digest([1], [7])}}
+    other[2] = {**rows[2], "got": {"stage": "start", "why": "wall"}}
+    text = flow_survey.compare_runs(rows, other)
+    assert text[0] == "3 paths in both" and text[-1] == "1 differ"
+    assert "differs in digest: b" in text and any(t.startswith("unfinished: c") for t in text)
+    assert "route fed: 2 tunes, 4.0 s against 4.0 s" in text
+    assert flow_survey.digest([1, 3], [7]) == got["digest"]
+    a, b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
+    a.write_text("\n".join(json.dumps(r) for r in rows))
+    b.write_text("\n".join(json.dumps(r) for r in rows))
+    assert flow_survey.main(["compare", str(a), str(b)]) == 0
+    assert capsys.readouterr().out.strip().endswith("0 differ")
+
+
+@pytest.mark.skipif(not NATIVE, reason="native core not built")
+def test_a_run_takes_only_the_listed_paths_of_its_sample(tmp_path):
+    ram, _ = image(COUNTERS)
+    rows = [{"path": f"t{i}.sid", "format": "PSID", "play": PLAY} for i in range(5)]
+    for r in rows:
+        (tmp_path / r["path"]).write_bytes(bytes(ram))
+    index, only, out = tmp_path / "index.jsonl", tmp_path / "only.txt", tmp_path / "out.jsonl"
+    index.write_text("\n".join(json.dumps(r) for r in rows))
+    only.write_text(f"t1.sid\n{tmp_path / 't3.sid'}\n")
+    flow_survey.main(
+        [
+            "run",
+            str(tmp_path),
+            str(index),
+            str(out),
+            "--n",
+            "5",
+            "--jobs",
+            "1",
+            "--only",
+            str(only),
+            "--states",
+            f"{__name__}:states",
+            "--limit",
+            "1000",
+            "--memory",
+            "4",
+        ]
+    )
+    recs = [json.loads(line) for line in out.read_text().splitlines()]
+    assert sorted(Path(r["path"]).name for r in recs) == ["t1.sid", "t3.sid"]
+    assert all(len(r["got"]["digest"]) == 64 for r in recs)

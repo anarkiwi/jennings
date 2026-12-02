@@ -239,3 +239,28 @@ the stack page. In the last two classes the cells without a period are mostly on
 directly (704 of 776): filter and pulse-width sweeps whose carry or end value a branch tests,
 counters a note's length resets, and the carry flag at entry. Their least common multiples run
 from 4,173,312 to 399,188,173,824, median 18,144,504.
+
+### Each learning used once
+
+`memo.flow` keeps the last components it learned and what their census saw (`_Seen`), so `_far`
+starts from the components `_fed` learned, the fed calls' accesses and edges (`_events`,
+`kept_orbit`) come from the census learned on rather than a new one, and a relearning by the
+`kept-far` route records the fed cells already known, its trajectory then taken from the census
+where they still hold the new fed cells. The census itself is let go once learned. The 866 tunes
+of both samples that take any route but `memo-first` (702 and 164), 0.28.4 against these
+changes, each sample's two runs side by side, 16 jobs of 2 CPUs each on separate CPUs:
+
+| route | tunes | 0.28.4 s | flow-repeats s |
+|---|---|---|---|
+| fed | 184 | 504.0 | 468.7 |
+| kept | 219 | 1,413.1 | 1,182.2 |
+| fed-far | 12 | 336.0 | 278.3 |
+| kept-far | 11 | 756.3 | 617.0 |
+| fallback | 440 | 10,749.0 | 10,428.9 |
+| all | 866 | 13,758.4 | 12,975.1 |
+
+Every tune took the same route, with the same counts and the same sets (equal digests of its
+accesses and edges), and none was wrong against the memo over the whole state. Xonox end
+(`kept-far`) went from 152.7 to 107.3 s, Hallax 2 Niobia test (fallback) from 207.2 to 187.2 s,
+Peaceful Beauty (`fed`) from 5.3 to 3.8 s. The peak memory of Hallax 2 Niobia test's flow went
+from 6.60 to 6.93 GiB, for the recorded cells.

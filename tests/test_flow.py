@@ -1,5 +1,6 @@
 """jennings.memo.flow: every access and edge of a routine, against the brute-force orbit."""
 
+import importlib
 import random
 
 import pytest
@@ -331,7 +332,7 @@ def test_the_native_follower_is_the_python_one(seed, monkeypatch):
     if got[4]["route"] != "kept":
         return
     follow = kept.kept_orbit
-    monkeypatch.setattr(kept, "kept_orbit", lambda *a: follow(*a, engine="python"))
+    monkeypatch.setattr(kept, "kept_orbit", lambda *a, **k: follow(*a, **k, engine="python"))
     _same(got, proven(ram, 1 << 15, learn=1 << 6))
 
 
@@ -479,8 +480,8 @@ def test_fed_cells_that_do_not_repeat_within_the_limit_fall_back_to_the_memo():
     assert got[4]["route"] == "fallback" and got[0] == "open"
 
 
-def test_kept_cells_repeating_past_the_calls_learned_are_followed_from_their_repeat():
-    src = """
+#: Two counters of coprime periods gating a third, followed past the calls learned.
+KEPT_FAR = """
     inc a
     lda a
     cmp #31
@@ -505,6 +506,10 @@ b   !byte 0
 u   !byte 0
 tab !fill 256, 0
 """
+
+
+def test_kept_cells_repeating_past_the_calls_learned_are_followed_from_their_repeat():
+    src = KEPT_FAR
     ram, s = image(src)
     got = proven(ram, 1 << 18, learn=1 << 10)
     assert got[4]["route"] == "kept-far" and got[4]["learned"] == 31 * 37, got[4]
@@ -512,3 +517,50 @@ tab !fill 256, 0
     (end, _, accesses, edges), _ = brute_force(ram, 1 << 20, cells=over, volatile=RAM["volatile"])
     assert end == "closed" and (list(got[2]), list(got[3])) == (accesses, edges)
     assert all(stored(got, s["tab"] + i) for i in range(256))
+
+
+def counted(monkeypatch):
+    """Lists of the calls each learning, trajectory and fresh census ran over during a flow."""
+    C = importlib.import_module("jennings.coverage.components")
+    seen = {"learn": [], "trajectory": [], "census": []}
+
+    def noting(name, f, at):
+        def noted(*args, **kw):
+            seen[name].append(args[at])
+            return f(*args, **kw)
+
+        return noted
+
+    monkeypatch.setattr(C, "learn", noting("learn", C.learn, 2))
+    monkeypatch.setattr(C, "trajectory", noting("trajectory", C.trajectory, 3))
+    monkeypatch.setattr(C.Calls, "__init__", noting("census", C.Calls.__init__, 0))
+    return seen
+
+
+def test_far_routes_learn_each_call_count_once_and_reuse_its_census(monkeypatch):
+    """The far routes take the components learned over the first calls on, and the events of
+    the fed calls and the trajectory of known fed cells from the census learned on."""
+    seen = counted(monkeypatch)
+    got = far_route(LATE, 1 << 18, ["w", "w+1", "k"])[0]
+    assert got[4]["route"] == "fed-far" and len(seen["learn"]) == len(set(seen["learn"]))
+    assert len(seen["census"]) == len(seen["learn"])
+    for k in seen:
+        seen[k].clear()
+    ram = image(KEPT_FAR)[0]
+    got = memo.flow(machine(ram), PLAY, 0, MAX_CYCLES, 1 << 18, quick=0, learn=1 << 10, **RAM)
+    assert got[4]["route"] == "kept-far" and seen["learn"] == [1 << 10, 31 * 37]
+    assert len(seen["census"]) == 2
+
+
+def test_fed_cells_the_census_records_need_no_trajectory(monkeypatch):
+    """Where the census learned on records every fed cell, their rows come from it, and the
+    proof is the one a trajectory gives."""
+    ram, s = image(KEPT_FAR)
+    volatile = [range(0xD000, 0xE000)]
+    plain = memo._fed(machine(ram), PLAY, 0, MAX_CYCLES, 31 * 37, volatile)
+    seen = counted(monkeypatch)
+    cells = [s["a"], s["b"], s["u"]]
+    held = memo._fed(machine(ram), PLAY, 0, MAX_CYCLES, 31 * 37, volatile, {}, cells)
+    assert seen["trajectory"] == [] and seen["learn"] == [31 * 37]
+    assert plain is not None and held[2] == plain[2]
+    assert list(held[0]) == list(plain[0]) and list(held[1]) == list(plain[1])

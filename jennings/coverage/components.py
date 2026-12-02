@@ -483,14 +483,25 @@ def _components(got, calls, exclude):
     return replace(comps, feed=_with_ancestors(g, tainted), feeding=_feeding(cls, tainted))
 
 
-def learn(state, pc, calls, *, acc=0, max_cycles=MAX_CYCLES, remap=None, exclude=(STACK, IO)):
+# pylint: disable-next=too-many-arguments
+def learn(
+    state, pc, calls, *, acc=0, max_cycles=MAX_CYCLES, remap=None, exclude=(STACK, IO), ran=None
+):
     """:class:`Components` of ``calls`` calls of ``pc`` with ``A = acc`` from ``state`` (see
     :func:`machine`), ``remap`` (a :class:`~jennings.devices.mpu6502.Remap`) applied; addresses
-    in ``exclude`` are never persistent."""
+    in ``exclude`` are never persistent. ``ran``, :class:`Calls` of the same calls, gives the
+    census, run on as far as it needs."""
     kw = {"acc": acc, "max_cycles": max_cycles, "remap": remap}
-    cen = census(state, pc, calls, **kw)
-    run = _learn_on(state, pc, cen, calls, False, kw)
-    return _components(run.learner.learned(), calls, exclude)
+    ran = Calls(state, pc, **kw) if ran is None else ran
+    return _relearned(state, pc, ran.run(max(ran.calls, calls)).census, calls, exclude, kw)[1]
+
+
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def _relearned(state, pc, cen, calls, exclude, kw, run=None):
+    """``(run, comps)``: :func:`_learn_on` of census ``cen`` taken on to ``calls`` calls
+    (``run`` as it takes it) and its :class:`Components`, ``exclude`` never persistent."""
+    run = _learn_on(state, pc, cen, calls, False, kw, run)
+    return run, _components(run.learner.learned(), calls, exclude)
 
 
 def explicit(state, pc, calls, *, acc=0, max_cycles=MAX_CYCLES, remap=None):
@@ -626,8 +637,7 @@ def cover_calls(
         calls = None if cyc.feed is None else cyc.feed[0] + cyc.feed[1]
         if calls is None or calls <= comps.calls:
             return calls, comps
-        run = _learn_on(state, pc, cen, calls, False, kw, run)
-        comps = _components(run.learner.learned(), calls, exclude)
+        run, comps = _relearned(state, pc, cen, calls, exclude, kw, run)
 
 
 # pylint: disable-next=too-many-arguments
