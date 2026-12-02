@@ -1,7 +1,9 @@
 """The parts of jennings.coverage.components that need no native core."""
 
 import random
+import sys
 import types
+from pathlib import Path
 
 import networkx as nx
 import numpy as np
@@ -11,6 +13,9 @@ from jennings.coverage import components as C
 from jennings.coverage import counters
 from jennings.devices.mpu6502 import CONST, REG, Digraph
 from jennings.memory import NATIVE
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+import graph_bench  # noqa: E402  pylint: disable=wrong-import-position
 
 #: Tests whose graphs are condensed by the native core.
 needs_native = pytest.mark.skipif(not NATIVE, reason="native core not built")
@@ -55,14 +60,6 @@ def test_closures_are_sink_components_with_their_ancestors_smallest_first():
     assert cls == (frozenset({7}), frozenset({5, 6}), frozenset({1, 2, 3, 4}))
 
 
-def nx_reference(deps, cells):
-    """networkx's condensation of ``deps`` over ``cells``, as the graph core replaced it."""
-    g = nx.DiGraph()
-    g.add_nodes_from(cells)
-    g.add_edges_from((s, c) for c in cells for s in deps.get(c, ()) if s in cells and s != c)
-    return g, nx.condensation(g)
-
-
 def random_deps(rng):
     """A random dependence map over up to 40 cells, some sources outside them."""
     cells = rng.sample(range(0, 300, 3), rng.randrange(1, 40))
@@ -75,7 +72,7 @@ def random_deps(rng):
 def test_the_graph_core_condenses_as_networkx_does(seed):
     rng = random.Random(seed)
     deps, cells = random_deps(rng)
-    ref, cond = nx_reference(deps, set(cells))
+    ref, cond = graph_bench.nx_condensed(deps, set(cells))
     g = C.Graph(deps, reversed(cells))
     assert set(g.edges) == set(ref.edges)
     members = {n: frozenset(cond.nodes[n]["members"]) for n in cond}
@@ -92,17 +89,9 @@ def test_the_graph_core_condenses_as_networkx_does(seed):
     assert {of[members[n]] for n in cond if cond.out_degree(n) == 0} == set(g.sinks())
     assert g.depth() == nx.dag_longest_path_length(cond)
     seeds = rng.sample(cells, rng.randrange(0, len(cells) + 1))
-    want = set(seeds).union(*(nx.ancestors(ref, c) for c in seeds))
-    assert g.ancestors(seeds) == want
-    nx_closures = sorted(
-        (
-            members[n].union(*(members[a] for a in nx.ancestors(cond, n)))
-            for n in cond
-            if cond.out_degree(n) == 0
-        ),
-        key=C.closure_order,
-    )
-    assert list(C.closures(deps, cells)[0]) == nx_closures
+    closures, feed = graph_bench.by_networkx(deps, set(cells), seeds)
+    assert g.ancestors(seeds) == feed
+    assert C.closures(deps, cells)[0] == closures
 
 
 @needs_native

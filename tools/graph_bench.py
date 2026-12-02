@@ -16,12 +16,18 @@ from tqdm import tqdm
 from jennings.coverage import components as C
 
 
-def by_networkx(deps, cells, tainted):
-    """``(closures, feed)`` by networkx's condensation and one search per tainted cell."""
+def nx_condensed(deps, cells):
+    """``(graph, condensation)`` of ``deps`` (``src -> loc``) over ``cells`` by networkx, as
+    components condensed it before its native graph."""
     g = nx.DiGraph()
     g.add_nodes_from(cells)
     g.add_edges_from((s, c) for c in cells for s in deps.get(c, ()) if s in g and s != c)
-    cond = nx.condensation(g)
+    return g, nx.condensation(g)
+
+
+def by_networkx(deps, cells, tainted):
+    """``(closures, feed)`` by networkx's condensation and one search per tainted cell."""
+    g, cond = nx_condensed(deps, cells)
     members = {n: frozenset(cond.nodes[n]["members"]) for n in cond}
     sinks = [n for n in cond if cond.out_degree(n) == 0]
     closed = [members[n].union(*(members[a] for a in nx.ancestors(cond, n))) for n in sinks]
