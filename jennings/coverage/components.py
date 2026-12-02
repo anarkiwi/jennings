@@ -10,13 +10,12 @@ measures each closure's first repeat on a :func:`trajectory`, :func:`cover_calls
 import math
 from dataclasses import dataclass, field, replace
 
-import networkx as nx
 import numpy as np
 from tqdm import tqdm
 
 from jennings.coverage.cfg import control_dependence
 from jennings.dataflow import REGISTERS
-from jennings.devices.mpu6502 import CONST, REG, Census, Learner, NativeMPU, periods_of
+from jennings.devices.mpu6502 import CONST, REG, Census, Digraph, Learner, NativeMPU, periods_of
 from jennings.memory import NativeMemory
 
 __all__ = [
@@ -40,7 +39,7 @@ __all__ = [
     "Calls",
     "learn",
     "explicit",
-    "condensed",
+    "Graph",
     "closures",
     "closure_order",
     "trajectory",
@@ -224,21 +223,49 @@ def spans(exclude):
     return tuple(sorted(out))
 
 
-def condensed(deps, cells):
-    """``(cond, sets, graph)``: the condensation of the ``deps`` graph (``src -> loc``) over
-    ``cells``, each of its nodes' members with its ancestors', and the graph."""
-    cells = set(cells)
-    g = nx.DiGraph()
-    g.add_nodes_from(cells)
-    g.add_edges_from((s, c) for c in cells for s in deps.get(c, ()) if s in cells and s != c)
-    cond = nx.condensation(g)
-    sets = {
-        n: frozenset(cond.nodes[n]["members"]).union(
-            *(cond.nodes[a]["members"] for a in nx.ancestors(cond, n))
-        )
-        for n in cond
-    }
-    return cond, sets, g
+class Graph:
+    """The graph of ``deps`` (``src -> loc``) over ``cells``, condensed natively to its
+    strongly connected components, numbered sinks first: their ``members``, sinks,
+    predecessors and the cells with their ancestors."""
+
+    def __init__(self, deps, cells):
+        self.cells = sorted(set(cells))
+        self.index = {c: i for i, c in enumerate(self.cells)}
+        src, dst = [], []
+        for i, c in enumerate(self.cells):
+            for s in deps.get(c, ()):
+                j = self.index.get(s)
+                if j is not None and j != i:
+                    src.append(j)
+                    dst.append(i)
+        self.edges = tuple(zip((self.cells[j] for j in src), (self.cells[i] for i in dst)))
+        self._g = Digraph(len(self.cells), src, dst)
+        self.components = self._g.components()
+        self.members = [tuple(self.cells[i] for i in m) for m in self._g.members()]
+
+    def __len__(self):
+        return len(self.members)
+
+    def sinks(self):
+        """The components no edge leaves, ascending."""
+        return self._g.sinks()
+
+    def predecessors(self, n):
+        """The components with an edge into component ``n``, ascending."""
+        return self._g.predecessors(n)
+
+    def closed(self, nodes):
+        """Per component of ``nodes``, its members with its ancestors'."""
+        return [frozenset(self.cells[i] for i in m) for m in self._g.closed([[n] for n in nodes])]
+
+    def ancestors(self, cells):
+        """``cells`` (each in the graph) with all their ancestors."""
+        seeds = sorted({self.components[self.index[c]] for c in cells})
+        return frozenset(self.cells[i] for i in self._g.closed([seeds])[0])
+
+    def depth(self):
+        """The edges on the longest path between components, 0 without components."""
+        return self._g.longest()
 
 
 def closure_order(cells):
@@ -249,17 +276,9 @@ def closure_order(cells):
 
 def closures(deps, cells):
     """``(closures, graph)``: each sink SCC of the ``deps`` graph (``src -> loc``) over
-    ``cells`` with its ancestors, in :func:`closure_order`, and the graph."""
-    cond, sets, g = condensed(deps, cells)
-    out = [sets[n] for n in cond if cond.out_degree(n) == 0]
-    return tuple(sorted(out, key=closure_order)), g
-
-
-def _with_ancestors(g, cells):
-    out = set(cells)
-    for c in cells:
-        out |= nx.ancestors(g, c)
-    return frozenset(out)
+    ``cells`` with its ancestors, in :func:`closure_order`, and the :class:`Graph`."""
+    g = Graph(deps, cells)
+    return tuple(sorted(g.closed(g.sinks()), key=closure_order)), g
 
 
 def _feeding(cls, tainted):
@@ -480,7 +499,7 @@ def _components(got, calls, exclude):
         calls=calls,
     )
     tainted = _tainted(comps)
-    return replace(comps, feed=_with_ancestors(g, tainted), feeding=_feeding(cls, tainted))
+    return replace(comps, feed=g.ancestors(tainted), feeding=_feeding(cls, tainted))
 
 
 # pylint: disable-next=too-many-arguments
@@ -577,9 +596,9 @@ def widen(comps, cyc):
     cls, feed = list(comps.closures), comps.feed
     for key, (_t1, _t2, cells) in cyc.conflicts.items():
         if key == "feed":
-            feed = feed | _with_ancestors(g, cells)
+            feed = feed | g.ancestors(cells)
         else:
-            cls[key] = cls[key] | _with_ancestors(g, cells)
+            cls[key] = cls[key] | g.ancestors(cells)
     cls = sorted(set(cls), key=closure_order)
     cls = tuple(c for c in cls if not any(c < d for d in cls))
     return replace(comps, closures=cls, feed=feed, feeding=_feeding(cls, _tainted(comps)))

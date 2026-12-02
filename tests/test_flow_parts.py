@@ -3,9 +3,14 @@
 import types
 
 import numpy as np
+import pytest
 
 from jennings import kept, memo
 from jennings.devices.mpu6502 import REG
+from jennings.memory import NATIVE
+
+#: Tests whose graphs are condensed by the native core.
+needs_native = pytest.mark.skipif(not NATIVE, reason="native core not built")
 
 
 def test_census_accesses_become_orbit_keys_of_data_loads_and_stores_only():
@@ -41,6 +46,7 @@ def comps_of(deps, sites):
     return types.SimpleNamespace(feed=feed, deps=deps, sites=sites)
 
 
+@needs_native
 def test_sink_groups_are_left_out_and_joined_where_a_site_depends_on_two():
     deps = {1: {1}, 2: {1, 2}, 3: {1, 3, 4}, 4: {3, 4}, 5: {5}, 6: {6}}
     sites = {(0x10, "b"): {2}, (0x20, "r"): {3, 5}, (0x30, "b"): {6}, (0x40, "v"): {2, 6}}
@@ -53,6 +59,7 @@ def test_sink_groups_are_left_out_and_joined_where_a_site_depends_on_two():
     ]
 
 
+@needs_native
 def test_sink_groups_are_in_closure_order_whatever_the_order_of_the_dependences():
     deps = {9: {0}, 7: {0, 8}, 8: {0, 7}, 1: {0}, 3: {0}, 0: {0}}
     got = {

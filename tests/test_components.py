@@ -621,8 +621,8 @@ st  inc $0402
 def test_closures_are_the_sinks_of_a_condensation_closed_under_ancestors():
     deps = {1: {2}, 2: {1, 3}, 3: {3}, 4: {3}, 5: set(), 6: {9}}
     cells = [1, 2, 3, 4, 5, 6]
-    cond, sets, g = C.condensed(deps, cells)
-    assert {frozenset(cond.nodes[n]["members"]): sets[n] for n in cond} == {
+    g = C.Graph(deps, cells)
+    assert dict(zip(map(frozenset, g.members), g.closed(range(len(g))))) == {
         frozenset({1, 2}): frozenset({1, 2, 3}),
         frozenset({3}): frozenset({3}),
         frozenset({4}): frozenset({3, 4}),

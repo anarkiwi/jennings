@@ -26,12 +26,12 @@ def units(comps, exclude=(C.STACK, C.IO)):
     """The sinks of ``comps.deps`` over its persistent locations that are memory outside
     ``exclude``: sets of addresses, ascending, each depending on every other of its set, that
     no other persistent location depends on."""
-    cond, _sets, _g = C.condensed(comps.deps, comps.persistent)
+    g = C.Graph(comps.deps, comps.persistent)
     bounds = C.spans(exclude)
     out = []
-    for n in cond:
-        cells = np.array(sorted(cond.nodes[n]["members"]), np.int64)
-        if cond.out_degree(n) == 0 and (cells < REG).all() and not C.excluded(cells, bounds).any():
+    for n in g.sinks():
+        cells = np.array(g.members[n], np.int64)
+        if (cells < REG).all() and not C.excluded(cells, bounds).any():
             out.append(tuple(cells.tolist()))
     return tuple(sorted(out))
 

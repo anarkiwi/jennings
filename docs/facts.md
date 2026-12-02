@@ -91,7 +91,8 @@ earlier instruction of the call, or the cell's value at the call's entry; the co
 cell's value as the calls write it and reads it at each instruction's start, so the call's first
 instruction does not see its pushed return address. `tests/facts_reference.py` keeps the numpy
 path and the per-write loop before it as references, and `tools/facts_compare.py` checks
-`certify` against a reference copy of the module on saved inputs. A cell is bound where every
+`certify` against a reference copy of the module on saved inputs (`--memo-limit 0` takes
+every state by its certificate, as where the closure stays open). A cell is bound where every
 fetch of it forms an address or a transfer (`ADDRESSING`) or it is in the certificate's feed;
 where some cell is not, the values are taken over `certificate.closure`'s calls to the whole
 state's repeat (`how` `closure`), and where that does not close within `limit` calls on the
