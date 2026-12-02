@@ -335,6 +335,41 @@ skips, a counter compared against a value it reaches only late, a call running o
 and hundreds of random routines, all against `NativeMPU.orbit` over the same state. A call
 that fails or loads a volatile address sends the result to the memo.
 
+### Route order
+
+The order of the routes changes only how long a result takes, and which route and `states`
+it is reported with. Every route either returns or hands on. A route that returns gives sets
+equal to the orbit's: the memo routes by determinism ([Closure](#closure)), `fed` and `kept`
+and their far forms by the arguments above. Two routes that both return therefore give equal
+sets, whichever is tried first. None hands anything to another but a starting state and
+learning, which each takes from the same state before the calls (`_far` runs from a copy made
+before the fallback memo runs). Where no route returns, the result is the fallback memo's open
+one over `limit` calls, which every order runs before it can return that.
+
+`python tools/flow_routes.py run HVSC INDEX OUT` times each route on its own per tune after
+the 2^18-call memo: the fed route, the memo over the limit from call 0, and the far routes
+on the fed route's learning; `tally OUT` sums the orders. On the flow gate's tunes past
+`memo-first` (702 of the 10,000 at seed 20261129 and 164 of the 2,000 at seed 7; jennings
+0.29.0, 16 tunes at a time on 16 CPUs of a shared host):
+
+| order | seed 20261129 | seed 7 |
+|---|---|---|
+| fed, memo, far (`flow`'s) | 12,819 s | 2,722 s |
+| fed, far, memo | 14,608 s | 3,134 s |
+| memo, fed, far | 13,466 s | 2,886 s |
+| the cheapest of the three per tune | 11,719 s | 2,476 s |
+
+`flow`'s order is the cheapest fixed one on both samples, and choosing per tune could save at most
+9 % of it. Of the 702 tunes, 336 close by the fed route, 169 by the memo only, 18 by the far
+routes only, and 179 by none; those 179 spend 71 % of the time, and every order runs all their
+routes. No cheap predictor found gets near the bound: running the memo first where the 2^18-call
+memo's misses, hits or steps per call fall below a threshold fitted on the first sample saves at
+most 1.0 % there and 0.3 % on the second, and a longer memo before the fed route (to 2^19, 2^20 or
+2^21 calls, its time estimated from the full memo's) adds 4.7 %, 7.9 % and 14.0 %. Skipping the
+kept-far memo where the kept cells are the fed cells (the same run as the fed-far memo just found
+open) would be exact, but on none of the 225 tunes where no route closes are they the same. The
+order is left as it is.
+
 A reference over RAM alone under-reports: where a register carries state from one call to the
 next, two calls with equal RAM can differ, and a RAM-only memo closes at the first equal RAM.
 The reference the survey (`tools/flow_survey.py`) compares against is over the whole state.

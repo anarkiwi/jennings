@@ -11,9 +11,7 @@ import json
 import math
 import multiprocessing
 import multiprocessing.pool
-import os
 import pathlib
-import resource
 import sys
 import time
 
@@ -289,10 +287,7 @@ def run(conn, job):
     """A contained :func:`diagnose` of ``job`` (path, limit, window, GiB, states spec as
     :func:`flow_survey.states_of` takes it), sent on ``conn``."""
     path, limit, window, memory, spec = job
-    os.dup2(os.open(os.devnull, os.O_WRONLY), 2)
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    resource.setrlimit(resource.RLIMIT_AS, (memory << 30, memory << 30))
-    play, states = flow_survey.states_of(spec, pathlib.Path(path).read_bytes())
+    play, states = flow_survey.prelude(path, memory, spec)
     try:
         rec = diagnose(states[0], play, limit, window)
     except RuntimeError as e:
@@ -385,8 +380,7 @@ def main(argv=None):
     t.add_argument("out", type=pathlib.Path)
     opts = p.parse_args(argv)
     if opts.command == "tally":
-        rows = [json.loads(line) for line in opts.out.read_text().splitlines()]
-        print("\n".join(tally(rows)))
+        print("\n".join(tally(flow_survey.load(opts.out))))
     else:
         survey(gate_paths(opts.gate, opts.which) if opts.command == "run" else opts.paths, opts)
     return 0
