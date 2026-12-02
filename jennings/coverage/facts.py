@@ -1,6 +1,6 @@
-"""Run facts of a repeatedly called entry from each start state, proven by a verified
-certificate with every load of I/O an input: accesses, edges, self-modified cell values,
-scratch bytes and access slots (docs/facts.md).
+"""Run facts of a repeatedly called entry from each start state, proven by the whole state's
+repeat or by a verified certificate with every load of I/O an input: accesses, edges,
+self-modified cell values, scratch bytes and access slots (docs/facts.md).
 """
 
 import dataclasses
@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from tqdm import tqdm
 
+from jennings import memo
 from jennings.coverage import certificate as V
 from jennings.coverage import components as C
 from jennings.coverage.cfg import instruction_bytes
@@ -18,6 +19,8 @@ from jennings.opcodes import OPCODES
 
 #: The calls a certificate or closure may cover at most.
 LIMIT = 2_000_000
+#: The calls the whole-state memo may run before a state takes the certificate route.
+MEMO_LIMIT = 1 << 22
 #: The cycles one call may take.
 MAX_CYCLES = 10_000_000
 #: The I/O range as jennings takes ranges, every load of it an input.
@@ -41,8 +44,9 @@ class Facts:
     """The accesses, instructions and edges of an entry's calls from its start states.
 
     ``accesses`` ``{(pc, store): frozenset}``; ``proven`` ``{pc: how}``; ``certificates`` each
-    state's JSON-ready record; ``states`` each state's own ``accesses``. :func:`certify` with
-    ``values`` sets the rest, each None where unproven (fields in docs/facts.md).
+    state's JSON-ready record, a certificate's or a closure's; ``states`` each state's own
+    ``accesses``. :func:`certify` with ``values`` sets the rest, each None where unproven
+    (fields in docs/facts.md).
     """
 
     accesses: dict = field(default_factory=dict)
@@ -139,6 +143,33 @@ def certificate(
     return cert, verdict
 
 
+@dataclass(frozen=True)
+class Closed:
+    """The whole state's repeat: every call is one of the first ``calls`` again, and those
+    make ``accesses`` ``{(pc, store): frozenset}`` and ``edges`` ``(pc, next)``."""
+
+    calls: int
+    accesses: dict
+    edges: tuple
+
+
+def closure(image, pc, volatile=(), *, limit=MEMO_LIMIT, max_cycles=MAX_CYCLES, inputs=IO):
+    """:class:`Closed` of entry `pc` called again and again with ``A = 0`` from the flat `image`
+    by :func:`jennings.memo.orbit` over :func:`jennings.memo.state_cells`, `volatile` and
+    `inputs` volatile; None where it stays open within `limit` calls, a call loads a volatile
+    address or does not return."""
+    spans = [range(lo, hi) for lo, hi in (*volatile, *inputs)]
+    cells = memo.state_cells(keep=(range(0x10000),), volatile=spans)
+    m = C.machine(_flat(image))
+    end, calls, acc, edges, _ = memo.orbit(m, pc, 0, max_cycles, limit, cells=cells, volatile=spans)
+    if end != "closed":
+        return None
+    out = {}
+    for (q, kind), at in V._accesses(np.asarray(acc, np.int64)).items():
+        out[(q, kind == C.STORE)] = frozenset(at)
+    return Closed(int(calls), out, V._edges(np.asarray(edges, np.int64)))
+
+
 def accesses(cert):
     """``{(pc, store): frozenset of addresses}`` of a certificate's accesses."""
     out = {}
@@ -148,6 +179,7 @@ def accesses(cert):
     return out
 
 
+# pylint: disable-next=too-many-locals
 def certify(
     states,
     pc,
@@ -158,19 +190,29 @@ def certify(
     max_cycles=MAX_CYCLES,
     inputs=IO,
     assumed=ASSUMED,
+    memo_limit=MEMO_LIMIT,
 ):
     """The :class:`Facts` of entry `pc` from each of `states` (flat images, in order), each
-    proven by :func:`certificate`; with `values`, each state's record holds its cells, scratch
-    and slots, and ``cells`` (None where a state leaves one open), ``scratch`` and
-    :data:`SLOTS` join them."""
+    proven by its :func:`closure` within `memo_limit` calls, else by :func:`certificate`; with
+    `values`, each state's record holds its cells, scratch and slots, and ``cells`` (None where
+    a state leaves one open), ``scratch`` and :data:`SLOTS` join them."""
     run = {"limit": limit, "max_cycles": max_cycles, "inputs": inputs}
     own, edges, records = {}, set(), {}
     for state in tqdm(sorted({bytes(s) for s in states}), desc="certify", unit="state"):
+        shut = closure(state, pc, volatile, limit=memo_limit, max_cycles=max_cycles, inputs=inputs)
+        if shut is not None:
+            own[state] = shut.accesses
+            edges.update(shut.edges)
+            records[state] = {"how": "closure", "calls": shut.calls, "ok": True, "reads": []}
+            if values:
+                records[state].update(_closed_values(state, pc, shut, volatile, max_cycles))
+            continue
         ran = C.Calls(_flat(state), pc, max_cycles=max_cycles)
         cert, verdict = certificate(state, pc, volatile, TAINT, calls=ran, **run)
         own[state] = accesses(cert)
         edges.update(map(tuple, cert.edges))
         records[state] = {
+            "how": "certificate",
             "calls": int(cert.calls),
             "feed": len(cert.feed),
             "ok": bool(verdict.ok),
@@ -179,11 +221,12 @@ def certify(
         if values:
             records[state].update(_valued(state, pc, cert, own[state], volatile, run, ran))
     per = tuple(own[bytes(s)] for s in states)
+    hows = sorted({records[bytes(s)]["how"] for s in states})
     facts = Facts(
         _joined(per),
         _executed(pc, edges),
         frozenset(edges),
-        {pc: "certificate"},
+        {pc: "+".join(hows)},
         tuple(records[bytes(s)] for s in states),
         per,
         tuple(assumed),
@@ -232,6 +275,38 @@ def _executed(pc, edges):
     return frozenset({pc} | {a for a, _ in edges} | {b for _, b in edges})
 
 
+def _closed_values(state, pc, shut, volatile, max_cycles):
+    """The record entries of a state's cell values, scratch bytes and slots over the calls of
+    its :class:`Closed` `shut` (``how`` ``closure``), which hold every call's."""
+    mine = Facts(shut.accesses, _executed(pc, shut.edges))
+    _, stored, code = footprint(mine, state)
+    mask = code & stored
+    got = _values(state, pc, shut.calls, mask, (), max_cycles)[0]
+    ran = C.Calls(_flat(state), pc, max_cycles=max_cycles)
+    dead, live = scratch(state, pc, shut, mine, volatile, max_cycles=max_cycles, calls=ran)
+    at, pairs, bad = slots(state, pc, shut.calls, stored, max_cycles=max_cycles, ran=ran)
+    left = differ(at, mine.accesses, bad)
+    at, pairs = ({q: v for q, v in d.items() if q[0] not in left} for d in (at, pairs))
+    return _record(got, "closure", [], dead, live, (at, pairs, "closure", sorted(left | set(bad))))
+
+
+def _record(cells, how, left, dead, live, placed):
+    """A state's record entries of its `cells` (``{addr: values}``, `how` proven, `left` open),
+    scratch bytes `dead` and `live`, and `placed` ``(slots, pairs, how, open)``."""
+    at, pairs, by, open_ = placed
+    return {
+        "slots": {_slot(q): sorted(v) for q, v in at.items()},
+        "pairs": {_slot(q): sorted(map(list, v)) for q, v in pairs.items()},
+        "slots_by": by,
+        "slots_open": [f"{q:04x}" for q in open_],
+        "cells": {f"{a:04x}": v for a, v in cells.items()},
+        "cells_by": how,
+        "cells_open": [f"{a:04x}" for a in left],
+        "scratch": [f"{a:04x}" for a in dead],
+        "live": [f"{a:04x}" for a in live],
+    }
+
+
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def _valued(state, pc, cert, acc, volatile, run, ran=None):
     """The record entries of a state's cell values, scratch bytes and slots, its accesses
@@ -239,18 +314,8 @@ def _valued(state, pc, cert, acc, volatile, run, ran=None):
     mine = Facts(acc, _executed(pc, cert.edges))
     got, how, left = cell_values(state, pc, cert, mine, **run)
     dead, live = scratch(state, pc, cert, mine, volatile, max_cycles=run["max_cycles"], calls=ran)
-    at, pairs, by, open_ = slot_values(state, pc, cert, mine, **run, calls=ran)
-    return {
-        "slots": {_slot(q): sorted(v) for q, v in at.items()},
-        "pairs": {_slot(q): sorted(map(list, v)) for q, v in pairs.items()},
-        "slots_by": by,
-        "slots_open": [f"{q:04x}" for q in open_],
-        "cells": {f"{a:04x}": v for a, v in got.items()},
-        "cells_by": how,
-        "cells_open": [f"{a:04x}" for a in left],
-        "scratch": [f"{a:04x}" for a in dead],
-        "live": [f"{a:04x}" for a in live],
-    }
+    placed = slot_values(state, pc, cert, mine, **run, calls=ran)
+    return _record(got, how, left, dead, live, placed)
 
 
 #: Modes whose data access is an operand or pointer base and an index.

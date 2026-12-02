@@ -82,3 +82,16 @@ def test_verdicts_of_every_taint_compare_per_state(tmp_path, capsys):
     recs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert recs[0]["equal"] and recs[0]["ok"] and recs[0]["classes_s"] >= 0
     assert len(recs) == 2
+
+
+def test_whole_runs_time_certify_with_its_own_certificates(tmp_path, capsys):
+    """A whole run certifies by itself, saves its facts or refusal, and compares them."""
+    paths = [str(_saved(tmp_path, PATCHER, "patcher")), str(_saved(tmp_path, STEERED, "s"))]
+    dump = tmp_path / "dump"
+    assert facts_compare.main([F.__file__, *paths, "--whole", "--dump", str(dump)]) == 0
+    assert facts_compare.main([F.__file__, *paths, "--whole", "--against", str(dump)]) == 0
+    recs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert all("certificate_s" not in r and r["new_s"] >= 0 for r in recs)
+    assert sum(r.get("against_equal", False) for r in recs) == 2
+    refusal = pickle.loads(facts_compare.saved(paths[1], dump).read_bytes())
+    assert refusal.startswith("Dependent")

@@ -32,22 +32,50 @@ an excluded location to hold what flat RAM holds; `Dependent` (an `Unproven`) wh
 steers more than hardware writes, with each read site's verdict entry in `sites`.
 
 `certify(states, pc, volatile=(), values=False, *, limit=LIMIT, max_cycles=MAX_CYCLES,
-inputs=IO, assumed=ASSUMED)` certifies each distinct state once, each class of calls tainted
-(`TAINT`, [Once per class](#once-per-class)), and gives `Facts`:
+inputs=IO, assumed=ASSUMED, memo_limit=MEMO_LIMIT)` proves each distinct state once, by its
+[closure](#closure) where the whole state repeats within `memo_limit` calls, else by
+`certificate` (each class of calls tainted, `TAINT`, [Once per class](#once-per-class)), and
+gives `Facts`:
 
 | field | |
 |---|---|
 | `accesses` | `{(pc, store): frozenset}` of each instruction's data accesses, joined over every state |
 | `executed` | the instructions named by `pc` and the edges |
 | `edges` | `(pc, next)` of consecutive instructions within a call |
-| `proven` | `{pc: "certificate"}` |
-| `certificates` | per state, in order, its JSON-ready record: `calls`, `feed` (its size), `ok`, `reads` (`[pc, address]` of each input load); with `values`, the entries below |
+| `proven` | `{pc: how}`: `"closure"` where every state was proven by its closure, `"certificate"` where every state was certified, `"certificate+closure"` where both happened |
+| `certificates` | per state, in order, its JSON-ready record ([records](#records)); with `values`, the entries below |
 | `states` | per state, in order, its own `accesses` |
 | `assumed` | what the facts rest on beside the check, `assumed` |
 | `cells` | `{addr: tuple of values}` joined over the states (`cell_sets`), None without `values` or where a state leaves a cell open |
 | `scratch` | the bytes dead at entry from every state (`scratch_set`), None without `values` |
 | `slots`, `bases` | `{(pc, store, i): frozenset}` of addresses and of `(base, index)` over every state (`slot_sets`), None without `values` |
 | `state_slots`, `state_bases` | per state, its own `slots` and `bases`, None without `values` |
+
+### Closure
+
+`closure(image, pc, volatile=(), *, limit=MEMO_LIMIT, max_cycles, inputs)` runs
+`jennings.memo.orbit` from the state over `memo.state_cells` (all memory but `volatile` and
+`inputs`, and the registers a call hands the next), `volatile` and `inputs` volatile, and gives
+`Closed(calls, accesses, edges)` where the whole state at a call's entry repeats an earlier
+one within `limit` calls; None where it stays open, a call loads a volatile address (an input
+load included) or does not return. That is exact by determinism alone: from the repeat on,
+every call is one of the first `calls` again, so they hold every access, edge, fetch and slot
+there will ever be ([memo.md](memo.md#closure)). It takes no assumption of the flow tables,
+and its limit is its own, apart from the certificate's `limit`. A state it proves takes its
+`accesses` and `edges` from it, and with `values` its cells, scratch and slots are taken over
+its calls (`cells_by` and `slots_by` `closure`); the others are certified as before.
+
+### Records
+
+Each state's record in `certificates` is a dict with `how` and the fields of its proof:
+
+| `how` | fields |
+|---|---|
+| `"certificate"` | `calls` (the certified calls), `feed` (the feed's size), `ok` (the verdict, always true), `reads` (`[pc, address]` of each input load, ascending) |
+| `"closure"` | `calls` (the calls to the whole state's repeat), `ok` (true), `reads` (`[]`: a state loading an input is certified instead) |
+
+With `values`, both kinds also hold `slots`, `pairs`, `slots_by`, `slots_open`, `cells`,
+`cells_by`, `cells_open`, `scratch` and `live`, as below.
 
 `footprint(facts, image)` gives the bool [65536] masks `(loaded, stored, code)` of any facts
 with `accesses` and `executed`; `song_data` is `loaded & ~stored & ~code`, and `runs(mask)`
@@ -165,8 +193,8 @@ so `widen` reordered them each round and never returned its input. With closures
 verified); the other 57 inputs' facts, certificates included, are equal to those of 0.28.3,
 each input run in a container of its own on two CPUs.
 
-Monty on the Run is refused, with no cover point within the limit: its time is that search, on
-every side.
+Monty on the Run was refused, with no cover point within the limit: its time is that search, on
+every side. Its closure now proves it (below).
 
 ### Once per class
 
@@ -186,3 +214,29 @@ the performance review; inclusive; `certificate` holds `verify`):
 The shared census costs 0.0 to 6.8 s of that. `tools/facts_compare.py` gave facts equal to
 those of 0.28.4 on all 58 inputs (`--against`), and `tools/verify_compare.py` equal verdicts under
 both taints for every one of the 103 certificates they make (the rest refused before verifying).
+
+### Closure first
+
+`certify` with values on 0.28.4 with the class stages (#98), against the same with the closure
+tried first, the whole call timed with its own certificates (`facts_compare.py --whole`), each
+input in a container of its own on two CPUs of a shared 72-CPU host:
+
+| input | states | proven by | before s | after s |
+|---|---|---|---|---|
+| Monty on the Run | 4 | closure ×4 | 342.7, refused | 71.4 |
+| GI emomyst `big_fx` variant | 1 | closure | 113.3 | 57.3 |
+| GI emomyst, without values | 1 | closure | 49.4 | 4.6 |
+| Cybernoid (Tel) | 2 | closure ×2 | 74.2 | 30.2 |
+| GI eventlog `test_fuzz[13-smc-shadow_next]` | 1 | closure | 42.5 | 35.3 |
+| Wizball | 4 | closure ×4 | 34.4 | 14.9 |
+| Automatas | 1 | closure | 16.1 | 5.1 |
+| Commando (Hubbard) | 4 | certificate, closure ×3 | 26.6 | 43.8 |
+| GI commando `test_relocated[all]`, three calls | 1 each | certificate | 25.6, 24.6, 25.5 | 59.9, 31.5, 33.6 |
+| GI Ghouls'n Ghosts, every song | 32 | closure ×32 | 8.0 | 3.4 |
+| all 58 inputs | | | 878.8 | 435.9 |
+
+Every state of 55 of the 58 inputs is proven by its closure; the three GI commando calls and
+Commando's first song stay open at `MEMO_LIMIT` and take the certificate route, paying the memo's
+calls first. Arkanoid is refused as before (its calls jam or run out of cycles). Every field but `certificates`
+and `proven` equals 0.28.4's on the 57 inputs certified before, and each certificate route's
+record is 0.28.4's with `how` added; Monty on the Run, refused before, is now proven.

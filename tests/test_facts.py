@@ -1,4 +1,5 @@
-"""jennings.coverage.facts: run facts of an entry from its start states, proven by a certificate."""
+"""jennings.coverage.facts: run facts of an entry from its start states, proven by the whole
+state's repeat or a certificate."""
 
 import dataclasses
 import random
@@ -159,7 +160,7 @@ def test_certify_gives_each_state_its_accesses():
     """Play's facts from a state: the table's four reads through one site, the stores, song
     data the table alone; no values asked, none set."""
     (state,), play, syms = _states(PLAYER)
-    facts = F.certify([state], play, VOLATILE)
+    facts = F.certify([state], play, VOLATILE, memo_limit=0)
     tab = syms["tab"]
     assert play in facts.executed and facts.proven == {play: "certificate"}
     assert facts.accesses[(play + 3, False)] == set(range(tab, tab + 4))
@@ -169,7 +170,7 @@ def test_certify_gives_each_state_its_accesses():
     assert F.runs(F.song_data(facts, state)) == [[tab, tab + 3]]
     assert all(getattr(facts, n) is None for n in ("cells", "scratch", *F.SLOTS))
     (rec,) = facts.certificates
-    assert rec["ok"] and rec["calls"] >= 4 and "cells" not in rec
+    assert rec["ok"] and rec["calls"] >= 4 and "cells" not in rec and rec["how"] == "certificate"
 
 
 def test_runs_are_inclusive_and_ascending():
@@ -248,7 +249,7 @@ def test_certify_records_cell_values():
 def test_open_cells_set_no_cells():
     """A state leaving a cell open sets no cell values, its record naming the cell."""
     image, play, _, _, syms = _patched()
-    got = F.certify([image], play, VOLATILE, values=True, limit=8)
+    got = F.certify([image], play, VOLATILE, values=True, limit=8, memo_limit=0)
     assert got.cells is None and got.certificates[0]["cells_open"] == [f"{syms['imm']:04x}"]
     assert got.scratch is not None and got.slots is not None
 
@@ -273,7 +274,7 @@ def test_slots_split_each_instructions_accesses():
     bases a byte apart, a pointer's bytes apart from the read through it, its bases per song,
     a read-modify-write's load and store; proven by the certificate."""
     states, play, syms = _states(RECORDS, (0, 1))
-    facts = F.certify(states, play, VOLATILE, values=True)
+    facts = F.certify(states, play, VOLATILE, values=True, memo_limit=0)
     rec, tab, at = syms["rec"], syms["tab"], play + 3
     assert all(r["slots_by"] == "certificate" and not r["slots_open"] for r in facts.certificates)
     slots, bases, at_per, per = F.slot_sets(facts)
@@ -557,3 +558,46 @@ def test_class_replays_of_a_census_that_fails_are_unproven():
     assert F.census(ran, 4) == (None, 0)
     with pytest.raises(F.Unproven, match="does not return"):
         F.classes(ram, syms["play"], 4, 1000)
+
+
+#: The Facts fields both routes must agree on.
+SAME = [f.name for f in dataclasses.fields(F.Facts) if f.name not in ("certificates", "proven")]
+
+
+@pytest.mark.parametrize("name", ["PLAYER", "PATCHER", "SCRATCH", "RECORDS", "WRAPPING"])
+def test_the_whole_state_repeat_proves_what_the_certificate_does(name):
+    """Where the whole state repeats within the memo's limit, its calls prove every fact the
+    certificate route does, each state's record a closure's."""
+    src = globals()[name]
+    if "init:" in src:
+        states, play, _ = _states(src, (0, 1))
+    else:
+        ram, syms = H.image(src)
+        states, play = [bytes(ram)], syms["play"]
+    shut = F.certify(states, play, VOLATILE, values=True)
+    cert = F.certify(states, play, VOLATILE, values=True, memo_limit=0)
+    assert all(getattr(shut, n) == getattr(cert, n) for n in SAME)
+    assert shut.proven == {play: "closure"} and cert.proven == {play: "certificate"}
+    for rec, other in zip(shut.certificates, cert.certificates):
+        assert rec["how"] == "closure" and rec["ok"] and rec["reads"] == []
+        assert rec["calls"] >= 1 and "feed" not in rec and other["how"] == "certificate"
+        assert rec["cells_by"] == rec["slots_by"] == "closure"
+    closed = F.closure(states[0], play, VOLATILE)
+    assert closed.accesses == shut.states[0] and set(closed.edges) <= shut.edges
+
+
+def test_states_that_do_not_repeat_take_the_certificate_route(monkeypatch):
+    """A state whose whole state does not repeat in time, or that loads a volatile address, is
+    certified; facts of both kinds of state say so."""
+    states, play, _ = _states(RECORDS, (0, 1))
+    assert F.closure(states[0], play, VOLATILE, limit=1) is None
+    assert F.closure(states[0], play, ((0, 0x10000),)) is None
+    whole = F.closure
+
+    def first_only(image, *a, **k):
+        return whole(image, *a, **k) if image == states[0] else None
+
+    monkeypatch.setattr(F, "closure", first_only)
+    got = F.certify(states, play, VOLATILE, values=True)
+    assert got.proven == {play: "certificate+closure"}
+    assert [r["how"] for r in got.certificates] == ["closure", "certificate"]
