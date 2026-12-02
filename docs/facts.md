@@ -120,9 +120,12 @@ input's facts equal in both):
 | Ghouls'n Ghosts, first four songs | 4 | 12.0 | 11.7 | 2.8 |
 | 41 other HVSC tunes, median | 1-4 | 6.4 | 6.0 | 2.2 |
 
-Maenner, the 58th input, is unverified: its certificate alone, the same on every side, had not
-finished after more than three hours of one CPU (the `components.widen` and `closures` rounds
-rebuilding the condensation each time), in each of three runs.
+Maenner, the 58th input, was unverified then: its certificate alone had not finished after more
+than three hours of one CPU, in each of three runs. Its closures tied on size and smallest cell,
+so `widen` reordered them each round and never returned its input. With closures in
+`closure_order` its certificate takes 0.9 s and `certify` with values 2.0 s more (64,159 calls,
+verified); the other 57 inputs' facts, certificates included, are equal to those of 0.28.3,
+each input run in a container of its own on two CPUs.
 
 Monty on the Run is refused, with no cover point within the limit: its time is that search, on
 every side.

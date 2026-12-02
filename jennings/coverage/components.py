@@ -42,6 +42,7 @@ __all__ = [
     "explicit",
     "condensed",
     "closures",
+    "closure_order",
     "trajectory",
     "cycles",
     "widen",
@@ -240,12 +241,18 @@ def condensed(deps, cells):
     return cond, sets, g
 
 
+def closure_order(cells):
+    """The sort key of a set of locations: smallest first, then by its members ascending, a
+    total order on distinct sets."""
+    return len(cells), sorted(cells)
+
+
 def closures(deps, cells):
     """``(closures, graph)``: each sink SCC of the ``deps`` graph (``src -> loc``) over
-    ``cells`` with its ancestors, smallest first, and the graph."""
+    ``cells`` with its ancestors, in :func:`closure_order`, and the graph."""
     cond, sets, g = condensed(deps, cells)
     out = [sets[n] for n in cond if cond.out_degree(n) == 0]
-    return tuple(sorted(out, key=lambda c: (len(c), min(c)))), g
+    return tuple(sorted(out, key=closure_order)), g
 
 
 def _with_ancestors(g, cells):
@@ -562,7 +569,7 @@ def widen(comps, cyc):
             feed = feed | _with_ancestors(g, cells)
         else:
             cls[key] = cls[key] | _with_ancestors(g, cells)
-    cls = sorted(set(cls), key=lambda c: (len(c), min(c)))
+    cls = sorted(set(cls), key=closure_order)
     cls = tuple(c for c in cls if not any(c < d for d in cls))
     return replace(comps, closures=cls, feed=feed, feeding=_feeding(cls, _tainted(comps)))
 

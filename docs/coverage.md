@@ -586,6 +586,10 @@ first repeat `(preperiod, period)` on it (`orbit` is the max preperiod and lcm p
 the closures) and checks autonomy: equal projections must have equal successors. A conflict
 `(t1, t2, cells)` means a dependence learning did not see; `widen` adds the cells that told
 the two entries apart, with their ancestors.
+Closures are held in `closure_order` (size, then members ascending), a total order on
+distinct sets, so their indices never depend on set iteration or the graph library's order,
+and `widen` returns its input exactly when it adds nothing: a conflict no persistent cell
+explains then ends the widening, and `cover` learns over more calls.
 
 **cycles** runs natively on the columns of the rows (`periods_of`): per column set, a 64-bit
 hash per row finds the first repeat (rows equal on the set, checked byte by byte, so a hash

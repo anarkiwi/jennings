@@ -50,3 +50,25 @@ def test_differing_facts_fail(tmp_path, capsys):
     assert "equal" not in facts_compare.compare(str(ref), path, "ref")
     first, second = map(json.loads, capsys.readouterr().out.splitlines())
     assert first["equal"] is False and second["equal"] and not second["also_ref_equal"]
+
+
+def test_saved_facts_compare_with_another_build_field_by_field(tmp_path, capsys, monkeypatch):
+    """Facts dumped by one run are compared whole with another's; an expired input fails."""
+    path = str(_saved(tmp_path, PATCHER, "patcher"))
+    dump = tmp_path / "dump"
+    assert facts_compare.main([F.__file__, path, "--side", "new", "--dump", str(dump)]) == 0
+    assert facts_compare.saved(path, dump).exists()
+    assert facts_compare.main([F.__file__, path, "--side", "new", "--against", str(dump)]) == 0
+    rec = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert rec["against_equal"] and rec["against_differ"] == []
+    facts = pickle.loads(facts_compare.saved(path, dump).read_bytes())
+    other = facts.__class__(**{**facts.__dict__, "scratch": frozenset({1})})
+    assert facts_compare.differing(facts, other) == ["scratch"]
+    assert facts_compare.differing("no", facts) == ["refusal"]
+    assert facts_compare.differing("no", "no") == []
+
+    def slow(*_):
+        raise facts_compare.Expired
+
+    monkeypatch.setattr(facts_compare, "certificates", slow)
+    assert facts_compare.compare(F.__file__, path, "new", timeout=60)["expired"] == 60

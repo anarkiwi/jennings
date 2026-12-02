@@ -53,6 +53,15 @@ def test_sink_groups_are_left_out_and_joined_where_a_site_depends_on_two():
     ]
 
 
+def test_sink_groups_are_in_closure_order_whatever_the_order_of_the_dependences():
+    deps = {9: {0}, 7: {0, 8}, 8: {0, 7}, 1: {0}, 3: {0}, 0: {0}}
+    got = {
+        tuple(tuple(u.cells) for u in kept.units(comps_of(dict(order), {}))[1])
+        for order in (sorted(deps.items()), sorted(deps.items(), reverse=True), deps.items())
+    }
+    assert got == {((1,), (3,), (9,), (7, 8))}
+
+
 def test_a_cycle_maps_every_call_to_the_stepped_call_of_its_phase():
     cycle = kept.Cycle(np.zeros((9, 1), np.uint8), [0], 1, 2, 3, None, (), None)
     assert [cycle.phase(t) for t in range(10)] == [0, 1, 2, 3, 4, 2, 3, 4, 2, 3]

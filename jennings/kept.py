@@ -42,6 +42,7 @@ def units(comps):
     C = importlib.import_module("jennings.coverage.components")
     cond = C.condensed(comps.deps, fed)[0]
     sinks = [set(cond.nodes[n]["members"]) for n in cond if cond.out_degree(n) == 0]
+    sinks.sort(key=C.closure_order)
     sites = [set(v) & fed for (_pc, kind), v in comps.sites.items() if kind != "v"]
     joined = []
     for s in sinks:

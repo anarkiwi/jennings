@@ -1,9 +1,12 @@
 """Compare jennings.coverage.facts.certify with a reference copy of its module, per input.
 
     python tools/facts_compare.py REF.py INPUT.pkl... [--also REF2.py]... [--jobs N] [--side S]
+        [--dump DIR] [--against DIR] [--timeout S]
 
 Each input pickles one call's ``{"states", "pc", "volatile", "values", "kwargs"}``; each
 state's certificate is found once and given to every side, so they differ only after it.
+``--dump`` saves the new side's facts per input and ``--against`` compares them with facts
+another build saved, so two installs (certificates included) are compared whole.
 """
 
 import argparse
@@ -12,6 +15,7 @@ import importlib.util
 import json
 import os
 import pickle
+import signal
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -76,22 +80,61 @@ def timed(mod, doc, certs):
     return got, time.perf_counter() - t
 
 
+def differing(a, b):
+    """The fields in which facts or refusals `a` and `b` differ (``["refusal"]`` where either
+    is a refusal and they are unequal)."""
+    if isinstance(a, str) or isinstance(b, str):
+        return [] if a == b else ["refusal"]
+    names = [f.name for f in dataclasses.fields(a)]
+    if names != [f.name for f in dataclasses.fields(b)]:
+        return ["fields"]
+    return [n for n in names if getattr(a, n) != getattr(b, n)]
+
+
 def same(a, b):
     """Whether facts or refusals `a` and `b`, of two copies of the module, are equal."""
-    if isinstance(a, str) or isinstance(b, str):
-        return a == b
-    names = [f.name for f in dataclasses.fields(a)]
-    return names == [f.name for f in dataclasses.fields(b)] and all(
-        getattr(a, n) == getattr(b, n) for n in names
-    )
+    return not differing(a, b)
 
 
-def compare(ref, path, side="both", also=()):
+def saved(path, folder):
+    """The file in `folder` holding input `path`'s facts."""
+    path = Path(path)
+    return Path(folder) / f"{path.parent.name}-{path.stem}.pkl"
+
+
+class Expired(Exception):
+    """An input that ran past its time."""
+
+
+def _expire(*_):
+    raise Expired
+
+
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def compare(ref, path, side="both", also=(), dump=None, against=None, timeout=None):
     """The record of input `path`: its seconds per side run and, with both, whether the facts
     are equal; each of `also`, references beside `ref`, as ``also_<stem>_s`` and
-    ``also_<stem>_equal``."""
+    ``also_<stem>_equal``; ``against_equal`` and ``against_differ`` its new facts against those
+    saved in `against`, after saving them in `dump`. Past `timeout` seconds, ``expired``."""
+    rec = {"input": str(path)}
+    if timeout:
+        signal.signal(signal.SIGALRM, _expire)
+        signal.alarm(int(timeout))
+    try:
+        _compare(rec, ref, path, side, also, dump, against)
+    except Expired:
+        rec["expired"] = timeout
+    finally:
+        if timeout:
+            signal.alarm(0)
+    return rec
+
+
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def _compare(rec, ref, path, side, also, dump, against):
+    """Fill `rec` as :func:`compare` describes."""
     doc = pickle.loads(Path(path).read_bytes())
-    rec = {"input": str(path), "states": len(doc["states"]), "values": bool(doc["values"])}
+    rec.update(states=len(doc["states"]), values=bool(doc["values"]))
     t = time.perf_counter()
     certs = certificates(doc)
     rec["certificate_s"] = time.perf_counter() - t
@@ -105,7 +148,14 @@ def compare(ref, path, side="both", also=()):
             name = f"also_{Path(path_).stem}"
             other, rec[f"{name}_s"] = timed(reference(path_), doc, certs)
             rec[f"{name}_equal"] = same(got["new"], other)
-    return rec
+    if "new" in got and dump:
+        Path(dump).mkdir(parents=True, exist_ok=True)
+        saved(path, dump).write_bytes(pickle.dumps(got["new"]))
+    if "new" in got and against:
+        rec["against_differ"] = differing(
+            got["new"], pickle.loads(saved(path, against).read_bytes())
+        )
+        rec["against_equal"] = not rec["against_differ"]
 
 
 def main(argv=None):
@@ -115,15 +165,20 @@ def main(argv=None):
     ap.add_argument("--also", action="append", default=[], help="another reference facts.py")
     ap.add_argument("--jobs", type=int, default=1)
     ap.add_argument("--side", choices=("both", "new", "ref"), default="both")
+    ap.add_argument("--dump", help="a folder to save each input's new facts in")
+    ap.add_argument("--against", help="a folder of facts saved by --dump to compare with")
+    ap.add_argument("--timeout", type=float, help="seconds an input may take")
     args = ap.parse_args(argv)
     for name in THREADS:
         os.environ.setdefault(name, "2")
     bad = 0
     with ProcessPoolExecutor(args.jobs) as pool:
-        todo = [pool.submit(compare, args.ref, p, args.side, args.also) for p in args.inputs]
+        more = (args.dump, args.against, args.timeout)
+        todo = [pool.submit(compare, args.ref, p, args.side, args.also, *more) for p in args.inputs]
         for fut in tqdm(as_completed(todo), total=len(todo), desc="inputs", unit="input"):
             rec = fut.result()
             bad += any(v is False for k, v in rec.items() if k.endswith("equal"))
+            bad += "expired" in rec
             print(json.dumps(rec), flush=True)
     return 1 if bad else 0
 
