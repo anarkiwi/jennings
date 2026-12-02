@@ -4,6 +4,8 @@ self-modified cell values, scratch bytes and access slots (docs/facts.md).
 """
 
 import dataclasses
+import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -14,6 +16,7 @@ from jennings.coverage import certificate as V
 from jennings.coverage import components as C
 from jennings.coverage.cfg import instruction_bytes
 from jennings.decoding import LENGTH
+from jennings.devices.mpu6502 import Cancel
 from jennings.isa import RMW_MNEMONICS
 from jennings.opcodes import OPCODES
 
@@ -179,7 +182,7 @@ def accesses(cert):
     return out
 
 
-# pylint: disable-next=too-many-locals
+# pylint: disable-next=too-many-arguments
 def certify(
     states,
     pc,
@@ -191,35 +194,23 @@ def certify(
     inputs=IO,
     assumed=ASSUMED,
     memo_limit=MEMO_LIMIT,
+    workers=None,
 ):
     """The :class:`Facts` of entry `pc` from each of `states` (flat images, in order), each
     proven by its :func:`closure` within `memo_limit` calls, else by :func:`certificate`; with
     `values`, each state's record holds its cells, scratch and slots, and ``cells`` (None where
-    a state leaves one open), ``scratch`` and :data:`SLOTS` join them."""
+    a state leaves one open), ``scratch`` and :data:`SLOTS` join them. The distinct states are
+    proven on up to `workers` threads (None: one per CPU this process may run on)."""
     run = {"limit": limit, "max_cycles": max_cycles, "inputs": inputs}
+    todo = sorted({bytes(s) for s in states})
+
+    def prove(state):
+        return _proved(state, pc, volatile, values, run, memo_limit)
+
     own, edges, records = {}, set(), {}
-    for state in tqdm(sorted({bytes(s) for s in states}), desc="certify", unit="state"):
-        shut = closure(state, pc, volatile, limit=memo_limit, max_cycles=max_cycles, inputs=inputs)
-        if shut is not None:
-            own[state] = shut.accesses
-            edges.update(shut.edges)
-            records[state] = {"how": "closure", "calls": shut.calls, "ok": True, "reads": []}
-            if values:
-                records[state].update(_closed_values(state, pc, shut, volatile, max_cycles))
-            continue
-        ran = C.Calls(_flat(state), pc, max_cycles=max_cycles)
-        cert, verdict = certificate(state, pc, volatile, TAINT, calls=ran, **run)
-        own[state] = accesses(cert)
-        edges.update(map(tuple, cert.edges))
-        records[state] = {
-            "how": "certificate",
-            "calls": int(cert.calls),
-            "feed": len(cert.feed),
-            "ok": bool(verdict.ok),
-            "reads": sorted({tuple(map(int, r)) for r in cert.reads}),
-        }
-        if values:
-            records[state].update(_valued(state, pc, cert, own[state], volatile, run, ran))
+    for state, (acc, more, rec) in zip(todo, each(prove, todo, workers)):
+        own[state], records[state] = acc, rec
+        edges.update(more)
     per = tuple(own[bytes(s)] for s in states)
     hows = sorted({records[bytes(s)]["how"] for s in states})
     facts = Facts(
@@ -240,6 +231,65 @@ def certify(
         scratch=scratch_set(facts),
         **dict(zip(SLOTS, slot_sets(facts))),
     )
+
+
+def each(prove, todo, workers=None):
+    """``[prove(item) for item in todo]`` on up to `workers` threads (None: one per CPU this
+    process may run on); the first item to raise, in order, raises, and the native drives of
+    the items after it are stopped (:class:`~jennings.devices.mpu6502.Cancel`)."""
+    jobs = max(1, min(workers or len(os.sched_getaffinity(0)), len(todo)))
+    out = []
+    with tqdm(total=len(todo), desc="certify", unit="state") as progress:
+        if jobs == 1:
+            for item in todo:
+                out.append(prove(item))
+                progress.update()
+            return out
+        scope = Cancel()
+
+        def scoped(item):
+            scope.enter()
+            try:
+                return prove(item)
+            finally:
+                scope.leave()
+
+        pool = ThreadPoolExecutor(jobs)
+        try:
+            for fut in [pool.submit(scoped, item) for item in todo]:
+                out.append(fut.result())
+                progress.update()
+        except BaseException:
+            scope.cancel()
+            raise
+        finally:
+            pool.shutdown(cancel_futures=True)
+    return out
+
+
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def _proved(state, pc, volatile, values, run, memo_limit):
+    """``(accesses, edges, record)`` of one state, as :func:`certify` proves it."""
+    max_cycles, inputs = run["max_cycles"], run["inputs"]
+    shut = closure(state, pc, volatile, limit=memo_limit, max_cycles=max_cycles, inputs=inputs)
+    if shut is not None:
+        record = {"how": "closure", "calls": shut.calls, "ok": True, "reads": []}
+        if values:
+            record.update(_closed_values(state, pc, shut, volatile, max_cycles))
+        return shut.accesses, shut.edges, record
+    ran = C.Calls(_flat(state), pc, max_cycles=max_cycles)
+    cert, verdict = certificate(state, pc, volatile, TAINT, calls=ran, **run)
+    acc = accesses(cert)
+    record = {
+        "how": "certificate",
+        "calls": int(cert.calls),
+        "feed": len(cert.feed),
+        "ok": bool(verdict.ok),
+        "reads": sorted({tuple(map(int, r)) for r in cert.reads}),
+    }
+    if values:
+        record.update(_valued(state, pc, cert, acc, volatile, run, ran))
+    return acc, list(map(tuple, cert.edges)), record
 
 
 def song_data(facts, image):

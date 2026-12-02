@@ -19,6 +19,7 @@ if NATIVE:
         MAX_FORKS,
         MAX_SEGMENTS,
         REG,
+        Cancel,
         Census,
         Core,
         Digraph,
@@ -28,7 +29,7 @@ if NATIVE:
         periods_of,
     )
 else:  # pragma: no cover - sdist install without the native core
-    Census = Core = Digraph = Inputs = Learner = Remap = periods_of = None
+    Cancel = Census = Core = Digraph = Inputs = Learner = Remap = periods_of = None
     REG = 0x10000
     CONST = 0x20000
     BASE = REG + 15
@@ -42,6 +43,7 @@ __all__ = [
     "Learner",
     "Census",
     "Digraph",
+    "Cancel",
     "Inputs",
     "periods_of",
     "REG",

@@ -601,3 +601,67 @@ def test_states_that_do_not_repeat_take_the_certificate_route(monkeypatch):
     got = F.certify(states, play, VOLATILE, values=True)
     assert got.proven == {play: "certificate+closure"}
     assert [r["how"] for r in got.certificates] == ["closure", "certificate"]
+
+
+def test_parallel_states_equal_the_states_one_after_another():
+    """Facts of several states, repeated and out of order, on several threads equal those of
+    one thread, records and order included, by closure and by certificate."""
+    states, play, _ = _states(RECORDS, (0, 1, 2))
+    mixed = [states[1], states[0], states[1], states[2]]
+    for memo_limit in (F.MEMO_LIMIT, 0):
+        kw = {"values": True, "memo_limit": memo_limit}
+        one = F.certify(mixed, play, VOLATILE, workers=1, **kw)
+        many = F.certify(mixed, play, VOLATILE, workers=4, **kw)
+        assert one == many and len(set(one.certificates[0]["slots"])) > 1
+        assert one.states[0] == one.states[2] != one.states[1]
+
+
+def test_each_raises_the_first_refusal_in_order():
+    """Of several items that raise, the first in order raises, whichever finishes first; the
+    rest are given in order."""
+    import threading  # pylint: disable=import-outside-toplevel
+
+    late = threading.Event()
+
+    def prove(k):
+        if k == 1:
+            late.wait(5)
+            raise F.Unproven("one")
+        if k == 3:
+            late.set()
+            raise F.Unproven("three")
+        return k * k
+
+    with pytest.raises(F.Unproven, match="one"):
+        F.each(prove, [0, 1, 2, 3], workers=4)
+    assert F.each(lambda k: k * k, [3, 1, 2], workers=2) == [9, 1, 4]
+    assert F.each(lambda k: k + 1, [3, 1], workers=1) == [4, 2]
+
+
+def test_a_refusal_stops_the_drives_of_the_states_after_it():
+    """Where a state is refused, the states after it that are still running have their native
+    drives stopped and the refusal is raised without waiting for them to end."""
+    import threading  # pylint: disable=import-outside-toplevel
+    import time  # pylint: disable=import-outside-toplevel
+
+    ram, syms = H.image("play:\n    jmp play\n")
+    started, ends = threading.Event(), []
+
+    def prove(k):
+        if k == 0:
+            started.wait(5)
+            raise F.Unproven("first")
+        m = C.machine(ram)
+        started.set()
+        t = time.perf_counter()
+        ends.append((m.run_to_rts(syms["play"], 0, 1 << 40), time.perf_counter() - t))
+        return k
+
+    t = time.perf_counter()
+    with pytest.raises(F.Unproven, match="first"):
+        F.each(prove, [0, 1], workers=2)
+    assert time.perf_counter() - t < 30 and len(ends) == 1 and ends[0][1] < 30
+    scope = F.Cancel()
+    assert not scope.cancelled
+    scope.cancel()
+    assert scope.cancelled
