@@ -531,13 +531,25 @@ class NativeMPU(MPU):  # pylint: disable=too-many-public-methods
         return self._core.fetch_calls(pc, acc, max_cycles, calls, mask, held, length, addressing)
 
     # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-    def slot_calls(self, pc, acc, max_cycles, calls, code, accesses, indexes, wrap, points_x):
+    def slot_calls(self, pc, acc, max_cycles, calls, code, *tables, pairs_only=False, census=None):
         """``(stop, keys, pairs, open)``: the data accesses of ``calls`` calls of ``pc`` (as
         :meth:`run_to_rts`, whatever ends them) placed in their instructions, as
-        ``jennings.coverage.facts.slots`` takes them (``Core.slot_calls``)."""
+        ``jennings.coverage.facts.slots`` takes them (``Core.slot_calls``); with ``pairs_only``
+        no slot keys; with a :class:`Census`, the first call of each of its first ``calls``
+        classes, restored, from this core's memory as the census started from it."""
         return self._core.slot_calls(
-            pc, acc, max_cycles, calls, code, accesses, indexes, wrap, points_x
+            pc, acc, max_cycles, calls, code, *tables, pairs_only=pairs_only, census=census
         )
+
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
+    def class_accesses(self, census, pc, acc, max_cycles, classes):
+        """``(stop, accesses, counts)``: the data accesses (as :meth:`run_to_rts_accesses`) of
+        the first call of each of the first ``classes`` classes of a :class:`Census`, restored
+        from this core's memory as the census started from it, and uint64 counts per call."""
+        import numpy as np  # pylint: disable=import-outside-toplevel
+
+        stop, log, counts = self._core.class_accesses(census, pc, acc, max_cycles, classes)
+        return stop, np.frombuffer(log, np.uint64), np.frombuffer(counts, np.uint64)
 
     # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def learn(self, learner, pc, acc, max_cycles, calls, remap=None, census=None):

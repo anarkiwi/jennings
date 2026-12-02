@@ -13,6 +13,7 @@ from jennings.memory import NATIVE
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import facts_compare  # noqa: E402  pylint: disable=wrong-import-position,wrong-import-order
+import verify_compare  # noqa: E402  pylint: disable=wrong-import-position,wrong-import-order
 
 pytestmark = pytest.mark.skipif(not NATIVE, reason="native core not built")
 
@@ -72,3 +73,12 @@ def test_saved_facts_compare_with_another_build_field_by_field(tmp_path, capsys,
 
     monkeypatch.setattr(facts_compare, "certificates", slow)
     assert facts_compare.compare(F.__file__, path, "new", timeout=60)["expired"] == 60
+
+
+def test_verdicts_of_every_taint_compare_per_state(tmp_path, capsys):
+    """Each distinct state's certificate verified both ways, equal; a refusal recorded."""
+    paths = [_saved(tmp_path, PATCHER, "patcher"), _saved(tmp_path, STEERED, "steered")]
+    assert verify_compare.main(list(map(str, paths))) == 0
+    recs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert recs[0]["equal"] and recs[0]["ok"] and recs[0]["classes_s"] >= 0
+    assert len(recs) == 2

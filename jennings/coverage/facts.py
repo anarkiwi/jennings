@@ -22,8 +22,9 @@ LIMIT = 2_000_000
 MAX_CYCLES = 10_000_000
 #: The I/O range as jennings takes ranges, every load of it an input.
 IO = ((C.IO.start, C.IO.stop),)
-#: How :func:`certify` has ``verify`` taint the calls: every call, each from its own entry.
-TAINT = "calls"
+#: How :func:`certify` has ``verify`` taint the calls: each class's first call, restored, the
+#: classes checked against the replay.
+TAINT = "classes"
 #: What a certified fact rests on, beside the check itself.
 ASSUMED = (
     "the native 6502 core is the machine and its flow tables name every input of each output",
@@ -83,12 +84,37 @@ def _flat(image):
     return bytes(image)[:0x10000]
 
 
+def census(calls, n):
+    """``(census, classes)``: the census of :class:`~.components.Calls` `calls`, run on to at
+    least `n` calls, and how many of its classes the first `n` calls make (classes are numbered
+    in order of first call); ``(None, 0)`` where a call fails."""
+    try:
+        cen = calls.run(max(calls.calls, n)).census
+    except RuntimeError:
+        return None, 0
+    lo, hi = 0, cen.classes
+    while lo < hi:
+        mid = (lo + hi) // 2
+        lo, hi = (mid + 1, hi) if cen.first(mid) < n else (lo, mid)
+    return cen, lo
+
+
+# pylint: disable-next=too-many-arguments
 def certificate(
-    image, pc, volatile=(), taint=None, *, limit=LIMIT, max_cycles=MAX_CYCLES, inputs=IO
+    image,
+    pc,
+    volatile=(),
+    taint=None,
+    *,
+    limit=LIMIT,
+    max_cycles=MAX_CYCLES,
+    inputs=IO,
+    calls=None,
 ):
     """(certificate, verdict) of entry `pc` called again and again with ``A = 0`` from the
     flat `image`, every load of `inputs` an input; :class:`Unproven` where there is no cover
-    point within `limit` calls or the verdict is not clean."""
+    point within `limit` calls or the verdict is not clean. `calls`, a
+    :class:`~.components.Calls` of the entry, holds the census ``"classes"`` taints."""
     image = _flat(image)
     try:
         cert = V.certify(
@@ -98,7 +124,11 @@ def certificate(
         raise Unproven(f"play at ${pc:04X} is not certified: {e}") from e
     if isinstance(cert, V.Open):
         raise Unproven(f"play at ${pc:04X} has no cover point within {limit} calls")
-    verdict = V.verify(image, cert, **({} if taint is None else {"taint": taint}))
+    kw = {} if taint is None else {"taint": taint}
+    if taint == "classes" and calls is not None:
+        cen = census(calls, int(cert.calls))[0]
+        kw["census"] = cen if cen is None or cen.calls == cert.calls else cen.prefix(cert.calls)
+    verdict = V.verify(image, cert, **kw)
     if verdict.dependent:
         raise Dependent(pc, verdict.dependent)
     if not verdict.ok:
@@ -136,7 +166,8 @@ def certify(
     run = {"limit": limit, "max_cycles": max_cycles, "inputs": inputs}
     own, edges, records = {}, set(), {}
     for state in tqdm(sorted({bytes(s) for s in states}), desc="certify", unit="state"):
-        cert, verdict = certificate(state, pc, volatile, TAINT, **run)
+        ran = C.Calls(_flat(state), pc, max_cycles=max_cycles)
+        cert, verdict = certificate(state, pc, volatile, TAINT, calls=ran, **run)
         own[state] = accesses(cert)
         edges.update(map(tuple, cert.edges))
         records[state] = {
@@ -146,7 +177,7 @@ def certify(
             "reads": sorted({tuple(map(int, r)) for r in cert.reads}),
         }
         if values:
-            records[state].update(_valued(state, pc, cert, own[state], volatile, run))
+            records[state].update(_valued(state, pc, cert, own[state], volatile, run, ran))
     per = tuple(own[bytes(s)] for s in states)
     facts = Facts(
         _joined(per),
@@ -201,13 +232,14 @@ def _executed(pc, edges):
     return frozenset({pc} | {a for a, _ in edges} | {b for _, b in edges})
 
 
-def _valued(state, pc, cert, acc, volatile, run):
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def _valued(state, pc, cert, acc, volatile, run, ran=None):
     """The record entries of a state's cell values, scratch bytes and slots, its accesses
-    `acc`, `run` the keywords of :func:`certify` the replays take."""
+    `acc`, `run` the keywords of :func:`certify` the replays take, `ran` the calls' census."""
     mine = Facts(acc, _executed(pc, cert.edges))
     got, how, left = cell_values(state, pc, cert, mine, **run)
-    dead, live = scratch(state, pc, cert, mine, volatile, max_cycles=run["max_cycles"])
-    at, pairs, by, open_ = slot_values(state, pc, cert, mine, **run)
+    dead, live = scratch(state, pc, cert, mine, volatile, max_cycles=run["max_cycles"], calls=ran)
+    at, pairs, by, open_ = slot_values(state, pc, cert, mine, **run, calls=ran)
     return {
         "slots": {_slot(q): sorted(v) for q, v in at.items()},
         "pairs": {_slot(q): sorted(map(list, v)) for q, v in pairs.items()},
@@ -247,23 +279,31 @@ WRAP = np.array([0xFF if OPCODES[op][1] in ("zpx", "zpy") else 0xFFFF for op in 
 POINTS_X = np.array([OPCODES[op][1] == "indx" for op in range(256)])
 
 
-def slots(image, pc, calls, stored, *, max_cycles=MAX_CYCLES):
+# pylint: disable-next=too-many-arguments
+def slots(image, pc, calls, stored, *, max_cycles=MAX_CYCLES, ran=None):
     """``(slots, pairs, open)`` over `calls` calls of entry `pc` from the flat `image`:
-    ``{(pc, store, i): addresses}`` by each access's place in its instruction,
-    ``{(pc, store, i): {(base, index)}}`` of the indexed and indirect data accesses, and the
-    instructions whose accesses no fixed count splits (opcode bytes `stored` may write)."""
+    ``{(pc, store, i): addresses}`` by each access's place in its instruction (each class's
+    first call run once, `ran` as :func:`classes`), ``{(pc, store, i): {(base, index)}}`` of
+    the indexed and indirect data accesses, and the instructions whose accesses no fixed count
+    splits (opcode bytes `stored` may write)."""
+    cen, n = classes(image, pc, calls, max_cycles, ran)
+    _, k, b, bad = C.machine(_flat(image)).slot_calls(
+        pc, 0, max_cycles, n, _flat(image), *SLOT_TABLES, census=cen
+    )
+    keys, pairs, bad = [np.frombuffer(k, np.uint64).astype(np.int64)], [], set(bad)
     m = C.machine(_flat(image))
-    keys, pairs, bad = [], [], set()
+    pairs.append(np.frombuffer(b, np.uint64).astype(np.int64))
 
     def run(n):
-        stop, k, b, wrong = m.slot_calls(pc, 0, max_cycles, n, _flat(image), *SLOT_TABLES)
-        keys.append(np.frombuffer(k, np.uint64).astype(np.int64))
+        stop, _, b, wrong = m.slot_calls(
+            pc, 0, max_cycles, n, _flat(image), *SLOT_TABLES, pairs_only=True
+        )
         pairs.append(np.frombuffer(b, np.uint64).astype(np.int64))
         bad.update(wrong)
         return stop
 
     _replayed(run, calls, "slots")
-    ran = np.unique(np.concatenate(keys)) >> 36 if keys else np.zeros(0, np.int64)
+    ran = np.unique(np.concatenate(keys)) >> 36
     bad |= {int(q) for q in ran if stored[q]}
     return _decoded(keys, bad, _address), _decoded(pairs, bad, _pair), sorted(bad)
 
@@ -318,18 +358,24 @@ def _closed(image, cert, limit, inputs):
     return shut if shut.end == "closed" and not shut.accesses and not shut.edges else None
 
 
-def slot_values(image, pc, cert, facts, *, limit=LIMIT, max_cycles=MAX_CYCLES, inputs=IO):
+# pylint: disable-next=too-many-arguments
+def slot_values(
+    image, pc, cert, facts, *, limit=LIMIT, max_cycles=MAX_CYCLES, inputs=IO, calls=None
+):
     """``(slots, pairs, how, open)``: :func:`slots` over the certificate's calls where their
     addresses per site are the certified ones (``how`` ``certificate``), else over the
-    closure's calls to the state's repeat (``closure``); the instructions left open."""
+    closure's calls to the state's repeat (``closure``); the instructions left open. `calls`
+    as :func:`classes` takes them."""
     stored = footprint(facts, image)[1]
-    got = slots(image, pc, int(cert.calls), stored, max_cycles=max_cycles)
+    if calls is None:
+        calls = C.Calls(_flat(image), pc, max_cycles=max_cycles)
+    got = slots(image, pc, int(cert.calls), stored, max_cycles=max_cycles, ran=calls)
     left = differ(got[0], facts.accesses, got[2])
     if not left:
         return (*got[:2], "certificate", got[2])
     shut = _closed(image, cert, limit, inputs)
     if shut is not None:
-        more = slots(image, pc, int(shut.calls), stored, max_cycles=max_cycles)
+        more = slots(image, pc, int(shut.calls), stored, max_cycles=max_cycles, ran=calls)
         if not differ(more[0], facts.accesses, more[2]):
             return (*more[:2], "closure", more[2])
     kept = [{q: v for q, v in d.items() if q[0] not in left} for d in got[:2]]
@@ -394,24 +440,37 @@ def scratch_set(facts):
     return frozenset(dead - live)
 
 
-def scratch(image, pc, cert, facts, volatile=(), *, max_cycles=MAX_CYCLES):
+# pylint: disable-next=too-many-arguments,too-many-locals
+def scratch(image, pc, cert, facts, volatile=(), *, max_cycles=MAX_CYCLES, calls=None):
     """``(dead, live)`` ascending: of the bytes `facts` both loads and stores (the stack page
     and `volatile` aside), those no call of `cert`'s from `image` loads before storing, and
-    those some call does."""
+    those some call does; each class's first call run once (`calls`, as :func:`classes`)."""
     loaded, stored, _ = footprint(facts, image)
     cand = loaded & stored
     for lo, hi in exclude(volatile):
         cand[lo:hi] = False
     early = np.zeros(0x10000, bool)
-    m = C.machine(_flat(image))
-    for _ in tqdm(range(int(cert.calls)), desc="scratch", unit="call", leave=False):
-        _, acc = m.run_to_rts_accesses(pc, 0, max_cycles)
-        acc = np.asarray(acc, np.int64)
-        addr = acc & 0xFFFF
-        keep = cand[addr]
-        a, first = np.unique(addr[keep], return_index=True)
-        early[a[(acc[keep][first] >> 16 & 1) == 0]] = True
+    cen, n = classes(image, pc, int(cert.calls), max_cycles, calls)
+    _, acc, counts = C.machine(_flat(image)).class_accesses(cen, pc, 0, max_cycles, n)
+    acc = acc.astype(np.int64)
+    addr = acc & 0xFFFF
+    keep = cand[addr]
+    call = np.repeat(np.arange(len(counts), dtype=np.int64), counts.astype(np.int64))[keep]
+    _, first = np.unique(call << 16 | addr[keep], return_index=True)
+    early[addr[keep][first][(acc[keep][first] >> 16 & 1) == 0]] = True
     return np.flatnonzero(cand & ~early).tolist(), np.flatnonzero(cand & early).tolist()
+
+
+def classes(image, pc, n, max_cycles=MAX_CYCLES, calls=None):
+    """``(census, classes)`` of :func:`census` over `n` calls of entry `pc` from the flat
+    `image` (`calls` a :class:`~.components.Calls` of them to run on, None for a new one);
+    raises :class:`Unproven` where a call does not return."""
+    if calls is None:
+        calls = C.Calls(_flat(image), pc, max_cycles=max_cycles)
+    cen, k = census(calls, n)
+    if cen is None:
+        raise Unproven(f"play at ${pc:04X}: a call of {n} does not return")
+    return cen, k
 
 
 def cell_sets(facts):

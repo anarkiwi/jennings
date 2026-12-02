@@ -2,6 +2,7 @@
 
 import dataclasses
 import random
+import types
 
 import numpy as np
 import pytest
@@ -490,11 +491,15 @@ def test_slots_equal_the_reference_on_random_routines(seed):
 
 
 def test_slots_equal_the_reference_through_pointers():
-    """Indexed records and a ``(zp),Y`` pointer per song, over more calls than one chunk."""
+    """Indexed records and a ``(zp),Y`` pointer per song, over more calls than one chunk, the
+    keys from each class's first call, also where the census was run on past the calls."""
     states, play, _ = _states(RECORDS, songs=(0, 1))
     for state in states:
-        got = F.slots(state, play, C.CHUNK + 9, np.zeros(0x10000, bool))
-        assert got == FR.slots(state, play, C.CHUNK + 9, np.zeros(0x10000, bool)) and got[1]
+        want = FR.slots(state, play, C.CHUNK + 9, np.zeros(0x10000, bool))
+        ran = C.Calls(state, play, max_cycles=F.MAX_CYCLES).run(C.CHUNK + 40)
+        for kw in ({}, {"ran": ran}):
+            got = F.slots(state, play, C.CHUNK + 9, np.zeros(0x10000, bool), **kw)
+            assert got == want and got[1]
 
 
 #: Play indexing page zero past its end: ``zp,X`` and ``zp,Y`` wrap within the page.
@@ -520,3 +525,35 @@ def test_slots_equal_the_reference_where_page_zero_wraps():
     assert got == FR.slots(ram, syms["play"], 300, np.zeros(0x10000, bool))
     (pairs,) = [v for (q, _, _), v in got[1].items() if q == syms["play"] + 6]
     assert (0xF0, 0x12) in pairs and max(i for _, i in pairs) == 0xFF
+
+
+#: Facts loading and storing every byte, so every byte outside the excluded ranges is a
+#: candidate for scratch.
+EVERY = F.Facts({(0, False): frozenset(range(0x10000)), (0, True): frozenset(range(0x10000))})
+
+
+@pytest.mark.parametrize("seed", range(16))
+def test_scratch_by_class_equals_scratch_call_by_call(seed):
+    """Each class's first call, restored, gives every call's dead and live bytes, on random
+    routines storing into their own operands; a census already run on past the calls asked
+    counts only the classes of those calls."""
+    ram, _ = _routine(seed)
+    calls = 12 + seed * 40
+    cand = F.footprint(EVERY, ram)[0] & F.footprint(EVERY, ram)[1]
+    cand[0x100:0x200] = False
+    want = FR.scratch(ram, 0x1000, calls, cand)
+    cert = types.SimpleNamespace(calls=calls)
+    assert F.scratch(ram, 0x1000, cert, EVERY) == want
+    ran = C.Calls(ram, 0x1000, max_cycles=F.MAX_CYCLES).run(3 * calls)
+    assert F.scratch(ram, 0x1000, cert, EVERY, calls=ran) == want
+    cen, n = F.census(ran, calls)
+    assert n == len({cen.class_of(k) for k in range(calls)})
+
+
+def test_class_replays_of_a_census_that_fails_are_unproven():
+    """A census whose calls do not return gives no classes, and the stages refuse."""
+    ram, syms = H.image("play:\n    jmp play\n")
+    ran = C.Calls(ram, syms["play"], max_cycles=1000)
+    assert F.census(ran, 4) == (None, 0)
+    with pytest.raises(F.Unproven, match="does not return"):
+        F.classes(ram, syms["play"], 4, 1000)

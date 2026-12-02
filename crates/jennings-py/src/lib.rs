@@ -1194,12 +1194,55 @@ impl Core {
         ))
     }
 
+    /// The data accesses of the first call of each of the first `classes` classes of `census`,
+    /// restored, each as `run_to_rts` whatever ends it: `(stop, accesses, counts)`, the
+    /// accesses as `run_to_rts_accesses` gives them, call after call, and uint64 per call.
+    fn class_accesses<'py>(
+        &self,
+        py: Python<'py>,
+        census: &Bound<'py, PyCensus>,
+        pc: u16,
+        acc: i64,
+        max_cycles: u64,
+        classes: usize,
+    ) -> PyResult<(&'static str, Bound<'py, PyBytes>, Bound<'py, PyBytes>)> {
+        let c = census.borrow();
+        if classes > c.0.classes() {
+            return Err(PyValueError::new_err("the census has fewer classes"));
+        }
+        let cen: &Census = &c.0;
+        let (r, log, counts) = self.drive(py, true, |cpu, bus, stop| {
+            let (mut log, mut counts, mut r) = (Vec::new(), Vec::<u64>::new(), Stop::Sp);
+            for class in 0..classes {
+                cen.restore(class, cpu, |a, v| bus.poke(a, v));
+                let mut b = Accesses::new(bus, None);
+                r = run_to_rts(cpu, &mut b, pc, acc as u8, None, max_cycles, None, || {
+                    stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed)
+                });
+                counts.push(b.log.len() as u64);
+                log.extend_from_slice(&b.log);
+                if r != Stop::Sp {
+                    break;
+                }
+            }
+            (r, log, counts)
+        })?;
+        Ok((
+            reason(r),
+            PyBytes::new(py, &le(&log)),
+            PyBytes::new(py, &le(&counts)),
+        ))
+    }
+
     /// `calls` calls of `pc` with `acc`, each as `run_to_rts` whatever ends it, each data
     /// access placed in its instruction by the per-opcode `accesses`, `indexes`, `wrap`
     /// (uint16 per opcode) and `points_x`, opcodes read from the 64 KiB `code`: `(stop, keys,
     /// pairs, open)`, ascending distinct little-endian uint64 slot keys `pc << 36 | store << 35
     /// | i << 32 | addr` and pair keys (the address replaced by `base << 16 | index`), and
-    /// the PCs whose runs of accesses no fixed count splits, ascending.
+    /// the PCs whose runs of accesses no fixed count splits, ascending. With `pairs_only` no
+    /// slot keys; with `census`, the first call of each of its first `calls` classes, restored.
+    #[pyo3(signature = (pc, acc, max_cycles, calls, code, accesses, indexes, wrap, points_x,
+        pairs_only=false, census=None))]
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
     fn slot_calls<'py>(
         &self,
@@ -1213,6 +1256,8 @@ impl Core {
         indexes: &Bound<'py, PyAny>,
         wrap: Vec<u16>,
         points_x: &Bound<'py, PyAny>,
+        pairs_only: bool,
+        census: Option<&Bound<'py, PyCensus>>,
     ) -> PyResult<(
         &'static str,
         Bound<'py, PyBytes>,
@@ -1231,20 +1276,52 @@ impl Core {
                 .map_err(|_| PyValueError::new_err("wrap has one entry per opcode"))?,
             points_x: table(points_x)?.map(|v| v != 0),
         };
-        let mut placed = Placed::default();
+        let mut placed = Placed {
+            pairs_only,
+            ..Placed::default()
+        };
+        let cen = census.map(|c| c.borrow());
+        if cen.as_ref().is_some_and(|c| calls > c.0.classes()) {
+            return Err(PyValueError::new_err("the census has fewer classes"));
+        }
+        let cen = cen.as_ref().map(|c| &c.0);
         let r = self.drive(py, true, |cpu, bus, stop| {
-            slot_calls(
-                cpu,
-                bus,
-                pc,
-                acc as u8,
-                max_cycles,
-                calls,
-                &code,
-                &t,
-                &mut placed,
-                || stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed),
-            )
+            let mut stopped =
+                || stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed);
+            let Some(cen) = cen else {
+                return slot_calls(
+                    cpu,
+                    bus,
+                    pc,
+                    acc as u8,
+                    max_cycles,
+                    calls,
+                    &code,
+                    &t,
+                    &mut placed,
+                    stopped,
+                );
+            };
+            let mut r = Stop::Sp;
+            for class in 0..calls {
+                cen.restore(class, cpu, |a, v| bus.poke(a, v));
+                r = slot_calls(
+                    cpu,
+                    bus,
+                    pc,
+                    acc as u8,
+                    max_cycles,
+                    1,
+                    &code,
+                    &t,
+                    &mut placed,
+                    &mut stopped,
+                );
+                if r != Stop::Sp {
+                    break;
+                }
+            }
+            r
         })?;
         let sorted = |set: std::collections::HashSet<u64>| {
             let mut v: Vec<u64> = set.into_iter().collect();
