@@ -356,6 +356,7 @@ pub struct Valued {
     pub seen: Seen,
     pub placed: Placed,
     pub calls: usize,
+    pairs: bool,
     code: Vec<u8>,
     slots: Slots,
     log: Vec<u64>,
@@ -363,9 +364,16 @@ pub struct Valued {
 }
 
 impl Valued {
-    /// The fetches of the cells `mask` from the 64 KiB `held`, and the pairs placed by `slots`
-    /// with opcodes read from the 64 KiB `code`.
-    pub fn new(held: Vec<u8>, mask: AddrSet, ops: Opcodes, code: Vec<u8>, slots: Slots) -> Self {
+    /// The fetches of the cells `mask` from the 64 KiB `held`, and with `pairs` the pairs
+    /// placed by `slots` with opcodes read from the 64 KiB `code`.
+    pub fn new(
+        held: Vec<u8>,
+        mask: AddrSet,
+        ops: Opcodes,
+        code: Vec<u8>,
+        slots: Slots,
+        pairs: bool,
+    ) -> Self {
         assert_eq!(code.len(), 0x10000, "code is 64 KiB");
         Valued {
             seen: Seen::new(&mask),
@@ -375,6 +383,7 @@ impl Valued {
                 ..Placed::default()
             },
             calls: 0,
+            pairs,
             code,
             slots,
             log: Vec::new(),
@@ -407,28 +416,36 @@ pub fn value_calls<B: Bus, S: FnMut() -> bool>(
             f: &mut v.fetches,
             last: None,
         };
-        let mut a = Accesses::with_bases(&mut f, None);
-        a.log = take(&mut v.log);
-        a.bases = take(&mut v.bases);
-        stop = match census.as_deref_mut() {
-            Some(c) => c.run(
+        stop = if v.pairs {
+            let mut a = Accesses::with_bases(&mut f, None);
+            a.log = take(&mut v.log);
+            a.bases = take(&mut v.bases);
+            let stop = one(
                 cpu,
                 &mut a,
                 pc,
                 acc,
                 max_cycles,
-                1,
-                None,
-                |b, x| b.peek(x),
+                census.as_deref_mut(),
                 &mut stopped,
-            ),
-            None => run_to_rts(cpu, &mut a, pc, acc, None, max_cycles, None, &mut stopped),
+            );
+            let (mut log, mut bases) = (take(&mut a.log), take(&mut a.bases));
+            v.placed.add(&log, &bases, &v.code, &v.slots);
+            log.clear();
+            bases.clear();
+            (v.log, v.bases) = (log, bases);
+            stop
+        } else {
+            one(
+                cpu,
+                &mut f,
+                pc,
+                acc,
+                max_cycles,
+                census.as_deref_mut(),
+                &mut stopped,
+            )
         };
-        let (mut log, mut bases) = (take(&mut a.log), take(&mut a.bases));
-        v.placed.add(&log, &bases, &v.code, &v.slots);
-        log.clear();
-        bases.clear();
-        (v.log, v.bases) = (log, bases);
         v.fetches.fold(&mut v.seen);
         v.calls += 1;
         if stop == Stop::Stopped || (census.is_some() && stop != Stop::Sp) {
@@ -436,6 +453,32 @@ pub fn value_calls<B: Bus, S: FnMut() -> bool>(
         }
     }
     stop
+}
+
+/// One call of `pc` with `A = acc` on `bus`, added to `census` where given.
+fn one<B: Bus>(
+    cpu: &mut Cpu,
+    bus: &mut B,
+    pc: u16,
+    acc: u8,
+    max_cycles: u64,
+    census: Option<&mut Census>,
+    stopped: &mut impl FnMut() -> bool,
+) -> Stop {
+    match census {
+        Some(c) => c.run(
+            cpu,
+            bus,
+            pc,
+            acc,
+            max_cycles,
+            1,
+            None,
+            |b, x| b.peek(x),
+            stopped,
+        ),
+        None => run_to_rts(cpu, bus, pc, acc, None, max_cycles, None, stopped),
+    }
 }
 
 #[cfg(test)]

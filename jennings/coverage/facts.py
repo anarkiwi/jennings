@@ -366,15 +366,16 @@ def _valued(state, pc, cert, acc, volatile, run, ran=None):
     `acc`, `run` the keywords of :func:`certify` the replays take, `ran` the calls' census."""
     mine = Facts(acc, _executed(pc, cert.edges))
     passes = Passes(state, pc, cert, mine, **run)
+    placed = slot_values(state, pc, cert, mine, **run, calls=ran, passes=passes)
     got, how, left = cell_values(state, pc, cert, mine, **run, passes=passes)
     dead, live = scratch(state, pc, cert, mine, volatile, max_cycles=run["max_cycles"], calls=ran)
-    placed = slot_values(state, pc, cert, mine, **run, calls=ran, passes=passes)
     return _record(got, how, left, dead, live, placed)
 
 
 class Passes:
-    """The passes the value stages of a certificate share: one :func:`valued` pass per number
-    of calls and the closure of its calls (:func:`_closed`), each run once when first asked."""
+    """The passes the value stages of a certificate share: :func:`valued` passes, one per
+    number of calls where one observes what each stage asks of it, and the closure of its
+    calls (:func:`_closed`), each run when first asked."""
 
     # pylint: disable-next=too-many-arguments
     def __init__(self, image, pc, cert, facts, *, limit=LIMIT, max_cycles=MAX_CYCLES, inputs=IO):
@@ -383,13 +384,22 @@ class Passes:
         self.run = {"limit": limit, "max_cycles": max_cycles, "inputs": inputs}
         self.got, self.shut = {}, []
 
-    def valued(self, calls):
-        """The :class:`~jennings.devices.mpu6502.Valued` of the first `calls` calls."""
-        if calls not in self.got:
-            self.got[calls] = valued(
-                self.image, self.pc, calls, self.mask, max_cycles=self.run["max_cycles"]
-            )
-        return self.got[calls]
+    def valued(self, calls, cells=True, pairs=True):
+        """A :class:`~jennings.devices.mpu6502.Valued` of the first `calls` calls with the
+        fetches of the cells (where `cells`) and the pairs (where `pairs`)."""
+        for (n, c, p), got in self.got.items():
+            if n == calls and c >= cells and p >= pairs:
+                return got
+        mask = self.mask if cells else np.zeros(0x10000, bool)
+        cycles = self.run["max_cycles"]
+        got = valued(self.image, self.pc, calls, mask, max_cycles=cycles, pairs=pairs)
+        self.got[(calls, cells, pairs)] = got
+        return got
+
+    def open_cells(self):
+        """Whether the certificate's calls leave a cell open (:func:`cell_values`)."""
+        got = self.valued(int(self.cert.calls))
+        return bool(_cells(got, self.image, self.mask, self.cert.feed)[1])
 
     def closed(self):
         """:func:`_closed` of the certificate's calls."""
@@ -528,7 +538,8 @@ def slot_values(
     shut = passes.closed()
     if shut is not None:
         n = int(shut.calls)
-        more = slots(image, pc, n, stored, max_cycles=max_cycles, ran=calls, pairs=passes.valued(n))
+        seen = passes.valued(n, cells=passes.open_cells())
+        more = slots(image, pc, n, stored, max_cycles=max_cycles, ran=calls, pairs=seen)
         if not differ(more[0], facts.accesses, more[2]):
             return (*more[:2], "closure", more[2])
     kept = [{q: v for q, v in d.items() if q[0] not in left} for d in got[:2]]
@@ -681,16 +692,19 @@ def cell_values(
     shut = passes.closed()
     if shut is None:
         return values, "certificate", open_
-    values, _ = _cells(passes.valued(int(shut.calls)), image, mask, ())
+    values, _ = _cells(passes.valued(int(shut.calls), pairs=False), image, mask, ())
     return values, "closure", []
 
 
-def valued(image, pc, calls, mask, *, max_cycles=MAX_CYCLES, ran=None):
+# pylint: disable-next=too-many-arguments
+def valued(image, pc, calls, mask, *, max_cycles=MAX_CYCLES, ran=None, pairs=True):
     """The :class:`~jennings.devices.mpu6502.Valued` of one pass over `calls` calls of entry
-    `pc` from the flat `image`: the fetches of the cells of bool `mask` and every call's pairs;
-    `ran`, a :class:`~.components.Calls` of the entry yet to run, has its census run along."""
+    `pc` from the flat `image`: the fetches of the cells of bool `mask` and, with `pairs`, every
+    call's pairs; `ran`, a :class:`~.components.Calls` of the entry yet to run, has its census
+    run along."""
     flat = _flat(image)
-    got = Valued(np.asarray(mask, np.uint8).tobytes(), flat, *FETCH_TABLES, flat, *SLOT_TABLES)
+    cells = np.asarray(mask, np.uint8).tobytes()
+    got = Valued(cells, flat, *FETCH_TABLES, flat, *SLOT_TABLES, pairs)
     plain = {"acc": 0, "max_cycles": max_cycles, "remap": None}
     if ran is None or ran.calls or ran.failed is not None or ran.kw != plain:
         m = C.machine(flat)

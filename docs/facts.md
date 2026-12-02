@@ -199,7 +199,8 @@ on a state its closure proves, the census, the fetches and the pairs of every ca
 pass over the closure's calls; on the certificate route, where `verify` has already run the
 census, the fetches and the pairs in one pass over the certified calls, and where the cells
 or the slots need the closure's calls, one closure (`certificate.closure`) shared by both and
-one pass over its calls for whichever needs them.
+one pass over its calls observing the pairs where the slots need them and the fetches where a
+cell is open (`Passes`).
 
 That observes the same calls as the separate replays, event for event:
 
@@ -323,4 +324,31 @@ seconds; the facts of all 58 inputs equal those of 0.29.0 (`facts_compare.py --w
 On the HVSC tunes one song takes most of the time, and the threads end with it. Ghouls'
 states are small and mostly Python, which holds the interpreter lock: each state takes longer
 on threads than alone, more so on 16 than on 8.
+
+### One pass
+
+Profiled on 0.29.0 (`tools/stage_times.py`, py-spy), the value stages of a closure-proven
+state replayed its calls three times after the memo: the census (for `scratch` and `slots`), the
+fetches and the pairs; on GI emomyst `big_fx` the pairs' replay was 56 % of CPU, the fetches'
+19 % and the census 10 %. `certify` with values on the module of 0.29.0 against the one pass,
+back to back in one process per input on the same native core and the same certificates
+(`facts_compare.py REF --side both`), each input in a container of its own on two CPUs of a
+shared 72-CPU host, wall seconds:
+
+| input | states | closure first: 0.29.0 s | one pass s | certificate route: 0.29.0 s | one pass s |
+|---|---|---|---|---|---|
+| Monty on the Run | 4 | 67.6 | 53.5 | refused | refused |
+| GI emomyst `big_fx` variant | 1 | 59.3 | 47.0 | 75.2 | 56.9 |
+| GI eventlog `test_fuzz[13-smc-shadow_next]` | 1 | 33.4 | 25.0 | 30.4 | 25.4 |
+| Cybernoid (Tel) | 2 | 28.1 | 24.3 | 34.0 | 23.7 |
+| Commando (Hubbard) | 4 | 28.5 | 24.1 | 13.0 | 10.1 |
+| GI commando `test_relocated[all]`, three calls (alone) | 1 each | 18.5, 17.7, 19.0 | 16.0, 14.9, 15.9 | 19.5, 12.3, 11.6 | 15.8, 9.7, 9.2 |
+| Wizball | 4 | 13.4 | 11.1 | 12.0 | 9.5 |
+| Automatas | 1 | 4.9 | 3.6 | 6.2 | 4.1 |
+| all 58 inputs | | 351.3 | 307.8 | 250.6 | 196.4 |
+
+The certificate route is every state taken by its certificate (`--memo-limit 0`); the
+certificate itself is found beforehand and not timed. The facts of all 58 inputs are equal on
+both routes, and to those of 0.29.0 with their own certificates (`--whole --against`). The
+pairs' observer is most of what is left: each data access is still logged and placed per call.
 

@@ -2274,13 +2274,16 @@ impl PyCancel {
 
 /// The observers of one pass over calls (`jennings_core::Valued`): the fetches of the cells
 /// of the 64 KiB `mask` from the 64 KiB `held`, read by `length` and `addressing` as
-/// `Core.fetch_calls` reads them, and the pairs placed as `Core.slot_calls` places them.
+/// `Core.fetch_calls` reads them, and with `pairs` the pairs placed as `Core.slot_calls`
+/// places them.
 #[pyclass(module = "jennings._core", name = "Valued")]
 pub struct PyValued(Valued);
 
 #[pymethods]
 impl PyValued {
     #[new]
+    #[pyo3(signature = (mask, held, length, addressing, code, accesses, indexes, wrap, points_x,
+        pairs=true))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         mask: &Bound<'_, PyAny>,
@@ -2292,6 +2295,7 @@ impl PyValued {
         indexes: &Bound<'_, PyAny>,
         wrap: Vec<u16>,
         points_x: &Bound<'_, PyAny>,
+        pairs: bool,
     ) -> PyResult<Self> {
         let (mask, held, code) = (octets(mask)?, octets(held)?, octets(code)?);
         if mask.len() != 0x10000 || held.len() != 0x10000 || code.len() != 0x10000 {
@@ -2310,7 +2314,7 @@ impl PyValued {
             points_x: table(points_x)?.map(|v| v != 0),
         };
         let cells = (0..=0xFFFFu16).filter(|&a| mask[a as usize] != 0).collect();
-        Ok(PyValued(Valued::new(held, cells, ops, code, t)))
+        Ok(PyValued(Valued::new(held, cells, ops, code, t, pairs)))
     }
 
     /// Calls seen so far.

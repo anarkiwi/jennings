@@ -617,7 +617,7 @@ def test_cells_and_slots_share_one_closure_and_one_pass_per_count(monkeypatch):
         return real_closure(*a, **k)
 
     def valued(image, pc, calls, *a, **k):
-        passes.append(calls)
+        passes.append((calls, k.get("pairs", True)))
         return real_valued(image, pc, calls, *a, **k)
 
     monkeypatch.setattr(V, "closure", closure)
@@ -628,7 +628,12 @@ def test_cells_and_slots_share_one_closure_and_one_pass_per_count(monkeypatch):
         F.slot_values(image, play, cert, facts, passes=shared),
     )
     assert got == alone and alone[0][1] == "closure"
-    assert len(closures) == 1 and len(passes) == len(set(passes)) == 2
+    assert len(closures) == 1 and len(passes) == 2 and passes[0] == (cert.calls, True)
+    assert passes[1][0] > cert.calls and not passes[1][1] and alone[1][2] == "certificate"
+    both = F.Passes(image, play, cert, facts)
+    cells_only, full = both.valued(9, pairs=False), both.valued(9)
+    assert both.open_cells() and full is not cells_only and both.valued(9, cells=False) is full
+    assert both.valued(9, pairs=False) is cells_only and not cells_only.pairs()[0]
     values, open_ = FR.values_separately(image, play, int(cert.calls), shared.mask, cert.feed)
     assert open_ and alone[0][0] != values
 
