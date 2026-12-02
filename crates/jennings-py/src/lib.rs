@@ -5,10 +5,11 @@
 //! for the running thread, so other threads are refused while it runs detached
 //! and only the running thread's watch callbacks may touch them.
 
-use std::cell::UnsafeCell;
+use std::cell::{RefCell, UnsafeCell};
 use std::collections::HashMap;
 use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use jennings_core::kept::{follow_all, Cycle as KeptCycle, Routine, Unit as KeptUnit};
 use jennings_core::{
@@ -30,6 +31,47 @@ const NO_IRQ: u64 = u64::MAX;
 const NTSC: (u32, u32) = (65, 263);
 
 thread_local!(static TOKEN: u8 = const { 0 });
+
+/// A flag shared by the threads that entered it ([`PyCancel`]): once raised, every drive those
+/// threads run, or start, is asked to stop.
+#[derive(Default)]
+struct Scope {
+    raised: AtomicBool,
+    running: Mutex<Vec<usize>>,
+}
+
+thread_local!(static SCOPE: RefCell<Option<Arc<Scope>>> = const { RefCell::new(None) });
+
+/// A drive's stop flag registered with this thread's [`Scope`] while it runs.
+struct Entered(Option<(Arc<Scope>, usize)>);
+
+impl Entered {
+    /// Register `stop` with this thread's scope, if any, raised at once where it is.
+    fn new(stop: &AtomicBool) -> Self {
+        let scope = SCOPE.with(|s| s.borrow().clone());
+        Entered(scope.map(|sc| {
+            let at = stop as *const AtomicBool as usize;
+            let mut running = sc.running.lock().unwrap_or_else(|e| e.into_inner());
+            running.push(at);
+            if sc.raised.load(Ordering::Acquire) {
+                stop.store(true, Ordering::Relaxed);
+            }
+            drop(running);
+            (sc, at)
+        }))
+    }
+}
+
+impl Drop for Entered {
+    fn drop(&mut self) {
+        if let Some((sc, at)) = &self.0 {
+            let mut running = sc.running.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(i) = running.iter().position(|p| p == at) {
+                running.swap_remove(i);
+            }
+        }
+    }
+}
 
 fn token() -> usize {
     TOKEN.with(|t| t as *const u8 as usize)
@@ -691,6 +733,7 @@ impl Core {
         let _c = self.owner.claim()?;
         let _m = mem.owner.claim()?;
         self.hot.stop.store(false, Ordering::Relaxed);
+        let _scope = Entered::new(&self.hot.stop);
         let me = CorePtr(self);
         let run = move || {
             let me = me;
@@ -2154,6 +2197,46 @@ impl PyDigraph {
     }
 }
 
+/// A cancellation scope for threads: each thread that `enter`s it has every drive it runs
+/// asked to stop once `cancel` is called (from any thread), until it `leave`s.
+#[pyclass(module = "jennings._core", name = "Cancel", frozen)]
+pub struct PyCancel(Arc<Scope>);
+
+#[pymethods]
+impl PyCancel {
+    #[new]
+    fn new() -> Self {
+        PyCancel(Arc::default())
+    }
+
+    /// Put this thread's drives under the scope.
+    fn enter(&self) {
+        SCOPE.with(|s| *s.borrow_mut() = Some(self.0.clone()));
+    }
+
+    /// Take this thread's drives from under any scope.
+    fn leave(&self) {
+        SCOPE.with(|s| *s.borrow_mut() = None);
+    }
+
+    /// Ask every drive of the threads under the scope to stop, now and from now on.
+    fn cancel(&self) {
+        self.0.raised.store(true, Ordering::Release);
+        let running = self.0.running.lock().unwrap_or_else(|e| e.into_inner());
+        for &at in running.iter() {
+            // SAFETY: a registered flag belongs to a core whose drive is running; the drive
+            // removes it, under this lock, before it returns.
+            unsafe { &*(at as *const AtomicBool) }.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Whether `cancel` was called.
+    #[getter]
+    fn cancelled(&self) -> bool {
+        self.0.raised.load(Ordering::Acquire)
+    }
+}
+
 /// ``periods(rows, subsets)``: per column list of ``subsets``, of the uint8 C- or
 /// Fortran-contiguous 2-D buffer ``rows`` on those columns, ``((preperiod, period), t)``: the
 /// first row equal there to an earlier one (None if none), and the first ``t`` from the
@@ -2301,6 +2384,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRemap>()?;
     m.add_class::<PyLearner>()?;
     m.add_class::<PyCensus>()?;
+    m.add_class::<PyCancel>()?;
     m.add_class::<PyInputs>()?;
     m.add_class::<PyDigraph>()?;
     m.add_function(wrap_pyfunction!(periods_of, m)?)?;

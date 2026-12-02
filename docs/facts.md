@@ -32,7 +32,8 @@ an excluded location to hold what flat RAM holds; `Dependent` (an `Unproven`) wh
 steers more than hardware writes, with each read site's verdict entry in `sites`.
 
 `certify(states, pc, volatile=(), values=False, *, limit=LIMIT, max_cycles=MAX_CYCLES,
-inputs=IO, assumed=ASSUMED, memo_limit=MEMO_LIMIT)` proves each distinct state once, by its
+inputs=IO, assumed=ASSUMED, memo_limit=MEMO_LIMIT, workers=None)` proves each distinct state
+once, on up to `workers` threads ([Parallel states](#parallel-states)), by its
 [closure](#closure) where the whole state repeats within `memo_limit` calls, else by
 `certificate` (each class of calls tainted, `TAINT`, [Once per class](#once-per-class)), and
 gives `Facts`:
@@ -164,6 +165,31 @@ of the census, must be classed as its own class again, its whole event sequence 
 restore that did not reproduce the call is a failed verdict, not a wrong taint. `taint="calls"`
 stays as the census-free cross-check, and the tests verify every certificate both ways.
 
+## Parallel states
+
+`certify` proves its distinct states on a thread pool (`each`), as many threads as the CPUs
+the process may run on (`os.sched_getaffinity`) or `workers`, and no more than the states.
+That gives the facts the states give one after another, byte for byte:
+
+- A state's proof is a function of that state and the arguments alone. Each runs on machines
+  of its own (`components.machine` copies the state), with a census, closure and certificate
+  of its own; nothing one state computes is read by another, and no stage keeps module state
+  between calls.
+- The results are assembled in the order the states are sorted in, as before, and then each
+  input state takes its own; joins (`accesses`, `edges`, `cells`, `scratch`, `slots`) are
+  unions, so neither depends on which state finished first.
+- Where a state is refused, the refusal raised is that of the first refused state in sorted
+  order, the one the states one after another would raise; states after it are not started
+  where they can still be cancelled.
+- The pools a state starts itself (`verify`'s taint of every call, the input check, the
+  segments search) keep their sizes, one part per CPU: their fork budgets are per part, so a
+  smaller pool could exhaust a budget a larger one does not, and the facts would depend on
+  the number of states run beside them.
+
+The native drives that replay calls run detached from the interpreter, so the threads of
+different states run their replays at once; the Python between them (sets, records, numpy)
+holds the interpreter lock.
+
 ## Measurements
 
 `tools/facts_compare.py` on the same native core with the module of jennings 0.28.2 (one pass
@@ -241,3 +267,26 @@ Commando's first song stay open at `MEMO_LIMIT` and take the certificate route, 
 calls first. Arkanoid is refused as before (its calls jam or run out of cycles). Every field but `certificates`
 and `proven` equals 0.28.4's on the 57 inputs certified before, and each certificate route's
 record is 0.28.4's with `how` added; Monty on the Run, refused before, is now proven.
+
+### Parallel states
+
+`certify` with values, the distinct states one after another (each `_proved` alone, then
+summed) and on threads (`each`), in one process per input on a shared 72-CPU host, wall
+seconds; the facts of all 58 inputs equal those of 0.29.0 (`facts_compare.py --whole
+--against`, each input on two CPUs), Arkanoid refused as before in the same time:
+
+| input | distinct states | CPUs | states alone, summed | on threads | largest state |
+|---|---|---|---|---|---|
+| GI Ghouls'n Ghosts, every song | 32 | 2 | 2.6 | 2.4 | 0.5 |
+| GI Ghouls'n Ghosts, every song | 32 | 8 | 2.5 | 0.9 | 0.5 |
+| GI Ghouls'n Ghosts, every song | 32 | 16 | 2.6 | 1.2 | 0.5 |
+| Ghouls'n Ghosts, first four songs | 4 | 2 | 0.4 | 0.3 | 0.3 |
+| Retro Active | 2 | 4 | 1.4 | 0.8 | 0.8 |
+| Wizball | 4 | 8 | 14.1 | 12.4 | 12.7 |
+| Commando (Hubbard) | 4 | 8 | 41.9 | 32.6 | 33.1 |
+| Monty on the Run | 4 | 8 | 69.3 | 61.6 | 62.1 |
+
+On the HVSC tunes one song takes most of the time, and the threads end with it. Ghouls'
+states are small and mostly Python, which holds the interpreter lock: each state takes longer
+on threads than alone, more so on 16 than on 8.
+
