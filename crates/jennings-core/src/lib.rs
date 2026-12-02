@@ -35,7 +35,9 @@ pub use access::{access_key, base_of, Accesses, Base, Redirect, Remap, AS_IS, ZE
 pub use bus::Bus;
 pub use census::Census;
 pub use cpu::Cpu;
-pub use facts::{fetch_calls, slot_calls, Fetches, Opcodes, Placed, Slots};
+pub use facts::{
+    fetch_calls, slot_calls, value_calls, Fetches, Opcodes, Placed, Seen, Slots, Valued,
+};
 pub use flat::{Access, FlatBus, FlatMemory, Hooks, NoHooks, RamBus};
 pub use graph::Graph;
 pub use inputs::{Change, Check, Checked, Depends};

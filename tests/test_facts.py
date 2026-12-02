@@ -11,6 +11,7 @@ import pytest
 import facts_reference as FR
 import helpers as H
 from test_memo import _soup
+from jennings.coverage import certificate as V
 from jennings.coverage import components as C
 from jennings.coverage import facts as F
 from jennings.memory import NATIVE
@@ -479,14 +480,19 @@ def test_fetches_see_a_write_of_the_return_address_from_the_second_instruction()
     assert _same(F.fetches(ram.tobytes(), 0x1FD, 2, mask, max_cycles=2000), want)
 
 
+def _stored(seed):
+    """(image, cells, stored, calls) of :func:`_routine` `seed`, some of its bytes stored."""
+    ram, mask = _routine(seed)
+    stored = np.zeros(0x10000, bool)
+    stored[np.flatnonzero(mask)[:: 3 + seed % 5]] = True
+    return ram, mask, stored, 12 + seed * 40
+
+
 @pytest.mark.parametrize("seed", range(24))
 def test_slots_equal_the_reference_on_random_routines(seed):
     """Random routines' slots, pairs and open instructions, natively placed, as the numpy
     split of each call's log gives them, some opcode stored."""
-    ram, mask = _routine(seed)
-    stored = np.zeros(0x10000, bool)
-    stored[np.flatnonzero(mask)[:: 3 + seed % 5]] = True
-    calls = 12 + seed * 40
+    ram, mask, stored, calls = _stored(seed)
     got = F.slots(ram, 0x1000, calls, stored)
     assert got == FR.slots(ram, 0x1000, calls, stored) and got[0] and got[2]
 
@@ -549,6 +555,87 @@ def test_scratch_by_class_equals_scratch_call_by_call(seed):
     assert F.scratch(ram, 0x1000, cert, EVERY, calls=ran) == want
     cen, n = F.census(ran, calls)
     assert n == len({cen.class_of(k) for k in range(calls)})
+
+
+def _census(cen):
+    """What a census holds of its calls: each call's class, each class's first call, the
+    first sightings and the columns."""
+    classes = [cen.class_of(k) for k in range(cen.calls)]
+    return classes, [cen.first(c) for c in range(cen.classes)], cen.firsts(), cen.columns()
+
+
+@pytest.mark.parametrize("seed", range(16))
+def test_one_pass_equals_the_separate_replays(seed):
+    """On random routines storing into their own operands and opcodes, one pass gives each
+    cell's values and openness, the slots and pairs, and the census, as the fetches' replay,
+    the pairs' replay and the census run alone give them, with and without a feed."""
+    ram, mask, stored, calls = _stored(seed)
+    ran = C.Calls(ram, 0x1000, max_cycles=F.MAX_CYCLES)
+    got = F.valued(ram, 0x1000, calls, mask, ran=ran)
+    alone = C.Calls(ram, 0x1000, max_cycles=F.MAX_CYCLES).run(calls)
+    assert got.calls == ran.calls == calls and _census(ran.census) == _census(alone.census)
+    feed = np.flatnonzero(mask)[::2].tolist()
+    for fed in ((), feed):
+        want = FR.values_separately(ram, 0x1000, calls, mask, fed)
+        assert F._cells(got, ram, mask, fed) == want
+    assert want[1] and any(len(v) > 1 for v in want[0].values())
+    want = FR.slots_separately(ram, 0x1000, calls, stored, ran=alone)
+    assert F.slots(ram, 0x1000, calls, stored, ran=ran, pairs=got) == want and want[0]
+
+
+def test_one_pass_runs_alone_beside_a_census_already_run():
+    """A census that has already run is not run along; the pass gives what it gives alone."""
+    ram, mask = _routine(3)
+    ran = C.Calls(ram, 0x1000, max_cycles=F.MAX_CYCLES).run(40)
+    before = _census(ran.census)
+    got = F.valued(ram, 0x1000, 90, mask, ran=ran)
+    assert _census(ran.census) == before and got.calls == 90
+    assert F._cells(got, ram, mask, ()) == FR.values_separately(ram, 0x1000, 90, mask, ())
+
+
+def test_one_pass_with_a_census_whose_call_does_not_return_is_unproven():
+    """A call that does not return ends the pass and the census run along, and the stages
+    over its classes refuse."""
+    ram, syms = H.image("play:\n    jmp play\n")
+    ran = C.Calls(ram, syms["play"], max_cycles=1000)
+    got = F.valued(ram, syms["play"], 4, np.zeros(0x10000, bool), max_cycles=1000, ran=ran)
+    assert got.calls == ran.calls == 1 and ran.failed is not None
+    with pytest.raises(F.Unproven, match="does not return"):
+        F.classes(ram, syms["play"], 4, 1000, ran)
+
+
+def test_cells_and_slots_share_one_closure_and_one_pass_per_count(monkeypatch):
+    """The value stages of a certificate run its closure once and one pass per number of
+    calls, and give what they give each on its own."""
+    image, play, cert, facts, _ = _patched()
+    alone = (F.cell_values(image, play, cert, facts), F.slot_values(image, play, cert, facts))
+    closures, passes = [], []
+    real_closure, real_valued = V.closure, F.valued
+
+    def closure(*a, **k):
+        closures.append(1)
+        return real_closure(*a, **k)
+
+    def valued(image, pc, calls, *a, **k):
+        passes.append((calls, k.get("pairs", True)))
+        return real_valued(image, pc, calls, *a, **k)
+
+    monkeypatch.setattr(V, "closure", closure)
+    monkeypatch.setattr(F, "valued", valued)
+    shared = F.Passes(image, play, cert, facts)
+    got = (
+        F.cell_values(image, play, cert, facts, passes=shared),
+        F.slot_values(image, play, cert, facts, passes=shared),
+    )
+    assert got == alone and alone[0][1] == "closure"
+    assert len(closures) == 1 and len(passes) == 2 and passes[0] == (cert.calls, True)
+    assert passes[1][0] > cert.calls and not passes[1][1] and alone[1][2] == "certificate"
+    both = F.Passes(image, play, cert, facts)
+    cells_only, full = both.valued(9, pairs=False), both.valued(9)
+    assert both.open_cells() and full is not cells_only and both.valued(9, cells=False) is full
+    assert both.valued(9, pairs=False) is cells_only and not cells_only.pairs()[0]
+    values, open_ = FR.values_separately(image, play, int(cert.calls), shared.mask, cert.feed)
+    assert open_ and alone[0][0] != values
 
 
 def test_class_replays_of_a_census_that_fails_are_unproven():

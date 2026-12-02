@@ -190,6 +190,41 @@ The native drives that replay calls run detached from the interpreter, so the th
 different states run their replays at once; the Python between them (sets, records, numpy)
 holds the interpreter lock.
 
+## One pass
+
+The value stages read the calls through three observers: the census (above), the fetches of
+cells (`cell_values`) and the pairs of indexed and indirect accesses (`slots`). `certify` runs
+them as one replay of the calls (the native core's `value_calls`, a `Valued` gathering them):
+on a state its closure proves, the census, the fetches and the pairs of every call in one
+pass over the closure's calls; on the certificate route, where `verify` has already run the
+census, the fetches and the pairs in one pass over the certified calls, and where the cells
+or the slots need the closure's calls, one closure (`certificate.closure`) shared by both and
+one pass over its calls observing the pairs where the slots need them and the fetches where a
+cell is open (`Passes`).
+
+That observes the same calls as the separate replays, event for event:
+
+- Each observer is a bus adapter that only records: the census notes each instruction and
+  access (and the old value of each write, read with `peek`), the fetches note each
+  instruction's start and each write of a cell, the access log notes each data load and store
+  and the operand and pointer bytes it reads. None changes what a read returns or a write
+  stores (no remap is given), and `peek` and `fetch` have no effect on the memory, so the
+  calls run as the plain replay runs them, and each observer sees what it saw alone.
+- The calls start from the same state in the same order, each with `A = 0` and the same
+  `max_cycles`. Where the census runs along, a call that does not return ends the pass, as it
+  ended the census before (the state is then refused); where it does not, every call runs
+  whatever ends the one before, as each replay ran them.
+- What the fetches give is used only as each cell's values and whether every fetch of it
+  formed an address or transfer, so the pass keeps per cell exactly that: the set of values it
+  held when fetched, whether it was fetched, and whether some fetch did not form an address
+  or transfer. The cell's values and openness are the same functions of the fetches as before.
+- The closure of the certified calls is a function of the state and the certificate alone,
+  so `cell_values` and `slot_values` take the same one; the pass over its calls gives each
+  what its own replay gave.
+
+`tests/facts_reference.py` keeps the separate replays (`fetches`, the pairs pass of `slots`,
+and the stages over them) as the reference the tests compare `Valued` with.
+
 ## Measurements
 
 `tools/facts_compare.py` on the same native core with the module of jennings 0.28.2 (one pass
@@ -289,4 +324,31 @@ seconds; the facts of all 58 inputs equal those of 0.29.0 (`facts_compare.py --w
 On the HVSC tunes one song takes most of the time, and the threads end with it. Ghouls'
 states are small and mostly Python, which holds the interpreter lock: each state takes longer
 on threads than alone, more so on 16 than on 8.
+
+### One pass
+
+Profiled on 0.29.0 (`tools/stage_times.py`, py-spy), the value stages of a closure-proven
+state replayed its calls three times after the memo: the census (for `scratch` and `slots`), the
+fetches and the pairs; on GI emomyst `big_fx` the pairs' replay was 56 % of CPU, the fetches'
+19 % and the census 10 %. `certify` with values on the module of 0.29.0 against the one pass,
+back to back in one process per input on the same native core and the same certificates
+(`facts_compare.py REF --side both`), each input in a container of its own on two CPUs of a
+shared 72-CPU host, wall seconds:
+
+| input | states | closure first: 0.29.0 s | one pass s | certificate route: 0.29.0 s | one pass s |
+|---|---|---|---|---|---|
+| Monty on the Run | 4 | 67.6 | 53.5 | refused | refused |
+| GI emomyst `big_fx` variant | 1 | 59.3 | 47.0 | 75.2 | 56.9 |
+| GI eventlog `test_fuzz[13-smc-shadow_next]` | 1 | 33.4 | 25.0 | 30.4 | 25.4 |
+| Cybernoid (Tel) | 2 | 28.1 | 24.3 | 34.0 | 23.7 |
+| Commando (Hubbard) | 4 | 28.5 | 24.1 | 13.0 | 10.1 |
+| GI commando `test_relocated[all]`, three calls (alone) | 1 each | 18.5, 17.7, 19.0 | 16.0, 14.9, 15.9 | 19.5, 12.3, 11.6 | 15.8, 9.7, 9.2 |
+| Wizball | 4 | 13.4 | 11.1 | 12.0 | 9.5 |
+| Automatas | 1 | 4.9 | 3.6 | 6.2 | 4.1 |
+| all 58 inputs | | 351.3 | 307.8 | 250.6 | 196.4 |
+
+The certificate route is every state taken by its certificate (`--memo-limit 0`); the
+certificate itself is found beforehand and not timed. The facts of all 58 inputs are equal on
+both routes, and to those of 0.29.0 with their own certificates (`--whole --against`). The
+pairs' observer is most of what is left: each data access is still logged and placed per call.
 

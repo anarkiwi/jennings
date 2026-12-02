@@ -1,13 +1,16 @@
 //! Replays of an entry's calls for `jennings.coverage.facts`: the bytes of chosen cells as
-//! each executed instruction fetches them ([`fetch_calls`]), and each data access placed in
-//! its instruction ([`slot_calls`]).
+//! each executed instruction fetches them ([`fetch_calls`]), each data access placed in its
+//! instruction ([`slot_calls`]), and both with a census in one pass ([`value_calls`]).
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
+use std::mem::take;
 
 use crate::access::Accesses;
 use crate::bus::Bus;
+use crate::census::Census;
 use crate::cpu::Cpu;
 use crate::run::{run_to_rts, AddrSet, Stop};
+use crate::taint::FxSet;
 
 /// Per-opcode facts the fetch replay takes: instruction length, and whether its operand
 /// bytes form an address or a control transfer.
@@ -100,6 +103,52 @@ impl Fetches {
                 self.operand.push(k);
             }
         }
+    }
+
+    /// As [`Fetches::end`], the call's fetches kept in `seen` instead.
+    fn fold(&mut self, seen: &mut Seen) {
+        for p in self.part.iter_mut() {
+            for (a, v, k) in p.drain(..) {
+                seen.add(a, v, k);
+            }
+        }
+    }
+}
+
+/// What [`Valued`] keeps of the fetches of each cell: the values it held when fetched,
+/// whether it was fetched, and whether some fetch formed no address or transfer.
+pub struct Seen {
+    index: Vec<u32>,
+    pub cells: Vec<u16>,
+    pub values: Vec<[u64; 4]>,
+    pub fetched: Vec<bool>,
+    pub other: Vec<bool>,
+}
+
+impl Seen {
+    /// Nothing seen yet of the cells `mask`.
+    pub fn new(mask: &AddrSet) -> Self {
+        let cells: Vec<u16> = (0..=0xFFFFu16).filter(|&a| mask.contains(a)).collect();
+        let mut index = vec![u32::MAX; 0x10000];
+        for (i, &a) in cells.iter().enumerate() {
+            index[a as usize] = i as u32;
+        }
+        let n = cells.len();
+        Seen {
+            index,
+            cells,
+            values: vec![[0; 4]; n],
+            fetched: vec![false; n],
+            other: vec![false; n],
+        }
+    }
+
+    #[inline(always)]
+    fn add(&mut self, a: u16, v: u8, operand: bool) {
+        let i = self.index[a as usize] as usize;
+        self.values[i][v as usize >> 6] |= 1 << (v & 63);
+        self.fetched[i] = true;
+        self.other[i] |= !operand;
     }
 }
 
@@ -220,8 +269,8 @@ pub struct Slots {
 /// with `pairs_only`, no slot keys.
 #[derive(Default)]
 pub struct Placed {
-    pub keys: HashSet<u64>,
-    pub pairs: HashSet<u64>,
+    pub keys: FxSet<u64>,
+    pub pairs: FxSet<u64>,
     pub open: BTreeSet<u16>,
     pub pairs_only: bool,
 }
@@ -241,6 +290,10 @@ impl Placed {
             let n = t.accesses[op] as usize;
             if n == 0 || (e - s) % n != 0 {
                 self.open.insert(pc);
+                s = e;
+                continue;
+            }
+            if self.pairs_only && !t.indexes[op] {
                 s = e;
                 continue;
             }
@@ -294,6 +347,138 @@ pub fn slot_calls<B: Bus, S: FnMut() -> bool>(
         }
     }
     stop
+}
+
+/// The observers of one pass over calls ([`value_calls`]): the fetches of cells kept per cell
+/// ([`Seen`]) and each call's data accesses placed for their pairs ([`Placed`], pairs only).
+pub struct Valued {
+    pub fetches: Fetches,
+    pub seen: Seen,
+    pub placed: Placed,
+    pub calls: usize,
+    pairs: bool,
+    code: Vec<u8>,
+    slots: Slots,
+    log: Vec<u64>,
+    bases: Vec<u16>,
+}
+
+impl Valued {
+    /// The fetches of the cells `mask` from the 64 KiB `held`, and with `pairs` the pairs
+    /// placed by `slots` with opcodes read from the 64 KiB `code`.
+    pub fn new(
+        held: Vec<u8>,
+        mask: AddrSet,
+        ops: Opcodes,
+        code: Vec<u8>,
+        slots: Slots,
+        pairs: bool,
+    ) -> Self {
+        assert_eq!(code.len(), 0x10000, "code is 64 KiB");
+        Valued {
+            seen: Seen::new(&mask),
+            fetches: Fetches::new(held, mask, ops),
+            placed: Placed {
+                pairs_only: true,
+                ..Placed::default()
+            },
+            calls: 0,
+            pairs,
+            code,
+            slots,
+            log: Vec::new(),
+            bases: Vec::new(),
+        }
+    }
+}
+
+/// `calls` calls of `pc` with `A = acc`, each seen at once by `v`'s observers and, where
+/// given, added to `census` ([`Census::run`]); how the last ended. With a census a call that
+/// does not return ends the pass, as it ends the census; without, each call runs whatever
+/// ended the one before, as [`fetch_calls`] and [`slot_calls`] run them.
+#[allow(clippy::too_many_arguments)]
+pub fn value_calls<B: Bus, S: FnMut() -> bool>(
+    cpu: &mut Cpu,
+    bus: &mut B,
+    pc: u16,
+    acc: u8,
+    max_cycles: u64,
+    calls: usize,
+    v: &mut Valued,
+    mut census: Option<&mut Census>,
+    mut stopped: S,
+) -> Stop {
+    let mut stop = Stop::Sp;
+    for _ in 0..calls {
+        v.fetches.begin();
+        let mut f = Fetching {
+            inner: bus,
+            f: &mut v.fetches,
+            last: None,
+        };
+        stop = if v.pairs {
+            let mut a = Accesses::with_bases(&mut f, None);
+            a.log = take(&mut v.log);
+            a.bases = take(&mut v.bases);
+            let stop = one(
+                cpu,
+                &mut a,
+                pc,
+                acc,
+                max_cycles,
+                census.as_deref_mut(),
+                &mut stopped,
+            );
+            let (mut log, mut bases) = (take(&mut a.log), take(&mut a.bases));
+            v.placed.add(&log, &bases, &v.code, &v.slots);
+            log.clear();
+            bases.clear();
+            (v.log, v.bases) = (log, bases);
+            stop
+        } else {
+            one(
+                cpu,
+                &mut f,
+                pc,
+                acc,
+                max_cycles,
+                census.as_deref_mut(),
+                &mut stopped,
+            )
+        };
+        v.fetches.fold(&mut v.seen);
+        v.calls += 1;
+        if stop == Stop::Stopped || (census.is_some() && stop != Stop::Sp) {
+            break;
+        }
+    }
+    stop
+}
+
+/// One call of `pc` with `A = acc` on `bus`, added to `census` where given.
+fn one<B: Bus>(
+    cpu: &mut Cpu,
+    bus: &mut B,
+    pc: u16,
+    acc: u8,
+    max_cycles: u64,
+    census: Option<&mut Census>,
+    stopped: &mut impl FnMut() -> bool,
+) -> Stop {
+    match census {
+        Some(c) => c.run(
+            cpu,
+            bus,
+            pc,
+            acc,
+            max_cycles,
+            1,
+            None,
+            |b, x| b.peek(x),
+            stopped,
+        ),
+        None => run_to_rts(cpu, bus, pc, acc, None, max_cycles, None, stopped),
+    }
 }
 
 #[cfg(test)]
