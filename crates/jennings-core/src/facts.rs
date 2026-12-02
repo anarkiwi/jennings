@@ -216,12 +216,14 @@ pub struct Slots {
 }
 
 /// What [`slot_calls`] gathers: slot keys `pc << 36 | store << 35 | i << 32 | addr`, pair
-/// keys with the address replaced by `base << 16 | index`, and the PCs no fixed count splits.
+/// keys with the address replaced by `base << 16 | index`, and the PCs no fixed count splits;
+/// with `pairs_only`, no slot keys.
 #[derive(Default)]
 pub struct Placed {
     pub keys: HashSet<u64>,
     pub pairs: HashSet<u64>,
     pub open: BTreeSet<u16>,
+    pub pairs_only: bool,
 }
 
 impl Placed {
@@ -246,7 +248,9 @@ impl Placed {
                 let i = (k - s) % n;
                 let addr = log[k] & 0xFFFF;
                 let key = (pc as u64) << 36 | (log[k] >> 16 & 1) << 35 | (i as u64) << 32;
-                self.keys.insert(key | addr);
+                if !self.pairs_only {
+                    self.keys.insert(key | addr);
+                }
                 if t.indexes[op] && i >= if n >= 3 { 2 } else { 0 } {
                     let (base, index) = if t.points_x[op] {
                         (log[k - i] & 0xFFFF, addr)
@@ -321,6 +325,23 @@ mod tests {
         let mut p = Placed::default();
         p.add(&log, &[0x20, 0x21], &code, &tables());
         assert!(p.keys.is_empty() && p.open.contains(&0x1000));
+    }
+
+    #[test]
+    fn pairs_only_gathers_no_slot_keys() {
+        let mut code = vec![0u8; 0x10000];
+        code[0x1000] = 0xB1;
+        let log = [
+            0x1000u64 << 17 | 0x10,
+            0x1000 << 17 | 0x11,
+            0x1000 << 17 | 0x2005,
+        ];
+        let mut p = Placed {
+            pairs_only: true,
+            ..Placed::default()
+        };
+        p.add(&log, &[0x10, 0x11, 0x2000], &code, &tables());
+        assert!(p.keys.is_empty() && p.pairs.len() == 1 && p.open.is_empty());
     }
 
     #[test]

@@ -746,11 +746,16 @@ learns per call (sites, dependences, edges, the memory written, the registers re
 written and those written) is unioned. Persistence is not per call: a register one run reads
 before writing and another writes is state, so it is taken from those unions.
 
-`verify(..., taint="classes")` taints one call per class instead: a `Census` of the calls,
-each class's first call restored (`NativeMPU.restore`) and tainted by the same plain learner.
-Without control dependence there are no implicit flows, so a second call of a class adds
-nothing ([Learning once per class](#learning-once-per-class)); this trusts the census to
-class calls exactly and to restore their entry states, which the default does not.
+`verify(..., taint="classes")` taints one call per class instead: a `Census` of the calls
+(`census=`, of exactly the certified calls, or one it runs, `taints.classes_of`), each class's first
+call restored (`NativeMPU.restore`) and tainted by the same plain learner. Without control
+dependence there are no implicit flows, so a second call of a class adds nothing
+([Learning once per class](#learning-once-per-class)). The census is checked against the
+replay: its data accesses and edges must be the replay's, and each restored first call, run
+again into a copy of the census, must fall in its own class, so a census of other calls or a
+restore that does not reproduce its call fails the verdict (`"replay"`). What remains trusted
+is the census' event-by-event class comparison, which learning trusts too; the default taints
+every call and trusts neither.
 
 **closure** is a separate, exact cross-check that does not use the taint: the calls from the
 certified state until the whole state repeats or `limit` calls ran, the state being X, Y, SP,

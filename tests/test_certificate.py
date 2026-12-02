@@ -12,6 +12,7 @@ import test_components as T
 from jennings.coverage import certificate as V
 from jennings.coverage.elf import load_elf
 from jennings.coverage import components as C
+from jennings.coverage import taints as TA
 from jennings.devices.mpu6502 import Learner, Remap
 from jennings.memory import NATIVE
 
@@ -387,9 +388,9 @@ def test_tainting_every_call_in_runs_is_tainting_them_in_one(name, monkeypatch):
     one = Learner({}, written)
     C.machine(ram).learn(one, *args, cert.calls)
     monkeypatch.setattr(C, "CHUNK", max(1, cert.calls // 5))
-    monkeypatch.setattr(V.os, "sched_getaffinity", lambda _pid: range(4))
-    got = V._taint_calls(ram, cert, written, None).learned()
-    for key, kind in V._LEARNED.items():
+    monkeypatch.setattr(TA.os, "sched_getaffinity", lambda _pid: range(4))
+    got = TA.taint_calls(ram, cert, written, None).learned()
+    for key, kind in TA.LEARNED.items():
         want = np.unique(np.frombuffer(one.learned()[key], kind))
         assert np.array_equal(np.frombuffer(got[key], kind), want), key
     persistent = np.frombuffer(one.learned()["persistent"], np.uint32)
@@ -450,7 +451,7 @@ def test_a_register_read_in_one_run_and_written_in_another_is_state(reg, reads_f
         accesses=V._census_accesses(ran, calls),
         edges=V._edges(np.unique(ran.seen("edges", calls)[0])),
     )
-    monkeypatch.setattr(V.os, "sched_getaffinity", lambda _pid: range(2))
+    monkeypatch.setattr(TA.os, "sched_getaffinity", lambda _pid: range(2))
     for taint in ("calls", "classes"):
         got = V.verify(ram, cert, taint=taint)
         assert got.failed in ("address", "control"), (taint, got)
@@ -536,3 +537,23 @@ def test_a_play_routine_closes_alike_through_the_memo_and_by_brute_force(song, m
     assert got.ok and got.calls >= cert.calls
     monkeypatch.setattr(V, "_orbit", _brute)
     assert V.closure(m, cert, 100_000) == got
+
+
+def test_classes_taint_checks_its_census_against_the_replay():
+    """A census of the certified calls is taken as given; one of other calls or of another
+    image fails the replay, and a restored first call that is no longer its class is caught."""
+    ram, _, cert = certified(T.SONG, learn=64)
+    by_call = V.verify(ram, cert)
+    assert V.verify(ram, cert, taint="classes", census=TA.classes_of(ram, cert)) == by_call
+    more = TA.classes_of(ram, dataclasses.replace(cert, period=cert.period + 1))
+    other = TA.classes_of(T.image(T.COUNTERS)[0], cert)
+    for cen in (more, other):
+        got = V.verify(ram, cert, taint="classes", census=cen)
+        assert got.failed == "replay" and "census" in got.detail
+    _, acc, edges = V._replay(ram, cert, None)
+    written = np.union1d(acc[acc >> 16 & 1 == 1] & 0xFFFF, np.arange(0x100, 0x200)).tolist()
+    cen = TA.classes_of(ram, cert)
+    assert TA.taint_classes(ram, cert, written, None, cen, (acc, edges)) is not None
+    steered = bytearray(ram)
+    steered[PLAY + 0x0B] = 3
+    assert TA.taint_classes(bytes(steered), cert, written, None, cen, (acc, edges)) is None

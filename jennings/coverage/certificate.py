@@ -8,9 +8,6 @@ first repeat of the whole state.
 
 import hashlib
 import math
-import os
-import threading
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, fields, replace
 
 import numpy as np
@@ -21,7 +18,8 @@ from jennings.coverage import components as C
 from jennings.coverage import driven as D
 from jennings.coverage import inputs as I
 from jennings.coverage import segments as S
-from jennings.devices.mpu6502 import REG, Census, Learner, periods_of
+from jennings.coverage import taints as T
+from jennings.devices.mpu6502 import REG, periods_of
 
 __all__ = [
     "Certificate",
@@ -660,86 +658,9 @@ def _driven_mismatch(cert):
     return None
 
 
-#: The element type of each array of a learner's result that is a union over its calls.
-_LEARNED = {
-    "sites": np.uint64,
-    "deps": np.uint64,
-    "edges": np.uint64,
-    "written": np.uint16,
-    "registers_read": np.uint32,
-    "registers_written": np.uint32,
-}
-
-
-class _Learned:  # pylint: disable=too-few-public-methods
-    """The union of learners' results, as one learner's over all their calls.
-
-    Each array of :data:`_LEARNED` is the union of the learners'. ``persistent`` is not a union
-    of theirs, being the registers some call reads before writing that some call, maybe
-    another learner's, writes; it holds only registers (the memory some call writes is
-    ``written``)."""
-
-    def __init__(self, parts):
-        got = {
-            k: np.unique(np.concatenate([np.frombuffer(p[k], t) for p in parts]))
-            for k, t in _LEARNED.items()
-        }
-        got["persistent"] = np.intersect1d(got["registers_read"], got["registers_written"])
-        self._got = {k: v.tobytes() for k, v in got.items()}
-
-    def learned(self):
-        """The arrays of :data:`_LEARNED` and ``persistent``, each sorted."""
-        return self._got
-
-
-def _taint_calls(state, cert, written, remap):
-    """Data-only :class:`~jennings.devices.mpu6502.Learner` results over every certified call.
-
-    The calls are cut into one run per processor, each tainted from the entry a plain replay
-    reaches it at: a call's taint starts from its own entry, so the runs share nothing."""
-    args = (cert.pc, cert.acc, cert.max_cycles)
-    jobs = max(1, min(len(os.sched_getaffinity(0)), cert.calls // C.CHUNK))
-    cuts = [cert.calls * k // jobs for k in range(jobs + 1)]
-    starts = C.starts(state, cert.pc, cuts, cert.acc, cert.max_cycles, remap)
-
-    with tqdm(
-        total=cert.calls, desc="verify", unit="call", disable=cert.calls <= C.CHUNK, mininterval=1
-    ) as progress:
-        lock = threading.Lock()
-
-        def update(n):
-            with lock:
-                progress.update(n)
-
-        def taint(k):
-            learner, m = Learner({}, written), starts[k]
-            C.drive(lambda n: m.learn(learner, *args, n, remap), cuts[k + 1] - cuts[k], "", update)
-            return learner.learned()
-
-        with ThreadPoolExecutor(jobs) as pool:
-            return _Learned(list(pool.map(taint, range(jobs))))
-
-
-def _taint_classes(state, cert, written, remap):
-    """As :func:`_taint_calls`, over the first call of each class of a census of the calls."""
-    cen, m = Census([]), C.machine(state)
-    C.drive(
-        lambda n: m.census(cen, cert.pc, cert.acc, cert.max_cycles, n, remap),
-        cert.calls,
-        "classes",
-    )
-    learner, m = Learner({}, written), C.machine(state)
-    for cls in tqdm(
-        range(cen.classes), desc="verify", unit="class", disable=cen.classes <= C.CHUNK
-    ):
-        m.restore(cen, cls)
-        m.learn(learner, cert.pc, cert.acc, cert.max_cycles, 1, remap)
-    return learner
-
-
-_TAINT = {"calls": _taint_calls, "classes": _taint_classes}
+_TAINT = T.TAINT
 #: The taints :func:`verify` takes.
-TAINTS = tuple(_TAINT)
+TAINTS = T.TAINTS
 
 
 def _outside(got, cert, written):
@@ -887,7 +808,9 @@ def _verify_segments(state, cert, remap):
 
 
 # pylint: disable-next=too-many-arguments,too-many-locals
-def verify(state, certificate, *, remap=None, remap_id=None, taint="calls", inputs=None):
+def verify(
+    state, certificate, *, remap=None, remap_id=None, taint="calls", inputs=None, census=None
+):
     """The :class:`Verdict` on ``certificate`` for ``state``, by replay of its calls.
 
     Checked in the order :attr:`Verdict.failed` lists; the taint is by data alone, of every
@@ -897,8 +820,10 @@ def verify(state, certificate, *, remap=None, remap_id=None, taint="calls", inpu
     Args:
         remap, remap_id: the remap certified under and its :func:`remap_digest`, if any.
         taint: ``"calls"`` taints every call, ``"classes"`` the first call of each class of a
-            census of them.
+            census of them, checked against the replay (``docs/coverage.md``).
         inputs: the certificate's ``inputs``, None to take them from it.
+        census: for ``"classes"``, a census of exactly the certified calls (:func:`classes_of`)
+            to take, None to run one.
     """
     cert = certificate
     why = _mismatch(state, cert, _remap_id(remap, remap_id), inputs)
@@ -920,7 +845,14 @@ def verify(state, certificate, *, remap=None, remap_id=None, taint="calls", inpu
         return Verdict(False, *lacking, **found)
     stores = acc[acc >> 16 & 1 == 1] & 0xFFFF
     written = np.union1d(stores, np.arange(C.STACK.start, C.STACK.stop))
-    got = _TAINT[taint](state, cert, written.tolist(), remap).learned()
+    if taint == "classes":
+        got = T.taint_classes(state, cert, written.tolist(), remap, census, (acc, edges))
+        if got is None:
+            how = "the census classes are not the calls replayed"
+            return Verdict(False, "replay", how, **found)
+    else:
+        got = _TAINT[taint](state, cert, written.tolist(), remap)
+    got = got.learned()
     wrote = np.frombuffer(got["written"], np.uint16).astype(np.int64)
     if np.setdiff1d(wrote, written).size or not np.array_equal(
         np.frombuffer(got["edges"], np.uint64).astype(np.int64), edges

@@ -32,8 +32,8 @@ an excluded location to hold what flat RAM holds; `Dependent` (an `Unproven`) wh
 steers more than hardware writes, with each read site's verdict entry in `sites`.
 
 `certify(states, pc, volatile=(), values=False, *, limit=LIMIT, max_cycles=MAX_CYCLES,
-inputs=IO, assumed=ASSUMED)` certifies each distinct state once, every call tainted
-(`TAINT`), and gives `Facts`:
+inputs=IO, assumed=ASSUMED)` certifies each distinct state once, each class of calls tainted
+(`TAINT`, [Once per class](#once-per-class)), and gives `Facts`:
 
 | field | |
 |---|---|
@@ -97,6 +97,44 @@ an instruction neither joins is open. Records hold `slots` (`{"pc:store:i": addr
 the joined and per-state sets, an instruction any state leaves open left out of all. `i` is
 stable per `(pc, store)` across states and replays.
 
+## Once per class
+
+`certify` runs one census of each state's certified calls (`components.Calls`, `A = 0`, the
+certificate's `max_cycles`) and hands it to `verify`, `scratch` and `slots`; where the closure's
+calls are needed, the same census runs on to them (`census(calls, n)` gives the classes the
+first `n` calls make, numbered in order of first call). Those stages then run each class's
+first call once, restored (`NativeMPU.restore`), instead of every call:
+
+- A census class is an exact event sequence: a call's instructions and opcodes in order, each
+  followed by the kind (load, store, stack, read, write) and location of every access it
+  makes. Calls are hashed and equal hashes compared event by event, so two calls of a class
+  have equal sequences, not merely equal hashes.
+- The native access log `scratch` and `slots` read (`run_to_rts_accesses`, `slot_calls`) is the
+  subsequence of the data loads and stores, each with its instruction's PC and address, in
+  order: every such access is a `LOAD` or `STORE` event of the census with the same PC and
+  address.
+- `scratch` reads, per byte, whether a call's first access to it is a load: a function of that
+  subsequence. A slot key is the access's PC, store bit, place `i` and address, `i` counting
+  the accesses of a run of one instruction by the count its opcode logs; the opcode is read
+  from the state's image, not from the call, so a key is a function of the subsequence too, as
+  is the set of instructions no count splits.
+- So every call of a class contributes what its first call contributes, and the union over
+  the calls is the union over each class's first call. The restored entry is that call's own:
+  registers as the census saw them and every byte any earlier call modified as it was then.
+
+`pairs` are not a function of the class: a `(zp),Y` base is the pointer's value, an indexed
+base an operand byte a store may change, neither an event. They are still gathered from every
+call (`slot_calls(..., pairs_only=True)`), and the instructions no count splits with them.
+`fetches` (cell values) read values too and stay per call.
+
+`verify` taints per class (`TAINT` `"classes"`): data-only taint carries nothing from call to
+call, so two calls of a class are tainted alike ([coverage.md](coverage.md#certificates-and-their-verification)).
+Its trust in the census is checked against its own replay: the census' data accesses and edges
+must be those the replay (`NativeMPU.orbit`) finds, and each restored first call, run into a copy
+of the census, must be classed as its own class again, its whole event sequence compared, so a
+restore that did not reproduce the call is a failed verdict, not a wrong taint. `taint="calls"`
+stays as the census-free cross-check, and the tests verify every certificate both ways.
+
 ## Measurements
 
 `tools/facts_compare.py` on the same native core with the module of jennings 0.28.2 (one pass
@@ -129,3 +167,22 @@ each input run in a container of its own on two CPUs.
 
 Monty on the Run is refused, with no cover point within the limit: its time is that search, on
 every side.
+
+### Once per class
+
+`certify` with values on 0.28.3 and with the class stages, each input in a container of its own
+on two CPUs of a shared 72-CPU host, wall seconds of the stage functions (`stage_times.py` of
+the performance review; inclusive; `certificate` holds `verify`):
+
+| input | total | `verify` | `scratch` | `slots` | `cell_values` |
+|---|---|---|---|---|---|
+| Holding Her | 1.7 → 1.2 | 0.3 → 0.2 | 0.5 → 0.0 | 0.2 → 0.2 | 0.2 → 0.2 |
+| Automatas | 20.8 → 15.8 | 3.1 → 2.6 | 5.9 → 0.6 | 1.4 → 1.6 | 3.7 → 3.7 |
+| Commando (Hubbard) | 77.0 → 26.6 | 20.7 → 3.4 | 33.9 → 0.2 | 9.5 → 7.7 | 3.4 → 3.4 |
+| GI commando `test_relocated[all]` | 69.5 → 24.9 | 15.9 → 3.2 | 32.2 → 0.2 | 9.2 → 7.4 | 3.3 → 3.3 |
+| GI eventlog `test_fuzz[13-smc-shadow_next]` | 83.8 → 42.7 | 22.9 → 3.5 | 23.5 → 0.0 | 8.1 → 6.7 | 21.4 → 22.1 |
+| GI emomyst `big_fx` variant | 269.0 → 112.2 | 73.2 → 11.0 | 93.3 → 0.1 | 36.1 → 28.6 | 36.7 → 36.9 |
+
+The shared census costs 0.0 to 6.8 s of that. `tools/facts_compare.py` gave facts equal to
+those of 0.28.4 on all 58 inputs (`--against`), and `tools/verify_compare.py` equal verdicts under
+both taints for every one of the 103 certificates they make (the rest refused before verifying).

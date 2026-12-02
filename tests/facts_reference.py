@@ -20,6 +20,22 @@ from jennings.coverage.facts import (
 )
 
 
+def scratch(image, pc, calls, cand, *, max_cycles=MAX_CYCLES):
+    """``(dead, live)`` of the bytes of bool [65536] `cand` over `calls` calls of entry `pc`
+    from the flat `image`, call by call: never loaded before a store in a call, and loaded
+    first in some call."""
+    early = np.zeros(0x10000, bool)
+    m = C.machine(_flat(image))
+    for _ in range(calls):
+        _, acc = m.run_to_rts_accesses(pc, 0, max_cycles)
+        acc = np.asarray(acc, np.int64)
+        addr = acc & 0xFFFF
+        keep = cand[addr]
+        a, first = np.unique(addr[keep], return_index=True)
+        early[a[(acc[keep][first] >> 16 & 1) == 0]] = True
+    return np.flatnonzero(cand & ~early).tolist(), np.flatnonzero(cand & early).tolist()
+
+
 def slots(image, pc, calls, stored, *, max_cycles=MAX_CYCLES):
     """``(slots, pairs, open)`` over `calls` calls of entry `pc` from the flat `image`:
     ``{(pc, store, i): addresses}`` by each access's place in its instruction,
