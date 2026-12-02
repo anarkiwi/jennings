@@ -21,13 +21,14 @@ if NATIVE:
         REG,
         Census,
         Core,
+        Digraph,
         Inputs,
         Learner,
         Remap,
         periods_of,
     )
 else:  # pragma: no cover - sdist install without the native core
-    Census = Core = Inputs = Learner = Remap = periods_of = None
+    Census = Core = Digraph = Inputs = Learner = Remap = periods_of = None
     REG = 0x10000
     CONST = 0x20000
     BASE = REG + 15
@@ -40,6 +41,7 @@ __all__ = [
     "Remap",
     "Learner",
     "Census",
+    "Digraph",
     "Inputs",
     "periods_of",
     "REG",

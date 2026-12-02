@@ -14,8 +14,8 @@ use jennings_core::kept::{follow_all, Cycle as KeptCycle, Routine, Unit as KeptU
 use jennings_core::{
     cells_digest, cut_calls_given, fetch_calls, memo_orbit, memo_orbit_fibre, orbit, periods,
     run_to_rts, run_until, slot_calls, trajectory, Access, Accesses, AddrSet, Bus, Census, Change,
-    Check, Cpu, End, Fetches, FlatBus, FlatMemory, Given, Grain, Hooks, Learn, Opcodes, Periodic,
-    Placed, RamBus, Remap, Segment, Slots, Stop, Trace, Until, BASE, CONST, MAX_FORKS,
+    Check, Cpu, End, Fetches, FlatBus, FlatMemory, Given, Grain, Graph, Hooks, Learn, Opcodes,
+    Periodic, Placed, RamBus, Remap, Segment, Slots, Stop, Trace, Until, BASE, CONST, MAX_FORKS,
     MAX_SEGMENTS, REG,
 };
 use pyo3::buffer::PyBuffer;
@@ -2091,6 +2091,69 @@ impl PyCensus {
     }
 }
 
+/// ``Digraph(n, src, dst)``: the graph of the edges ``src[i] -> dst[i]`` over nodes
+/// ``0..n``, condensed to its strongly connected components, numbered sinks first.
+#[pyclass(module = "jennings._core", name = "Digraph", frozen)]
+pub struct PyDigraph(Graph);
+
+#[pymethods]
+impl PyDigraph {
+    #[new]
+    fn new(py: Python<'_>, n: usize, src: Vec<u32>, dst: Vec<u32>) -> PyResult<Self> {
+        if src.len() != dst.len() {
+            return Err(PyValueError::new_err("src and dst differ in length"));
+        }
+        if src.iter().chain(&dst).any(|&v| v as usize >= n) {
+            return Err(PyValueError::new_err("a node is out of range"));
+        }
+        let edges: Vec<(u32, u32)> = src.into_iter().zip(dst).collect();
+        Ok(PyDigraph(py.detach(|| Graph::new(n, &edges))))
+    }
+
+    fn __len__(&self) -> usize {
+        self.0.len()
+    }
+
+    /// The component of each node.
+    fn components(&self) -> Vec<u32> {
+        self.0.components().to_vec()
+    }
+
+    /// The nodes of each component, ascending.
+    fn members(&self) -> Vec<Vec<u32>> {
+        (0..self.0.len())
+            .map(|c| self.0.members(c).to_vec())
+            .collect()
+    }
+
+    /// The components with an edge into component ``c``, ascending.
+    fn predecessors(&self, c: usize) -> PyResult<Vec<u32>> {
+        match c < self.0.len() {
+            true => Ok(self.0.predecessors(c).to_vec()),
+            false => Err(PyValueError::new_err("no such component")),
+        }
+    }
+
+    /// The components no edge leaves, ascending.
+    fn sinks(&self) -> Vec<u32> {
+        self.0.sinks()
+    }
+
+    /// Per list of components in ``seeds``, the nodes of those components and of their
+    /// ancestors, ascending.
+    fn closed(&self, py: Python<'_>, seeds: Vec<Vec<u32>>) -> PyResult<Vec<Vec<u32>>> {
+        if seeds.iter().flatten().any(|&c| c as usize >= self.0.len()) {
+            return Err(PyValueError::new_err("no such component"));
+        }
+        Ok(py.detach(|| seeds.iter().map(|s| self.0.closed(s)).collect()))
+    }
+
+    /// The edges on the longest path between components, 0 without components.
+    fn longest(&self) -> usize {
+        self.0.longest()
+    }
+}
+
 /// ``periods(rows, subsets)``: per column list of ``subsets``, of the uint8 C- or
 /// Fortran-contiguous 2-D buffer ``rows`` on those columns, ``((preperiod, period), t)``: the
 /// first row equal there to an earlier one (None if none), and the first ``t`` from the
@@ -2239,6 +2302,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyLearner>()?;
     m.add_class::<PyCensus>()?;
     m.add_class::<PyInputs>()?;
+    m.add_class::<PyDigraph>()?;
     m.add_function(wrap_pyfunction!(periods_of, m)?)?;
     m.add_function(wrap_pyfunction!(follow_units, m)?)?;
     m.add("REG", REG)?;

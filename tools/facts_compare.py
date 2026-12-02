@@ -1,13 +1,14 @@
 """Compare jennings.coverage.facts.certify with a reference copy of its module, per input.
 
     python tools/facts_compare.py REF.py INPUT.pkl... [--also REF2.py]... [--jobs N] [--side S]
-        [--dump DIR] [--against DIR] [--timeout S] [--whole]
+        [--dump DIR] [--against DIR] [--timeout S] [--whole] [--memo-limit N]
 
 Each input pickles one call's ``{"states", "pc", "volatile", "values", "kwargs"}``; each
 state's certificate is found once and given to every side, so they differ only after it.
 ``--dump`` saves the new side's facts per input and ``--against`` compares them with facts
 another build saved, so two installs (certificates included) are compared whole; ``--whole``
-times the new side's ``certify`` with its own certificates, none found beforehand.
+times the new side's ``certify`` with its own certificates, none found beforehand;
+``--memo-limit 0`` takes every state by the certificate route.
 """
 
 import argparse
@@ -112,18 +113,20 @@ def _expire(*_):
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-def compare(ref, path, side="both", also=(), dump=None, against=None, timeout=None, whole=False):
+def compare(
+    ref, path, side="both", also=(), dump=None, against=None, timeout=None, whole=False, memo=None
+):
     """The record of input `path`: its seconds per side run and, with both, whether the facts
     are equal; each of `also`, references beside `ref`, as ``also_<stem>_s`` and
     ``also_<stem>_equal``; ``against_equal`` and ``against_differ`` its new facts against those
     saved in `against`, after saving them in `dump`. Past `timeout` seconds, ``expired``. With
-    `whole`, the new side alone, its certificates its own."""
+    `whole`, the new side alone, its certificates its own; `memo` the ``memo_limit`` if given."""
     rec = {"input": str(path)}
     if timeout:
         signal.signal(signal.SIGALRM, _expire)
         signal.alarm(int(timeout))
     try:
-        _compare(rec, ref, path, side, also, dump, against, whole)
+        _compare(rec, ref, path, side, also, dump, against, whole, memo)
     except Expired:
         rec["expired"] = timeout
     finally:
@@ -133,9 +136,11 @@ def compare(ref, path, side="both", also=(), dump=None, against=None, timeout=No
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-def _compare(rec, ref, path, side, also, dump, against, whole=False):
+def _compare(rec, ref, path, side, also, dump, against, whole=False, memo=None):
     """Fill `rec` as :func:`compare` describes."""
     doc = pickle.loads(Path(path).read_bytes())
+    if memo is not None:
+        doc["kwargs"] = {**doc["kwargs"], "memo_limit": memo}
     rec.update(states=len(doc["states"]), values=bool(doc["values"]))
     if whole:
         side, also, t = "new", (), time.perf_counter()
@@ -190,12 +195,13 @@ def main(argv=None):
     ap.add_argument("--against", help="a folder of facts saved by --dump to compare with")
     ap.add_argument("--timeout", type=float, help="seconds an input may take")
     ap.add_argument("--whole", action="store_true", help="time certify with its own certificates")
+    ap.add_argument("--memo-limit", type=int, help="the memo_limit every input is certified with")
     args = ap.parse_args(argv)
     for name in THREADS:
         os.environ.setdefault(name, "2")
     bad = 0
     with ProcessPoolExecutor(args.jobs) as pool:
-        more = (args.dump, args.against, args.timeout, args.whole)
+        more = (args.dump, args.against, args.timeout, args.whole, args.memo_limit)
         todo = [pool.submit(compare, args.ref, p, args.side, args.also, *more) for p in args.inputs]
         for fut in tqdm(as_completed(todo), total=len(todo), desc="inputs", unit="input"):
             rec = fut.result()

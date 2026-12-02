@@ -95,3 +95,15 @@ def test_whole_runs_time_certify_with_its_own_certificates(tmp_path, capsys):
     assert sum(r.get("against_equal", False) for r in recs) == 2
     refusal = pickle.loads(facts_compare.saved(paths[1], dump).read_bytes())
     assert refusal.startswith("Dependent")
+
+
+def test_a_memo_limit_of_0_takes_every_state_by_its_certificate(tmp_path, capsys):
+    """With ``--memo-limit 0`` the facts are the same but proven by a certificate."""
+    path = str(_saved(tmp_path, PATCHER, "patcher"))
+    dump = tmp_path / "dump"
+    assert facts_compare.main([F.__file__, path, "--whole", "--dump", str(dump)]) == 0
+    capsys.readouterr()
+    args = [F.__file__, path, "--whole", "--memo-limit", "0", "--against", str(dump)]
+    assert facts_compare.main(args) == 1
+    rec = json.loads(capsys.readouterr().out)
+    assert rec["against_differ"] and set(rec["against_differ"]) <= {"certificates", "proven"}

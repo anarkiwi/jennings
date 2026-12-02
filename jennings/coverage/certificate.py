@@ -367,15 +367,15 @@ def _open(comps, ran):
     """:class:`Open` of ``comps`` on the entries ``ran`` recorded."""
     rows = np.ascontiguousarray(ran.rows(None, comps.persistent))
     col = {c: i for i, c in enumerate(comps.persistent)}
-    cond, closed, _g = C.condensed(comps.deps, comps.feed)
-    nodes = list(cond)
-    sets = [closed[n] for n in nodes]
+    g = C.Graph(comps.deps, comps.feed)
+    nodes = range(len(g))
+    sets = g.closed(nodes)
     got = periods_of(rows, [sorted(col[c] for c in s) for s in sets]) if sets else ()
     first = {n: p for n, (p, _t) in zip(nodes, got)}
     unrepeated = [
-        tuple(sorted(cond.nodes[n]["members"]))
+        g.members[n]
         for n in nodes
-        if first[n] is None and all(first[p] is not None for p in cond.predecessors(n))
+        if first[n] is None and all(first[p] is not None for p in g.predecessors(n))
     ]
     period = math.lcm(*(p[1] for p in first.values() if p is not None))
     return Open(len(rows), tuple(sorted(comps.feed)), tuple(sorted(unrepeated)), period)

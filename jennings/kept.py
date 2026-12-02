@@ -8,7 +8,6 @@ is followed by its transitions through the kept cells' cycle until it repeats (`
 import importlib
 from dataclasses import dataclass, field
 
-import networkx as nx
 import numpy as np
 
 from jennings.devices.mpu6502 import REG
@@ -40,8 +39,8 @@ def units(comps):
     the longest chain of groups among the fed cells."""
     fed = set(comps.feed)
     C = importlib.import_module("jennings.coverage.components")
-    cond = C.condensed(comps.deps, fed)[0]
-    sinks = [set(cond.nodes[n]["members"]) for n in cond if cond.out_degree(n) == 0]
+    g = C.Graph(comps.deps, fed)
+    sinks = [set(g.members[n]) for n in g.sinks()]
     sinks.sort(key=C.closure_order)
     sites = [set(v) & fed for (_pc, kind), v in comps.sites.items() if kind != "v"]
     joined = []
@@ -58,7 +57,7 @@ def units(comps):
         parents = set().union(*(comps.deps.get(c, ()) for c in u)) & set(kept)
         shared = set().union(*(site for site in sites if site & u)) & set(kept)
         found.append(Unit(sorted(u), sorted(parents | shared)))
-    return kept, found, nx.dag_longest_path_length(cond) + 1 if fed else 0
+    return kept, found, g.depth() + 1 if fed else 0
 
 
 class Machine:
