@@ -46,15 +46,21 @@ def engine_run(engine, mpu, play, limit):
     return memo.orbit(mpu, play, 0, MAX_CYCLES, limit, **cells)
 
 
-def run(conn, job):
-    """A contained run of ``job`` (path, engine, limit, GiB, states spec), sent on ``conn``."""
-    path, engine, limit, memory, spec = job
+def prelude(path, memory, spec):
+    """``(play, states)`` of the PSID at ``path`` by ``spec``, in a contained process held to
+    ``memory`` GiB, with no core dumps and stderr discarded."""
     os.dup2(os.open(os.devnull, os.O_WRONLY), 2)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_AS, (memory << 30, memory << 30))
+    return states_of(spec, pathlib.Path(path).read_bytes())
+
+
+def run(conn, job):
+    """A contained run of ``job`` (path, engine, limit, GiB, states spec), sent on ``conn``."""
+    path, engine, limit, memory, spec = job
     from jennings.coverage import components  # pylint: disable=import-outside-toplevel
 
-    play, states = states_of(spec, pathlib.Path(path).read_bytes())
+    play, states = prelude(path, memory, spec)
     conn.send({"stage": "state", "play": play, "songs": len(states)})
     start = time.time()
     end, calls, acc, edges, stats = engine_run(engine, components.machine(states[0]), play, limit)
@@ -150,8 +156,9 @@ def sample(index, n, seed):
     return [pool[i] for i in sorted(picked.tolist())]
 
 
-def survey(opts):
-    """Run the sample into ``opts.out``, resuming it."""
+def survey(opts, work=None):
+    """Run the sample into ``opts.out``, resuming it: a record per path by ``work(path, opts,
+    ctx)``, :func:`tune` by default."""
     paths = sample(opts.index, opts.n, opts.seed)
     if opts.only:
         only = {line.strip() for line in opts.only.read_text().splitlines() if line.strip()}
@@ -163,7 +170,7 @@ def survey(opts):
     print(f"{len(paths)} sampled, {len(todo)} to run", flush=True)
     ctx = multiprocessing.get_context("forkserver")
     with ThreadPoolExecutor(opts.jobs) as ex, open(opts.out, "a", encoding="utf-8") as f:
-        futures = [ex.submit(tune, opts.hvsc / q, opts, ctx) for q in todo]
+        futures = [ex.submit(work or tune, opts.hvsc / q, opts, ctx) for q in todo]
         for fut in tqdm(as_completed(futures), total=len(futures), mininterval=30):
             f.write(json.dumps(fut.result()) + "\n")
             f.flush()
@@ -301,19 +308,29 @@ def limits_parser(wall):
     return limits
 
 
+def load(path):
+    """The records of the JSON lines file ``path``."""
+    return [json.loads(line) for line in pathlib.Path(path).read_text().splitlines()]
+
+
+def sample_args(parser):
+    """``parser`` given the arguments of a run over a sample of HVSC."""
+    parser.add_argument("hvsc", type=pathlib.Path)
+    parser.add_argument("index", type=pathlib.Path)
+    parser.add_argument("out", type=pathlib.Path)
+    parser.add_argument("--n", type=int, default=500)
+    parser.add_argument("--seed", type=int, default=20261129)
+    parser.add_argument("--jobs", type=int, default=12)
+    parser.add_argument("--only", type=pathlib.Path, help="a file of the sampled paths to run")
+    return parser
+
+
 def main(argv=None):
     """Command line entry."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="command", required=True)
     limits = limits_parser(300)
-    r = sub.add_parser("run", parents=[limits])
-    r.add_argument("hvsc", type=pathlib.Path)
-    r.add_argument("index", type=pathlib.Path)
-    r.add_argument("out", type=pathlib.Path)
-    r.add_argument("--n", type=int, default=500)
-    r.add_argument("--seed", type=int, default=20261129)
-    r.add_argument("--jobs", type=int, default=12)
-    r.add_argument("--only", type=pathlib.Path, help="a file of the sampled paths to run")
+    sample_args(sub.add_parser("run", parents=[limits]))
     o = sub.add_parser("named", parents=[limits])
     o.add_argument("out", type=pathlib.Path)
     o.add_argument("paths", type=pathlib.Path, nargs="+")
@@ -333,11 +350,9 @@ def main(argv=None):
     elif opts.command == "reference":
         reference(opts)
     elif opts.command == "compare":
-        load = lambda f: [json.loads(line) for line in f.read_text().splitlines()]
         print("\n".join(compare_runs(load(opts.a), load(opts.b))))
     else:
-        rows = [json.loads(line) for line in opts.out.read_text().splitlines()]
-        print("\n".join(tally(rows)))
+        print("\n".join(tally(load(opts.out))))
     return 0
 
 
