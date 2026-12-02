@@ -190,6 +190,40 @@ The native drives that replay calls run detached from the interpreter, so the th
 different states run their replays at once; the Python between them (sets, records, numpy)
 holds the interpreter lock.
 
+## One pass
+
+The value stages read the calls through three observers: the census (above), the fetches of
+cells (`cell_values`) and the pairs of indexed and indirect accesses (`slots`). `certify` runs
+them as one replay of the calls (the native core's `value_calls`, a `Valued` gathering them):
+on a state its closure proves, the census, the fetches and the pairs of every call in one
+pass over the closure's calls; on the certificate route, where `verify` has already run the
+census, the fetches and the pairs in one pass over the certified calls, and where the cells
+or the slots need the closure's calls, one closure (`certificate.closure`) shared by both and
+one pass over its calls for whichever needs them.
+
+That observes the same calls as the separate replays, event for event:
+
+- Each observer is a bus adapter that only records: the census notes each instruction and
+  access (and the old value of each write, read with `peek`), the fetches note each
+  instruction's start and each write of a cell, the access log notes each data load and store
+  and the operand and pointer bytes it reads. None changes what a read returns or a write
+  stores (no remap is given), and `peek` and `fetch` have no effect on the memory, so the
+  calls run as the plain replay runs them, and each observer sees what it saw alone.
+- The calls start from the same state in the same order, each with `A = 0` and the same
+  `max_cycles`. Where the census runs along, a call that does not return ends the pass, as it
+  ended the census before (the state is then refused); where it does not, every call runs
+  whatever ends the one before, as each replay ran them.
+- What the fetches give is used only as each cell's values and whether every fetch of it
+  formed an address or transfer, so the pass keeps per cell exactly that: the set of values it
+  held when fetched, whether it was fetched, and whether some fetch did not form an address
+  or transfer. The cell's values and openness are the same functions of the fetches as before.
+- The closure of the certified calls is a function of the state and the certificate alone,
+  so `cell_values` and `slot_values` take the same one; the pass over its calls gives each
+  what its own replay gave.
+
+`tests/facts_reference.py` keeps the separate replays (`fetches`, the pairs pass of `slots`,
+and the stages over them) as the reference the tests compare `Valued` with.
+
 ## Measurements
 
 `tools/facts_compare.py` on the same native core with the module of jennings 0.28.2 (one pass

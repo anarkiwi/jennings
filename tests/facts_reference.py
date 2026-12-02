@@ -1,10 +1,12 @@
 """Test-only references for jennings.coverage.facts' native replays: the numpy path that
-batched calls' fetches and split each call's access log, and the per-call loop before it."""
+batched calls' fetches and split each call's access log, the per-call loop before it, and
+the separate native replays the one pass (``facts.valued``) replaced."""
 
 import numpy as np
 from tqdm import tqdm
 
 from jennings.coverage import components as C
+from jennings.coverage import facts as F
 from jennings.coverage.facts import (
     ADDRESSING,
     INDEXES,
@@ -228,3 +230,50 @@ def fetches_per_call(image, pc, calls, mask, max_cycles=MAX_CYCLES):
         trace = m.run_to_rts_traced(pc, 0, max_cycles)
         call_per_write(np.asarray(trace.pc, np.int64), base, held, mask, writes, out)
     return tuple(np.concatenate(x) if x else np.zeros(0, np.int64) for x in out)
+
+
+def values_separately(image, pc, calls, mask, feed, max_cycles=MAX_CYCLES):
+    """``(values, open)`` of the cells of bool `mask` over `calls` calls from the fetches'
+    own replay (``facts.fetches``): each cell's values and those a certificate of `feed` leaves
+    unbounded."""
+    a, v, operand = F.fetches(image, pc, calls, mask, max_cycles=max_cycles)
+    start = np.frombuffer(_flat(image), np.uint8)
+    fed = {f for f in feed if f < 0x10000}
+    values, open_ = {}, []
+    for addr in np.flatnonzero(mask).tolist():
+        sel = a == addr
+        values[addr] = sorted({int(start[addr]), *v[sel].tolist()})
+        if addr not in fed and not (sel.any() and operand[sel].all()):
+            open_.append(addr)
+    return values, open_
+
+
+class Pairs:
+    """The pairs of `calls` calls from a replay of their own (``slot_calls`` with
+    ``pairs_only``, chunk by chunk), answering ``pairs()`` as ``facts.valued`` does."""
+
+    def __init__(self, image, pc, calls, max_cycles=MAX_CYCLES):
+        flat, self.keys, self.open = _flat(image), [], set()
+        m = C.machine(flat)
+
+        def run(n):
+            stop, _, b, wrong = m.slot_calls(
+                pc, 0, max_cycles, n, flat, *F.SLOT_TABLES, pairs_only=True
+            )
+            self.keys.append(np.frombuffer(b, np.uint64))
+            self.open.update(wrong)
+            return stop
+
+        F._replayed(run, calls, "slots")  # pylint: disable=protected-access
+
+    def pairs(self):
+        """``(pairs, open)``: ascending distinct uint64 pair keys and the open PCs."""
+        keys = np.unique(np.concatenate(self.keys)) if self.keys else np.zeros(0, np.uint64)
+        return keys.astype(np.uint64).tobytes(), sorted(self.open)
+
+
+# pylint: disable-next=too-many-arguments
+def slots_separately(image, pc, calls, stored, *, max_cycles=MAX_CYCLES, ran=None):
+    """``facts.slots`` with the pairs from :class:`Pairs`, their own replay."""
+    pairs = Pairs(image, pc, calls, max_cycles)
+    return F.slots(image, pc, calls, stored, max_cycles=max_cycles, ran=ran, pairs=pairs)

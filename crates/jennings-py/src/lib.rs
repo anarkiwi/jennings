@@ -14,10 +14,10 @@ use std::sync::{Arc, Mutex};
 use jennings_core::kept::{follow_all, Cycle as KeptCycle, Routine, Unit as KeptUnit};
 use jennings_core::{
     cells_digest, cut_calls_given, fetch_calls, memo_orbit, memo_orbit_fibre, orbit, periods,
-    run_to_rts, run_until, slot_calls, trajectory, Access, Accesses, AddrSet, Bus, Census, Change,
-    Check, Cpu, End, Fetches, FlatBus, FlatMemory, Given, Grain, Graph, Hooks, Learn, Opcodes,
-    Periodic, Placed, RamBus, Remap, Segment, Slots, Stop, Trace, Until, BASE, CONST, MAX_FORKS,
-    MAX_SEGMENTS, REG,
+    run_to_rts, run_until, slot_calls, trajectory, value_calls, Access, Accesses, AddrSet, Bus,
+    Census, Change, Check, Cpu, End, Fetches, FlatBus, FlatMemory, Given, Grain, Graph, Hooks,
+    Learn, Opcodes, Periodic, Placed, RamBus, Remap, Segment, Slots, Stop, Trace, Until, Valued,
+    BASE, CONST, MAX_FORKS, MAX_SEGMENTS, REG,
 };
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
@@ -805,6 +805,13 @@ fn ending(e: End) -> &'static str {
     }
 }
 
+/// The members of `set` ascending, as little-endian uint64.
+fn sorted<S: IntoIterator<Item = u64>>(set: S) -> Vec<u8> {
+    let mut v: Vec<u64> = set.into_iter().collect();
+    v.sort_unstable();
+    le(&v)
+}
+
 fn le(v: &[u64]) -> Vec<u8> {
     v.iter().flat_map(|k| k.to_le_bytes()).collect()
 }
@@ -1366,17 +1373,45 @@ impl Core {
             }
             r
         })?;
-        let sorted = |set: std::collections::HashSet<u64>| {
-            let mut v: Vec<u64> = set.into_iter().collect();
-            v.sort_unstable();
-            le(&v)
-        };
         Ok((
             reason(r),
             PyBytes::new(py, &sorted(placed.keys)),
             PyBytes::new(py, &sorted(placed.pairs)),
             placed.open.into_iter().collect(),
         ))
+    }
+
+    /// `calls` more calls of `pc` with `acc` seen at once by `valued`'s observers
+    /// (`jennings_core::value_calls`) and, where given, added to `census`, which must have run
+    /// as many calls as `valued`: "sp" unless a call ended otherwise.
+    #[pyo3(signature = (valued, pc, acc, max_cycles, calls, census=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn value_calls<'py>(
+        &self,
+        py: Python<'py>,
+        valued: &Bound<'py, PyValued>,
+        pc: u16,
+        acc: i64,
+        max_cycles: u64,
+        calls: usize,
+        census: Option<&Bound<'py, PyCensus>>,
+    ) -> PyResult<&'static str> {
+        let mut v = valued.borrow_mut();
+        let val: &mut Valued = &mut v.0;
+        let mut cen = census.map(|c| c.borrow_mut());
+        if cen.as_ref().is_some_and(|c| c.0.calls() != val.calls) {
+            return Err(PyValueError::new_err(
+                "the census ran other calls than the observers",
+            ));
+        }
+        let cen: Option<&mut Census> = cen.as_mut().map(|c| &mut c.0);
+        let r = self.drive(py, true, |cpu, bus, stop| {
+            let stopped = || stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed);
+            on_ram!(bus, |b| value_calls(
+                cpu, b, pc, acc as u8, max_cycles, calls, val, cen, stopped
+            ))
+        })?;
+        Ok(reason(r))
     }
 
     /// Calls of `pc` with `acc` (each as `run_to_rts`) repeated until the state a call starts
@@ -2237,6 +2272,93 @@ impl PyCancel {
     }
 }
 
+/// The observers of one pass over calls (`jennings_core::Valued`): the fetches of the cells
+/// of the 64 KiB `mask` from the 64 KiB `held`, read by `length` and `addressing` as
+/// `Core.fetch_calls` reads them, and the pairs placed as `Core.slot_calls` places them.
+#[pyclass(module = "jennings._core", name = "Valued")]
+pub struct PyValued(Valued);
+
+#[pymethods]
+impl PyValued {
+    #[new]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        mask: &Bound<'_, PyAny>,
+        held: &Bound<'_, PyAny>,
+        length: &Bound<'_, PyAny>,
+        addressing: &Bound<'_, PyAny>,
+        code: &Bound<'_, PyAny>,
+        accesses: &Bound<'_, PyAny>,
+        indexes: &Bound<'_, PyAny>,
+        wrap: Vec<u16>,
+        points_x: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let (mask, held, code) = (octets(mask)?, octets(held)?, octets(code)?);
+        if mask.len() != 0x10000 || held.len() != 0x10000 || code.len() != 0x10000 {
+            return Err(PyValueError::new_err("mask, held and code are 64 KiB"));
+        }
+        let ops = Opcodes {
+            length: table(length)?,
+            addressing: table(addressing)?.map(|v| v != 0),
+        };
+        let t = Slots {
+            accesses: table(accesses)?,
+            indexes: table(indexes)?.map(|v| v != 0),
+            wrap: wrap
+                .try_into()
+                .map_err(|_| PyValueError::new_err("wrap has one entry per opcode"))?,
+            points_x: table(points_x)?.map(|v| v != 0),
+        };
+        let cells = (0..=0xFFFFu16).filter(|&a| mask[a as usize] != 0).collect();
+        Ok(PyValued(Valued::new(held, cells, ops, code, t)))
+    }
+
+    /// Calls seen so far.
+    #[getter]
+    fn calls(&self) -> usize {
+        self.0.calls
+    }
+
+    /// `(cells, values, fetched, other)`: the cells ascending as little-endian uint16, per cell
+    /// a 32-byte little-endian bitmap of the values it held when fetched, whether it was
+    /// fetched and whether some fetch formed no address or transfer, one byte each.
+    #[allow(clippy::type_complexity)]
+    fn cells<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> (
+        Bound<'py, PyBytes>,
+        Bound<'py, PyBytes>,
+        Bound<'py, PyBytes>,
+        Bound<'py, PyBytes>,
+    ) {
+        let s = &self.0.seen;
+        let cells: Vec<u8> = s.cells.iter().flat_map(|a| a.to_le_bytes()).collect();
+        let values: Vec<u8> = s
+            .values
+            .iter()
+            .flatten()
+            .flat_map(|w| w.to_le_bytes())
+            .collect();
+        let flags = |v: &[bool]| v.iter().map(|&b| b as u8).collect::<Vec<u8>>();
+        (
+            PyBytes::new(py, &cells),
+            PyBytes::new(py, &values),
+            PyBytes::new(py, &flags(&s.fetched)),
+            PyBytes::new(py, &flags(&s.other)),
+        )
+    }
+
+    /// `(pairs, open)` as `Core.slot_calls` gives them with `pairs_only`.
+    fn pairs<'py>(&self, py: Python<'py>) -> (Bound<'py, PyBytes>, Vec<u16>) {
+        let p = &self.0.placed;
+        (
+            PyBytes::new(py, &sorted(p.pairs.iter().copied())),
+            p.open.iter().copied().collect(),
+        )
+    }
+}
+
 /// ``periods(rows, subsets)``: per column list of ``subsets``, of the uint8 C- or
 /// Fortran-contiguous 2-D buffer ``rows`` on those columns, ``((preperiod, period), t)``: the
 /// first row equal there to an earlier one (None if none), and the first ``t`` from the
@@ -2385,6 +2507,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyLearner>()?;
     m.add_class::<PyCensus>()?;
     m.add_class::<PyCancel>()?;
+    m.add_class::<PyValued>()?;
     m.add_class::<PyInputs>()?;
     m.add_class::<PyDigraph>()?;
     m.add_function(wrap_pyfunction!(periods_of, m)?)?;

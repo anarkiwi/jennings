@@ -16,7 +16,7 @@ from jennings.coverage import certificate as V
 from jennings.coverage import components as C
 from jennings.coverage.cfg import instruction_bytes
 from jennings.decoding import LENGTH
-from jennings.devices.mpu6502 import Cancel
+from jennings.devices.mpu6502 import Cancel, Valued
 from jennings.isa import RMW_MNEMONICS
 from jennings.opcodes import OPCODES
 
@@ -331,10 +331,13 @@ def _closed_values(state, pc, shut, volatile, max_cycles):
     mine = Facts(shut.accesses, _executed(pc, shut.edges))
     _, stored, code = footprint(mine, state)
     mask = code & stored
-    got = _values(state, pc, shut.calls, mask, (), max_cycles)[0]
     ran = C.Calls(_flat(state), pc, max_cycles=max_cycles)
+    seen = valued(state, pc, shut.calls, mask, max_cycles=max_cycles, ran=ran)
+    got = _cells(seen, state, mask, ())[0]
     dead, live = scratch(state, pc, shut, mine, volatile, max_cycles=max_cycles, calls=ran)
-    at, pairs, bad = slots(state, pc, shut.calls, stored, max_cycles=max_cycles, ran=ran)
+    at, pairs, bad = slots(
+        state, pc, shut.calls, stored, max_cycles=max_cycles, ran=ran, pairs=seen
+    )
     left = differ(at, mine.accesses, bad)
     at, pairs = ({q: v for q, v in d.items() if q[0] not in left} for d in (at, pairs))
     return _record(got, "closure", [], dead, live, (at, pairs, "closure", sorted(left | set(bad))))
@@ -362,10 +365,37 @@ def _valued(state, pc, cert, acc, volatile, run, ran=None):
     """The record entries of a state's cell values, scratch bytes and slots, its accesses
     `acc`, `run` the keywords of :func:`certify` the replays take, `ran` the calls' census."""
     mine = Facts(acc, _executed(pc, cert.edges))
-    got, how, left = cell_values(state, pc, cert, mine, **run)
+    passes = Passes(state, pc, cert, mine, **run)
+    got, how, left = cell_values(state, pc, cert, mine, **run, passes=passes)
     dead, live = scratch(state, pc, cert, mine, volatile, max_cycles=run["max_cycles"], calls=ran)
-    placed = slot_values(state, pc, cert, mine, **run, calls=ran)
+    placed = slot_values(state, pc, cert, mine, **run, calls=ran, passes=passes)
     return _record(got, how, left, dead, live, placed)
+
+
+class Passes:
+    """The passes the value stages of a certificate share: one :func:`valued` pass per number
+    of calls and the closure of its calls (:func:`_closed`), each run once when first asked."""
+
+    # pylint: disable-next=too-many-arguments
+    def __init__(self, image, pc, cert, facts, *, limit=LIMIT, max_cycles=MAX_CYCLES, inputs=IO):
+        _, stored, code = footprint(facts, image)
+        self.image, self.pc, self.cert, self.mask = image, pc, cert, code & stored
+        self.run = {"limit": limit, "max_cycles": max_cycles, "inputs": inputs}
+        self.got, self.shut = {}, []
+
+    def valued(self, calls):
+        """The :class:`~jennings.devices.mpu6502.Valued` of the first `calls` calls."""
+        if calls not in self.got:
+            self.got[calls] = valued(
+                self.image, self.pc, calls, self.mask, max_cycles=self.run["max_cycles"]
+            )
+        return self.got[calls]
+
+    def closed(self):
+        """:func:`_closed` of the certificate's calls."""
+        if not self.shut:
+            self.shut.append(_closed(self.image, self.cert, self.run["limit"], self.run["inputs"]))
+        return self.shut[0]
 
 
 #: Modes whose data access is an operand or pointer base and an index.
@@ -395,29 +425,24 @@ POINTS_X = np.array([OPCODES[op][1] == "indx" for op in range(256)])
 
 
 # pylint: disable-next=too-many-arguments
-def slots(image, pc, calls, stored, *, max_cycles=MAX_CYCLES, ran=None):
+def slots(image, pc, calls, stored, *, max_cycles=MAX_CYCLES, ran=None, pairs=None):
     """``(slots, pairs, open)`` over `calls` calls of entry `pc` from the flat `image`:
     ``{(pc, store, i): addresses}`` by each access's place in its instruction (each class's
     first call run once, `ran` as :func:`classes`), ``{(pc, store, i): {(base, index)}}`` of
-    the indexed and indirect data accesses, and the instructions whose accesses no fixed count
-    splits (opcode bytes `stored` may write)."""
+    the indexed and indirect data accesses (from `pairs`, a :func:`valued` of the calls, where
+    given), and the instructions whose accesses no fixed count splits (opcode bytes `stored`
+    may write)."""
+    if pairs is None:
+        pairs = valued(image, pc, calls, np.zeros(0x10000, bool), max_cycles=max_cycles)
     cen, n = classes(image, pc, calls, max_cycles, ran)
     _, k, b, bad = C.machine(_flat(image)).slot_calls(
         pc, 0, max_cycles, n, _flat(image), *SLOT_TABLES, census=cen
     )
-    keys, pairs, bad = [np.frombuffer(k, np.uint64).astype(np.int64)], [], set(bad)
-    m = C.machine(_flat(image))
-    pairs.append(np.frombuffer(b, np.uint64).astype(np.int64))
-
-    def run(n):
-        stop, _, b, wrong = m.slot_calls(
-            pc, 0, max_cycles, n, _flat(image), *SLOT_TABLES, pairs_only=True
-        )
-        pairs.append(np.frombuffer(b, np.uint64).astype(np.int64))
-        bad.update(wrong)
-        return stop
-
-    _replayed(run, calls, "slots")
+    keys, bad = [np.frombuffer(k, np.uint64).astype(np.int64)], set(bad)
+    b2, wrong = pairs.pairs()
+    pairs = [np.frombuffer(b, np.uint64).astype(np.int64)]
+    pairs.append(np.frombuffer(b2, np.uint64).astype(np.int64))
+    bad.update(wrong)
     ran = np.unique(np.concatenate(keys)) >> 36
     bad |= {int(q) for q in ran if stored[q]}
     return _decoded(keys, bad, _address), _decoded(pairs, bad, _pair), sorted(bad)
@@ -475,22 +500,35 @@ def _closed(image, cert, limit, inputs):
 
 # pylint: disable-next=too-many-arguments
 def slot_values(
-    image, pc, cert, facts, *, limit=LIMIT, max_cycles=MAX_CYCLES, inputs=IO, calls=None
+    image,
+    pc,
+    cert,
+    facts,
+    *,
+    limit=LIMIT,
+    max_cycles=MAX_CYCLES,
+    inputs=IO,
+    calls=None,
+    passes=None,
 ):
     """``(slots, pairs, how, open)``: :func:`slots` over the certificate's calls where their
     addresses per site are the certified ones (``how`` ``certificate``), else over the
     closure's calls to the state's repeat (``closure``); the instructions left open. `calls`
-    as :func:`classes` takes them."""
+    as :func:`classes` takes them; `passes`, :class:`Passes` shared with :func:`cell_values`."""
     stored = footprint(facts, image)[1]
     if calls is None:
         calls = C.Calls(_flat(image), pc, max_cycles=max_cycles)
-    got = slots(image, pc, int(cert.calls), stored, max_cycles=max_cycles, ran=calls)
+    if passes is None:
+        passes = Passes(image, pc, cert, facts, limit=limit, max_cycles=max_cycles, inputs=inputs)
+    n = int(cert.calls)
+    got = slots(image, pc, n, stored, max_cycles=max_cycles, ran=calls, pairs=passes.valued(n))
     left = differ(got[0], facts.accesses, got[2])
     if not left:
         return (*got[:2], "certificate", got[2])
-    shut = _closed(image, cert, limit, inputs)
+    shut = passes.closed()
     if shut is not None:
-        more = slots(image, pc, int(shut.calls), stored, max_cycles=max_cycles, ran=calls)
+        n = int(shut.calls)
+        more = slots(image, pc, n, stored, max_cycles=max_cycles, ran=calls, pairs=passes.valued(n))
         if not differ(more[0], facts.accesses, more[2]):
             return (*more[:2], "closure", more[2])
     kept = [{q: v for q, v in d.items() if q[0] not in left} for d in got[:2]]
@@ -626,32 +664,58 @@ def fetches(image, pc, calls, mask, *, max_cycles=MAX_CYCLES):
 FETCH_TABLES = (LENGTH.astype(np.uint8).tobytes(), ADDRESSING.astype(np.uint8).tobytes())
 
 
-def cell_values(image, pc, cert, facts, *, limit=LIMIT, max_cycles=MAX_CYCLES, inputs=IO):
+# pylint: disable-next=too-many-arguments
+def cell_values(
+    image, pc, cert, facts, *, limit=LIMIT, max_cycles=MAX_CYCLES, inputs=IO, passes=None
+):
     """``(values, how, unproven)`` of the cells of `facts` in `image`, its run instructions'
     bytes its stores may write: ``{addr: sorted values}`` held when fetched, start value
-    included; ``how`` the run proving them (``certificate``, ``closure``); those left open."""
-    _, stored, code = footprint(facts, image)
-    mask = code & stored
-    values, open_ = _values(image, pc, int(cert.calls), mask, cert.feed, max_cycles)
+    included; ``how`` the run proving them (``certificate``, ``closure``); those left open.
+    `passes`, :class:`Passes` shared with :func:`slot_values`."""
+    if passes is None:
+        passes = Passes(image, pc, cert, facts, limit=limit, max_cycles=max_cycles, inputs=inputs)
+    mask = passes.mask
+    values, open_ = _cells(passes.valued(int(cert.calls)), image, mask, cert.feed)
     if not open_:
         return values, "certificate", []
-    shut = _closed(image, cert, limit, inputs)
+    shut = passes.closed()
     if shut is None:
         return values, "certificate", open_
-    values, _ = _values(image, pc, int(shut.calls), mask, (), max_cycles)
+    values, _ = _cells(passes.valued(int(shut.calls)), image, mask, ())
     return values, "closure", []
 
 
-def _values(image, pc, calls, mask, feed, max_cycles):
-    """``(values, open)`` over `calls` calls: each cell's values and those a certificate of
-    `feed` leaves unbounded (outside the feed, fetched other than as an address)."""
-    a, v, operand = fetches(image, pc, calls, mask, max_cycles=max_cycles)
+def valued(image, pc, calls, mask, *, max_cycles=MAX_CYCLES, ran=None):
+    """The :class:`~jennings.devices.mpu6502.Valued` of one pass over `calls` calls of entry
+    `pc` from the flat `image`: the fetches of the cells of bool `mask` and every call's pairs;
+    `ran`, a :class:`~.components.Calls` of the entry yet to run, has its census run along."""
+    flat = _flat(image)
+    got = Valued(np.asarray(mask, np.uint8).tobytes(), flat, *FETCH_TABLES, flat, *SLOT_TABLES)
+    plain = {"acc": 0, "max_cycles": max_cycles, "remap": None}
+    if ran is None or ran.calls or ran.failed is not None or ran.kw != plain:
+        m = C.machine(flat)
+        _replayed(lambda n: m.value_calls(got, pc, 0, max_cycles, n), calls, "values")
+        return got
+    m, cen = ran.machine, ran.census
+    try:
+        C.drive(lambda n: m.value_calls(got, pc, 0, max_cycles, n, cen), calls, "values")
+    except RuntimeError as e:
+        ran.failed = e
+    return got
+
+
+def _cells(got, image, mask, feed):
+    """``(values, open)`` of the cells of bool `mask` from :func:`valued` `got`: each cell's
+    values, start value included, and those a certificate of `feed` leaves unbounded (outside
+    the feed, fetched other than as an address)."""
+    cells, bits, fetched, other = got.cells()
+    cells = np.frombuffer(cells, np.uint16).tolist()
+    bits = np.unpackbits(np.frombuffer(bits, np.uint8), bitorder="little").reshape(-1, 256)
     start = np.frombuffer(_flat(image), np.uint8)
     fed = {f for f in feed if f < 0x10000}
     values, open_ = {}, []
-    for addr in np.flatnonzero(mask).tolist():
-        sel = a == addr
-        values[addr] = sorted({int(start[addr]), *v[sel].tolist()})
-        if addr not in fed and not (sel.any() and operand[sel].all()):
+    for i, addr in enumerate(cells):
+        values[addr] = sorted({int(start[addr]), *np.flatnonzero(bits[i]).tolist()})
+        if addr not in fed and not (fetched[i] and not other[i]):
             open_.append(addr)
     return values, open_
