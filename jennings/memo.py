@@ -76,73 +76,132 @@ def _first_repeat(rows):
     return None if again.size == 0 else (int(first[inverse[again[0]]]), int(again[0]))
 
 
-def _fed(mpu, pc, acc, max_cycles, calls, volatile):
+class _Seen:  # pylint: disable=too-few-public-methods
+    """What :meth:`~jennings.coverage.components.Calls.seen` gives of ``ran``'s accesses and
+    edges, kept apart from its census so the census can go."""
+
+    def __init__(self, ran):
+        self.calls = ran.calls
+        self._got = {name: ran.seen(name, ran.calls) for name in ("accesses", "edges")}
+
+    def seen(self, name, calls):
+        """``(items, at)`` of ``name`` first seen in the first ``calls`` calls."""
+        items, at = self._got[name]
+        n = int(importlib.import_module("numpy").searchsorted(at, calls))
+        return items[:n], at[:n]
+
+
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def _learned(state, pc, calls, volatile, kw, cache, cells=()):
+    """``(comps, seen, rows)``: the components of ``calls`` calls of ``pc`` from ``state``, the
+    :class:`_Seen` of the census they were learned on and its ``{cell: column}`` of ``cells``
+    over ``calls + 1`` entries (empty where a call fails), from ``cache`` (by calls) where they
+    were the last learned, else learned and kept there alone."""
+    if calls not in cache:
+        cache.clear()
+        C = importlib.import_module("jennings.coverage.components")
+        ran = C.Calls(state, pc, cells, **kw)
+        comps = C.learn(state, pc, calls, exclude=tuple(volatile), ran=ran, **kw)
+        rows = {}
+        if cells:
+            try:
+                got = ran.run(max(ran.calls, calls + 1)).rows(calls + 1)
+                rows = {c: got[:, i] for i, c in enumerate(ran.cells)}
+            except RuntimeError:
+                pass
+        cache[calls] = comps, _Seen(ran), rows
+    return cache[calls]
+
+
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def _fed(mpu, pc, acc, max_cycles, calls, volatile, cache=None, cells=()):
     """``(accesses, edges, stats)`` of every call of ``pc`` from ``mpu``'s state, proven by a
-    repeat within ``calls`` calls of the cells the calls' events depend on; else None."""
+    repeat within ``calls`` calls of the cells the calls' events depend on; else None. The
+    learning goes in ``cache`` (see :func:`_learned`), its census recording ``cells``."""
     C = importlib.import_module("jennings.coverage.components")
+    np = importlib.import_module("numpy")
     state, kw = C.machine(mpu), {"acc": acc, "max_cycles": max_cycles}
+    cache = {} if cache is None else cache
     try:
-        comps = C.learn(state, pc, calls, exclude=tuple(volatile), **kw)
+        comps, seen, held = _learned(state, pc, calls, volatile, kw, cache, cells)
         cells = sorted(comps.feed)
-        rows = C.trajectory(state, pc, cells, calls, **kw) if cells else None
+        rows = None
+        if cells and set(cells) <= set(held):
+            rows = np.ascontiguousarray(np.stack([held[c] for c in cells], axis=1))
+        elif cells:
+            rows = C.trajectory(state, pc, cells, calls, **kw)
         found = _first_repeat(rows) if cells else (0, 1)
         if found is None:
             kept = importlib.import_module("jennings.kept")
-            got = kept.kept_orbit(comps, (pc, acc, max_cycles), state, volatile, rows)
+            got = kept.kept_orbit(comps, (pc, acc, max_cycles), state, volatile, rows, ran=seen)
             return None if got is None else (got[0], got[1], {"route": "kept", **got[2]})
     except RuntimeError:
         return None
-    return _events(
-        state, pc, kw, volatile, found[1], {"route": "fed", "learned": calls}, comps, found[0]
-    )
+    stats = {"route": "fed", "learned": calls}
+    return _events(state, pc, kw, volatile, (found[1], stats, comps, found[0]), seen)
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-def _events(state, pc, kw, volatile, calls, stats, comps, tail):
-    """``(accesses, edges, stats)`` of the first ``calls`` calls of ``pc`` from ``state``,
-    the fed cells of ``comps`` repeating first at entry ``calls`` (``tail`` the earlier
-    one, None where unknown); None where a call loads ``volatile`` memory."""
-    C = importlib.import_module("jennings.coverage.components")
-    run = C.Calls(state, pc, **kw).run(calls)
-    accesses = _orbit_keys(run.seen("accesses", calls)[0], volatile)
+def calls_seen(state, pc, kw, volatile, calls, ran=None):
+    """``(accesses, edges)``: the orbit keys of the data accesses and the sorted edge keys of
+    the first ``calls`` calls of ``pc`` from ``state``; None where a call loads ``volatile``
+    memory. ``ran``, :class:`~jennings.coverage.components.Calls` (or :class:`_Seen`) of at
+    least those calls, gives them, else a census of them does."""
+    if ran is None or ran.calls < calls:
+        ran = importlib.import_module("jennings.coverage.components").Calls(state, pc, **kw)
+        ran.run(calls)
+    accesses = _orbit_keys(ran.seen("accesses", calls)[0], volatile)
     if accesses is None:
         return None
-    edges = importlib.import_module("numpy").sort(run.seen("edges", calls)[0])
+    return accesses, importlib.import_module("numpy").sort(ran.seen("edges", calls)[0])
+
+
+def _events(state, pc, kw, volatile, found, ran=None):
+    """``(accesses, edges, stats)`` of the first ``calls`` calls of ``pc`` from ``state`` (as
+    :func:`calls_seen`), ``found`` ``(calls, stats, comps, tail)``: the fed cells of ``comps``
+    repeating first at entry ``calls`` (``tail`` the earlier one, None where unknown)."""
+    calls, stats, comps, tail = found
+    got = calls_seen(state, pc, kw, volatile, calls, ran)
+    if got is None:
+        return None
     stats = {**stats, "persistent": len(comps.persistent), "fed": len(comps.feed)}
     if tail is not None:
         stats.update(tail=tail, period=calls - tail)
-    return accesses, edges, stats
+    return (*got, stats)
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-def _far(mpu, pc, acc, max_cycles, limit, learned, volatile):
+def _far(mpu, pc, acc, max_cycles, limit, learned, volatile, cache=None):
     """:func:`_fed` past the calls learned: the memo over the fed cells alone to their first
     repeat within ``limit`` calls, learned again over the calls to it until no call before
-    the repeat adds a fed cell; None where they do not repeat."""
+    the repeat adds a fed cell; None where they do not repeat. ``cache`` as :func:`_fed`
+    takes it."""
     C = importlib.import_module("jennings.coverage.components")
     state, kw = C.machine(mpu), {"acc": acc, "max_cycles": max_cycles}
+    cache = {} if cache is None else cache
     try:
-        comps, tried = C.learn(state, pc, learned, exclude=tuple(volatile), **kw), learned
+        (comps, ran, _), tried = _learned(state, pc, learned, volatile, kw, cache), learned
         while True:
             cells = sorted(comps.feed)
             got = orbit(C.machine(mpu), pc, acc, max_cycles, limit, cells=cells, volatile=volatile)
             if got[0] != "closed":
                 run = acc, max_cycles, limit, learned, tried
-                return _kept_far(mpu, pc, run, comps, volatile)
+                return _kept_far(mpu, pc, run, comps, volatile, cache)
             if got[1] <= learned:
                 stats = {"route": "fed-far", "learned": learned, "memo": got[4]["calls"]}
-                return _events(state, pc, kw, volatile, got[1], stats, comps, None)
+                return _events(state, pc, kw, volatile, (got[1], stats, comps, None), ran)
             learned = got[1]
-            comps = C.learn(state, pc, learned, exclude=tuple(volatile), **kw)
+            comps, ran, _ = _learned(state, pc, learned, volatile, kw, cache)
     except RuntimeError:
         return None
 
 
-def _kept_far(mpu, pc, run, comps, volatile):
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def _kept_far(mpu, pc, run, comps, volatile, cache=None):
     """:func:`_fed` over the calls to the first repeat within ``limit`` of the kept cells of
     ``comps``, learned over ``learned`` calls, by the memo over them alone, where that route has
     not been taken over those calls (``tried``); None where it fails (``run``: ``acc``,
-    ``max_cycles``, ``limit``, ``learned``, ``tried``)."""
+    ``max_cycles``, ``limit``, ``learned``, ``tried``; ``cache`` as :func:`_fed` takes it)."""
     acc, max_cycles, limit, learned, tried = run
     taken = learned == tried
     keep = importlib.import_module("jennings.kept").units(comps)[0]
@@ -152,7 +211,8 @@ def _kept_far(mpu, pc, run, comps, volatile):
     got = orbit(C.machine(mpu), pc, acc, max_cycles, limit, cells=keep, volatile=volatile)
     if got[0] != "closed" or (taken and got[1] <= learned):
         return None
-    fed = _fed(mpu, pc, acc, max_cycles, max(got[1], learned), volatile)
+    calls, cells = max(got[1], learned), sorted(comps.feed)
+    fed = _fed(mpu, pc, acc, max_cycles, calls, volatile, cache, cells)
     if fed is None:
         return None
     return fed[0], fed[1], {**fed[2], "route": fed[2]["route"] + "-far"}
@@ -173,14 +233,14 @@ def flow(mpu, pc, acc, max_cycles, limit, quick=QUICK, learn=QUICK, **state):
     if first[0] != "open" or limit <= quick:
         return (*first[:4], {"route": "memo-first", **first[4]})
     volatile = [range(lo, hi) for lo, hi in _spans(state.get("volatile", ()))]
-    learned = min(limit, max(learn, FIRST))
-    fed = _fed(mpu, pc, acc, max_cycles, learned, volatile)
+    learned, cache = min(limit, max(learn, FIRST)), {}
+    fed = _fed(mpu, pc, acc, max_cycles, learned, volatile, cache)
     if fed is not None:
         return "closed", 0, fed[0], fed[1], fed[2]
     start = C.machine(mpu)
     got = orbit(mpu, pc, acc, max_cycles, limit, **state)
     if got[0] == "open" and limit > learned:
-        fed = _far(start, pc, acc, max_cycles, limit, learned, volatile)
+        fed = _far(start, pc, acc, max_cycles, limit, learned, volatile, cache)
         if fed is not None:
             return "closed", 0, fed[0], fed[1], fed[2]
     return (*got[:4], {"route": "fallback", **got[4]})

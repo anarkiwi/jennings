@@ -252,12 +252,13 @@ def native(cycle, found, state, entry, volatile):
     return merged, sum(g[1] for g in got), sum(g[2] for g in got)
 
 
-def kept_orbit(comps, entry, state, volatile, fed, engine="native"):
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals
+def kept_orbit(comps, entry, state, volatile, fed, engine="native", ran=None):
     """``(accesses, edges, stats)`` of every call from ``state`` (``entry`` its ``pc``, ``acc``
     and ``max_cycles``) by a repeat of the kept cells of ``comps`` within ``fed``, the stepped
     calls' sorted fed cells, each unit followed by ``engine`` (:func:`native`, or
-    :func:`python`); None where that cannot be shown."""
-    C = importlib.import_module("jennings.coverage.components")
+    :func:`python`); None where that cannot be shown. ``ran``, ``Calls`` of at least the
+    stepped calls, gives their accesses and edges."""
     kept, found, depth = units(comps)
     if not found:
         return None
@@ -279,12 +280,10 @@ def kept_orbit(comps, entry, state, volatile, fed, engine="native"):
     learned = np.unique(np.fromiter((a << 16 | b for a, b in comps.edges), np.uint64))
     if not np.isin(more[1], learned).all():
         return None
-    run = C.Calls(state, pc, acc=acc, max_cycles=max_cycles).run(calls)
-    accesses = memo._orbit_keys(run.seen("accesses", calls)[0], volatile)
-    if accesses is None:
+    got = memo.calls_seen(state, pc, {"acc": acc, "max_cycles": max_cycles}, volatile, calls, ran)
+    if got is None:
         return None
-    accesses = np.union1d(accesses, more[0])
-    edges = np.union1d(run.seen("edges", calls)[0], more[1])
+    accesses, edges = np.union1d(got[0], more[0]), np.union1d(got[1], more[1])
     stats = {"learned": calls, "persistent": len(comps.persistent), "fed": len(comps.feed)}
     stats.update(kept=len(kept), units=len(found), depth=depth, tail=rep[0], period=rep[1] - rep[0])
     stats.update(runs=runs, steps=steps)

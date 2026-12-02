@@ -1,12 +1,14 @@
 """Check :func:`jennings.memo.flow` against :func:`jennings.memo.orbit` on HVSC tunes.
 
-``run HVSC INDEX OUT``: a seeded sample of ``INDEX``'s PSIDs with a play address, each first
-song's post-init state (``--states``: ``MODULE:FUNCTION`` of the PSID's bytes giving ``(play,
-states)``) through both engines in contained processes; ``tally OUT`` sums the verdicts.
+``run HVSC INDEX OUT``: a seeded sample of ``INDEX``'s PSIDs with a play address (``--only``
+those listed), each first song's post-init state (``--states``: ``MODULE:FUNCTION`` giving
+``(play, states)``) through both engines in contained processes; ``tally OUT`` sums the
+verdicts and ``compare A B`` sets two runs' flows side by side.
 """
 
 import argparse
 import collections
+import hashlib
 import importlib
 import json
 import multiprocessing
@@ -64,10 +66,19 @@ def run(conn, job):
             "seconds": round(time.time() - start, 3),
             "accesses": np.asarray(acc, dtype=np.uint64).tolist(),
             "edges": np.asarray(edges, dtype=np.uint64).tolist(),
+            "digest": digest(acc, edges),
             "route": stats.get("route"),
             "stats": {k: int(v) for k, v in stats.items() if isinstance(v, (int, np.integer))},
         }
     )
+
+
+def digest(accesses, edges):
+    """A hex digest of the sorted distinct ``accesses`` and ``edges``."""
+    h = hashlib.sha256()
+    for keys in (accesses, edges):
+        h.update(np.unique(np.asarray(keys, dtype=np.uint64)).tobytes() + b"|")
+    return h.hexdigest()
 
 
 def contained(job, wall, ctx, target=None):
@@ -142,6 +153,9 @@ def sample(index, n, seed):
 def survey(opts):
     """Run the sample into ``opts.out``, resuming it."""
     paths = sample(opts.index, opts.n, opts.seed)
+    if opts.only:
+        only = {line.strip() for line in opts.only.read_text().splitlines() if line.strip()}
+        paths = [q for q in paths if q in only or str(opts.hvsc / q) in only]
     done = set()
     if opts.out.exists():
         done = {json.loads(line)["path"] for line in opts.out.read_text().splitlines()}
@@ -245,6 +259,38 @@ def tally(rows):
     return out
 
 
+def compare_runs(a, b):
+    """Lines of text: how the flows of runs ``a`` and ``b`` (rows by path) differ in verdict,
+    end, route, counted stats and sets, and their seconds on the paths both ran."""
+    rows_a, rows_b = ({r["path"]: r for r in rows} for rows in (a, b))
+    both = sorted(set(rows_a) & set(rows_b))
+    keys = ("end", "calls", "route", "stats", "digest")
+    out, differ = [f"{len(both)} paths in both"], 0
+    for path in both:
+        ra, rb = rows_a[path], rows_b[path]
+        if ra["got"].get("stage") != "done" or rb["got"].get("stage") != "done":
+            out.append(f"unfinished: {path} {ra['got'].get('why')} {rb['got'].get('why')}")
+            continue
+        stats = lambda r: {k: v for k, v in r["got"].get("stats", {}).items() if k != "seconds"}
+        diff = [k for k in keys if k != "stats" and ra["got"].get(k) != rb["got"].get(k)]
+        diff += ["stats"] if stats(ra) != stats(rb) else []
+        diff += ["verdict"] if ra["verdict"] != rb["verdict"] else []
+        if diff:
+            differ += 1
+            out.append(f"differs in {', '.join(diff)}: {path}")
+    done = [p for p in both if "seconds" in rows_a[p]["got"] and "seconds" in rows_b[p]["got"]]
+    by = collections.defaultdict(lambda: [0, 0.0, 0.0])
+    for p in done:
+        route = rows_a[p]["got"].get("route")
+        by[route][0] += 1
+        by[route][1] += rows_a[p]["got"]["seconds"]
+        by[route][2] += rows_b[p]["got"]["seconds"]
+    for route, (n, sa, sb) in sorted(by.items(), key=str):
+        out.append(f"route {route}: {n} tunes, {sa:.1f} s against {sb:.1f} s")
+    out.append(f"{differ} differ")
+    return out
+
+
 def limits_parser(wall):
     """The options of a contained run: its call limit, ``wall`` seconds, GiB and states spec."""
     limits = argparse.ArgumentParser(add_help=False)
@@ -267,6 +313,7 @@ def main(argv=None):
     r.add_argument("--n", type=int, default=500)
     r.add_argument("--seed", type=int, default=20261129)
     r.add_argument("--jobs", type=int, default=12)
+    r.add_argument("--only", type=pathlib.Path, help="a file of the sampled paths to run")
     o = sub.add_parser("named", parents=[limits])
     o.add_argument("out", type=pathlib.Path)
     o.add_argument("paths", type=pathlib.Path, nargs="+")
@@ -275,6 +322,9 @@ def main(argv=None):
     f.add_argument("--play", help="hex play address of a RAM image")
     t = sub.add_parser("tally")
     t.add_argument("out", type=pathlib.Path)
+    c = sub.add_parser("compare")
+    c.add_argument("a", type=pathlib.Path)
+    c.add_argument("b", type=pathlib.Path)
     opts = p.parse_args(argv)
     if opts.command == "run":
         survey(opts)
@@ -282,6 +332,9 @@ def main(argv=None):
         named(opts)
     elif opts.command == "reference":
         reference(opts)
+    elif opts.command == "compare":
+        load = lambda f: [json.loads(line) for line in f.read_text().splitlines()]
+        print("\n".join(compare_runs(load(opts.a), load(opts.b))))
     else:
         rows = [json.loads(line) for line in opts.out.read_text().splitlines()]
         print("\n".join(tally(rows)))
