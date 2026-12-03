@@ -519,9 +519,10 @@ class NativeMPU(MPU):  # pylint: disable=too-many-public-methods
         Each call runs as :meth:`run_to_rts_accesses`; before each, the
         :meth:`~jennings.memory.NativeMemory.digest` of RAM at ``keep`` (default all) is taken
         and the calls end at one seen before, after ``limit`` calls, or after a call that
-        loads an address of ``volatile`` (spans as ``keep``) or jams. Returns ``(end, states,
-        accesses, edges)``: ``end`` ``"closed"``, ``"open"``, ``"volatile"``, ``"jam"`` or
-        ``"stop"``; ``states`` the distinct states; ``accesses`` the distinct access keys
+        loads an address of ``volatile`` (spans as ``keep``), jams or does not return within
+        ``max_cycles``. Returns ``(end, states, accesses, edges)``: ``end`` ``"closed"``,
+        ``"open"``, ``"volatile"``, ``"jam"``, ``"cycles"`` or ``"stop"``; ``states`` the
+        distinct states; ``accesses`` the distinct access keys
         (``pc << 17 | write << 16 | addr``, ``remap`` applied) and ``edges`` the distinct
         ``pc << 16 | next`` of consecutive instructions within a call, both ascending uint64
         :class:`memoryview`. ``cells``, locations (addresses, :data:`REG` + a register index),

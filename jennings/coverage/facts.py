@@ -177,7 +177,7 @@ def closure(
     """:class:`Closed` of entry `pc` called again and again with ``A = 0`` from the flat `image`
     by :func:`jennings.memo.orbit` over :func:`jennings.memo.state_cells`, `volatile` and
     `inputs` volatile but where `machine` answers; None where it stays open within `limit`
-    calls, a call loads a volatile address or does not return."""
+    calls, a call loads a volatile address, jams or does not return within `max_cycles`."""
     spans = [range(lo, hi) for lo, hi in (*volatile, *inputs)]
     held = spans if machine is None else machine.volatile(spans)
     cells = memo.state_cells(keep=(range(0x10000),), volatile=held)
@@ -241,11 +241,11 @@ def certify(
     machine=None,
 ):
     """The :class:`Facts` of entry `pc` from each of `states` (flat images, in order), each
-    proven by its :func:`closure` within `memo_limit` calls, else by :func:`certificate`; with
-    `values`, each state's record holds its cells, scratch and slots, and ``cells`` (None where
-    a state leaves one open), ``scratch`` and :data:`SLOTS` join them. The distinct states are
-    proven on up to `workers` threads (None: one per CPU this process may run on). A `machine`
-    answers the closure's reads (docs/devices.md)."""
+    proven by its :func:`closure` within `memo_limit` calls (0: none), else by
+    :func:`certificate`; with `values`, each state's record holds its cells, scratch and slots,
+    and ``cells`` (None where a state leaves one open), ``scratch`` and :data:`SLOTS` join
+    them. The distinct states are proven on up to `workers` threads (None: one per CPU this
+    process may run on). A `machine` answers the closure's reads (docs/devices.md)."""
     run = {"limit": limit, "max_cycles": max_cycles, "inputs": inputs}
     if machine is not None:
         run["machine"] = machine

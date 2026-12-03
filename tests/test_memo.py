@@ -214,7 +214,7 @@ def test_a_jam_and_a_call_that_does_not_return_end_as_the_orbit_does():
     assert agree(ram, 10)[0][:2] == ("jam", 1)
     ram, _ = image("    inc n\n    lda n\n    cmp #3\n    bne +\n-   jmp -\n+   rts\nn !byte 0")
     (end, states, _, _), _ = agree(ram, 6, max_cycles=500)
-    assert (end, states) == ("open", 7)
+    assert (end, states) == ("cycles", 3)
 
 
 def test_a_stack_pointer_that_moves_between_calls_empties_the_memo():
@@ -472,7 +472,7 @@ def test_a_call_past_the_cycle_limit_is_not_run_by_the_tape():
     assert (end, states) == ("closed", 25)
     assert stats[(s["f"],), "sub"]["tape_limited"] == 1
     (end, _, _, _), stats = apart(ram, 300, [[s["f"]]], ["sub"], 108)
-    assert end == "open" and stats[(s["f"],), "sub"]["tape_limited"] > 0
+    assert end == "cycles" and stats[(s["f"],), "sub"]["tape_limited"] > 0
 
 
 def test_a_fibre_under_a_remap_and_with_registers_as_cells():

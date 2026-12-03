@@ -971,3 +971,26 @@ fn a_plain_memory_runs_on_its_ram_alone() {
     mem.set_io(true);
     assert!(RamBus::of(&mem).is_none());
 }
+
+#[test]
+fn an_orbit_ends_at_a_call_that_does_not_return() {
+    let none = AddrSet::default();
+    // $1000 JMP $1000.
+    let idle = ram(&[(0x1000, &[0x4C, 0x00, 0x10])]);
+    let o = memo_orbits(&idle, 100, None, &none, None);
+    assert_eq!((o.end, o.states), (End::Cycles, 1));
+    // $1000 INC $10 ; JMP $1000: the zero page repeats within the call.
+    let spin = ram(&[(0x1000, &[0xE6, 0x10, 0x4C, 0x00, 0x10])]);
+    let o = memo_orbits(&spin, 100, None, &none, None);
+    assert_eq!((o.end, o.states), (End::Cycles, 1));
+    // $1000 INC $10 ; LDA $10 ; CMP #3 ; BNE + ; - JMP - ; + RTS: the third call stays.
+    let third = ram(&[(
+        0x1000,
+        &[
+            0xE6, 0x10, 0xA5, 0x10, 0xC9, 0x03, 0xD0, 0x03, 0x4C, 0x08, 0x10, 0x60,
+        ],
+    )]);
+    let o = memo_orbits(&third, 100, None, &none, None);
+    assert_eq!((o.end, o.states), (End::Cycles, 3));
+    assert!(o.edges.contains(&(0x1008 << 16 | 0x1008)));
+}

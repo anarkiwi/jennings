@@ -53,6 +53,8 @@ pub enum End {
     Volatile,
     /// A call jammed (that call included).
     Jam,
+    /// A call did not return within `max_cycles` (that call included).
+    Cycles,
     /// The stop probe interrupted a call.
     Stopped,
 }
@@ -126,10 +128,10 @@ impl Keys {
 
 /// Call `pc` with `A = acc` (each call to its RTS or `max_cycles`, as [`crate::run_to_rts`])
 /// from the state `cpu` and `bus` hold, again and again, until `digest` of the state a call
-/// would start from was seen before, `limit` calls ran, or a call loads an address in `volatile`
-/// or jams. `remap` redirects its instructions' accesses ([`crate::Accesses`]); `stopped` is
-/// polled after each instruction. A call whose instructions and accesses repeat an earlier
-/// call's, in order, adds nothing, so only new sequences are added to the sets.
+/// would start from was seen before, `limit` calls ran, or a call loads an address in `volatile`,
+/// jams or does not return. `remap` redirects its instructions' accesses ([`crate::Accesses`]);
+/// `stopped` is polled after each instruction. A call whose instructions and accesses repeat an
+/// earlier call's, in order, adds nothing, so only new sequences are added to the sets.
 #[allow(clippy::too_many_arguments)]
 pub fn orbit<B: Bus>(
     cpu: &mut Cpu,
@@ -199,6 +201,10 @@ pub fn orbit<B: Bus>(
         }
         if cpu.jammed {
             end = End::Jam;
+            break;
+        }
+        if stop != Stop::Sp {
+            end = End::Cycles;
             break;
         }
     }

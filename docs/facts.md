@@ -36,7 +36,8 @@ inputs=IO, assumed=ASSUMED, memo_limit=MEMO_LIMIT, workers=None)` proves each di
 once, on up to `workers` threads ([Parallel states](#parallel-states)), by its
 [closure](#closure) where the whole state repeats within `memo_limit` calls, else by
 `certificate` (each class of calls tainted, `TAINT`, [Once per class](#once-per-class)), and
-gives `Facts`:
+gives `Facts`. `memo_limit=0` takes every state by `certificate`: the closure runs no call, so
+it proves none.
 
 | field | |
 |---|---|
@@ -61,9 +62,12 @@ gives `Facts`:
 `inputs`, and the registers a call hands the next), `volatile` and `inputs` volatile, and gives
 `Closed(calls, accesses, edges)` where the whole state at a call's entry repeats an earlier
 one within `limit` calls; None where it stays open, a call loads a volatile address (an input
-load included) or does not return. That is exact by determinism alone: from the repeat on,
-every call is one of the first `calls` again, so they hold every access, edge, fetch and slot
-there will ever be ([memo.md](memo.md#closure)). It takes no assumption of the flow tables,
+load included), jams or does not return within `max_cycles` (the orbit's `"cycles"`). That is
+exact by determinism alone: from the repeat on, every call is one of the first `calls` again,
+and each of those returned, so they hold every access, edge, fetch and slot there will ever be
+([memo.md](memo.md#closure)). A state whose closure is None for any of these reasons goes to
+`certificate`, which refuses a call that does not return in its own census and replay
+(`Unproven`). The closure takes no assumption of the flow tables,
 and its limit is its own, apart from the certificate's `limit`. A state it proves takes its
 `accesses` and `edges` from it, and with `values` its cells, scratch and slots are taken over
 its calls (`cells_by` and `slots_by` `closure`); the others are certified as before.
