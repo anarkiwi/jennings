@@ -827,6 +827,7 @@ fn ending(e: End) -> &'static str {
         End::Open => "open",
         End::Volatile => "volatile",
         End::Jam => "jam",
+        End::Cycles => "cycles",
         End::Stopped => "stop",
     }
 }
@@ -1467,8 +1468,9 @@ impl Core {
 
     /// Calls of `pc` with `acc` (each as `run_to_rts`) repeated until the state a call starts
     /// from (the 16-byte `digest` of RAM at `keep`, default all) was seen before, `limit` calls
-    /// ran, or a call loads an address of `volatile` or jams, that call included: `(end,
-    /// states, accesses, edges)`, `end` one of "closed", "open", "volatile", "jam", "stop",
+    /// ran, or a call loads an address of `volatile`, jams or does not return within
+    /// `max_cycles`, that call included: `(end, states, accesses, edges)`, `end` one of
+    /// "closed", "open", "volatile", "jam", "cycles", "stop",
     /// `states` the distinct states, `accesses` the distinct keys of the calls' data accesses
     /// (as `run_to_rts_accesses` logs them, `remap` applied) and `edges` the distinct
     /// `pc << 16 | next` of consecutive instructions within a call, both ascending

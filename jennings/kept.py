@@ -121,12 +121,16 @@ class Cycle:
     def call(self, t, unit, own):
         """``(next own state, accesses, edges, kept after)`` of a call from the state at call
         ``t`` with ``unit``'s cells (columns ``unit.cols``) set to ``own``; None where it reads
-        volatile memory."""
+        volatile memory, jams or does not return."""
         row = self.rows[self.phase(t)].copy()
         row[unit.cols] = np.frombuffer(own, np.uint8)
         self.machine.put(row)
         pc, acc, max_cycles = self.entry
-        trace, accesses = self.machine.m.run_to_rts_accesses(pc, acc, max_cycles)
+        m = self.machine.m
+        start = m.sp
+        trace, accesses = m.run_to_rts_accesses(pc, acc, max_cycles)
+        if m.jammed or m.sp <= start - 1:
+            return None
         pcs = np.asarray(trace.pc, np.uint64)
         edges = pcs[:-1] << np.uint64(16) | pcs[1:]
         accesses = np.asarray(accesses, np.uint64)
@@ -164,8 +168,8 @@ class Events:
 def follow(cycle, unit, col, events):
     """Follow ``unit`` from the stepped calls through ``cycle`` until its state at the cycle's
     start repeats, adding the events of each situation the stepped calls did not meet to
-    :class:`Events` ``events``; False where a call leaves the kept cycle or reads volatile
-    memory, or the routine's situations run pass :data:`RUNS`."""
+    :class:`Events` ``events``; False where a call leaves the kept cycle, reads volatile
+    memory or does not return, or the routine's situations run pass :data:`RUNS`."""
     rows, end = cycle.rows, cycle.tail + cycle.period
     unit.cols = [col[c] for c in unit.cells]
     ctx = [col[c] for c in unit.context]

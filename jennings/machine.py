@@ -550,7 +550,8 @@ def reference_orbit(image, pc, acc, max_cycles, limit, machine, volatile=(), ent
             before = mpu.processorCycles
             mpu.step()
             mpu.processorCycles += ref.settle(mpu.processorCycles - before)
-        if mpu.sp > start - 1:
+        returned = mpu.sp > start - 1
+        if returned:
             ref.leave()
         if ref.grew:
             held.clear()
@@ -560,5 +561,8 @@ def reference_orbit(image, pc, acc, max_cycles, limit, machine, volatile=(), ent
             break
         if mpu.jammed:
             end = "jam"
+            break
+        if not returned:
+            end = "cycles"
             break
     return end, states, sorted(accesses), sorted(edges)

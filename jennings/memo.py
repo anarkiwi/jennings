@@ -28,14 +28,18 @@ def orbit(mpu, pc, acc, max_cycles, limit, grain="split", fibre=None, **state):
     All but ``stats``, and the memory and registers left, are those of ``mpu.orbit`` with the
     same ``state`` (its ``keep``, ``volatile``, ``remap``, ``cells`` and ``machine``, a
     :class:`~jennings.machine.Machine`). ``grain`` is one of :data:`GRAINS`, ``fibre`` cells to
-    set apart (``docs/memo.md``), or :data:`AUTO` for those ``counters.loose`` finds.
+    set apart (``docs/memo.md``), or :data:`AUTO` for those ``counters.loose`` finds (none where
+    a call it learns from fails).
     """
     core = mpu._core
     state["grain"] = GRAINS.index(grain)
     if state.get("machine") is not None:
         state["machine"] = state["machine"].native()
     if fibre == AUTO:
-        fibre = list(_loose(mpu, pc, acc=acc, max_cycles=max_cycles, remap=state.get("remap")))
+        try:
+            fibre = list(_loose(mpu, pc, acc=acc, max_cycles=max_cycles, remap=state.get("remap")))
+        except RuntimeError:
+            fibre = None
     *found, stats = core.memo_orbit(pc, acc, max_cycles, limit, fibre=fibre, **state)
     return found[0], found[1], memoryview(found[2]).cast("Q"), memoryview(found[3]).cast("Q"), stats
 

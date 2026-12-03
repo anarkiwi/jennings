@@ -1785,6 +1785,10 @@ fn walk<'a, B: Bus + 'a, I: Over<'a, B, T>, const T: bool>(
             end = End::Jam;
             break;
         }
+        if stop != Stop::Sp {
+            end = End::Cycles;
+            break;
+        }
     }
     if T {
         run.wind_up(cpu, at);

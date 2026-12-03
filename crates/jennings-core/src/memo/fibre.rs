@@ -1804,7 +1804,7 @@ mod tests {
             ..HOW
         };
         let (orbit, stats) = apart(&m, how, &[0x11]);
-        assert_eq!((orbit.end, orbit.states), (End::Open, 301));
+        assert_eq!((orbit.end, orbit.states), (End::Cycles, 23));
         assert!(stats.tape_limited == 1 && stats.tape_known > 0 && stats.tape_failed == 1);
         // Its last RTS starts within the limit, so it returns.
         let (orbit, stats) = apart(

@@ -730,7 +730,7 @@ def _replay(state, cert, remap):
     args = (cert.pc, cert.acc, cert.max_cycles)
     end, states, acc, edges = C.machine(state).orbit(*args, cert.calls, cells=held, remap=remap)
     acc, edges = np.asarray(acc, np.int64), np.asarray(edges, np.int64)
-    if end not in ("open", "closed"):
+    if end not in ("open", "closed", "cycles"):
         return ("replay", "call %d ended as %r" % (states - 1, end)), acc, edges
     stop, rows = C.machine(state).trajectory(*args, cert.calls + 1, held, remap)
     if stop != "sp":
