@@ -19,7 +19,7 @@ PLAY = 0x1000
 
 
 def states(psid):
-    """``(play, states)`` of a test "PSID": 64 KiB of RAM played at :data:`PLAY`."""
+    """``(play, states)`` of a test "PSID": the whole RAM image played at :data:`PLAY`."""
     return PLAY, [bytes(psid)]
 
 
@@ -76,6 +76,7 @@ def latched(psid, play):
     return machine.Machine([machine.Latch(0xD020)], 1000)
 
 
+@pytest.mark.skipif(not NATIVE, reason="native core not built")
 def test_a_tune_runs_on_the_machine_given(tmp_path):
     ram, _ = image("lda $d020\nand #$0f\nclc\nadc #1\nsta $d020\ninc $10\nrts")
     (tmp_path / "t.sid").write_bytes(bytes(ram))
