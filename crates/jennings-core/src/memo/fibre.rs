@@ -1496,7 +1496,7 @@ mod tests {
 
     /// $1000 JSR fast ; JSR five ; INC $11 ; LDA $11 ; AND #3 ; STA $11 ; BEQ + ; LDA #$10 ;
     /// RTS ; + LDA #$10 ; PHA ; RTI ; fast and five as in [`MIXED`]: one call in four
-    /// returns by an RTI, to another PC, over the byte the JSR left on the stack.
+    /// ends by an RTI, at another PC, over the byte the JSR left on the stack.
     const ENDS: &[u8] = &[
         0x20, 0x17, 0x10, 0x20, 0x24, 0x10, 0xE6, 0x11, 0xA5, 0x11, 0x29, 0x03, 0x85, 0x11, 0xF0,
         0x03, 0xA9, 0x10, 0x60, 0xA9, 0x10, 0x48, 0x40, 0xE6, 0x10, 0xA5, 0x10, 0xC9, 0x03, 0xD0,
@@ -1731,14 +1731,12 @@ mod tests {
     }
 
     #[test]
-    fn a_segment_that_ends_the_call_at_another_pc_does_not_rejoin() {
+    fn a_call_that_ends_by_an_rti_at_another_pc_has_not_returned() {
         let m = image(ENDS, &[(0x13, 4)]);
         let (orbit, stats) = apart(&m, HOW, &[0x11]);
-        assert_eq!((orbit.end, orbit.states), (End::Closed, 61));
-        // The tape's call returned the other way in 12 of the calls run by it.
-        assert_eq!((stats.tape_calls, stats.tape_failed), (11, 12));
-        assert_eq!(stats.tape_lost, 0);
-        for limit in 30..62 {
+        assert_eq!((orbit.end, orbit.states), (End::Left, 4));
+        assert_eq!((stats.tape_calls, stats.tape_lost), (0, 0));
+        for limit in 1..8 {
             apart(&m, How { limit, ..HOW }, &[0x11]);
         }
     }

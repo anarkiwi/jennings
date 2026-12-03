@@ -217,13 +217,12 @@ def test_a_jam_and_a_call_that_does_not_return_end_as_the_orbit_does():
     assert (end, states) == ("cycles", 3)
 
 
-def test_a_stack_pointer_that_moves_between_calls_empties_the_memo():
+def test_a_call_that_pulls_its_own_return_ends_as_the_orbit_does():
     ram, _ = image(
         "    inc n\n    lda n\n    and #3\n    bne +\n    pla\n    pla\n+   rts\nn !byte 0"
     )
-    (end, states, _, _), stats = agree(ram, 40)
-    assert (end, states) == ("open", 41)
-    assert all(st["flushes"] >= 1 for st in stats.values())
+    (end, states, _, _), _ = agree(ram, 40)
+    assert (end, states) == ("left", 4)
 
 
 def test_remapped_accesses_are_those_the_orbit_takes():
@@ -285,7 +284,7 @@ def _soup(rng):
         "php\n    inc {d}\n    plp",
         "jsr sub{k}",
         "sta imm{k}+1",
-        "lda #$e8\n    eor flip\n    sta flip",
+        "lda #$02\n    eor flip\n    sta flip",
         "cpx #{n}",
         "asl {c}",
         "rol {d}",

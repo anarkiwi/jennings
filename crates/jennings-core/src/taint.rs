@@ -995,12 +995,10 @@ pub(crate) fn observed_call<B: Bus, O: Observer>(
 /// The stop that ends a run of calls after one that stopped with `stop`: None to go on.
 #[inline(always)]
 pub(crate) fn ended(cpu: &Cpu, stop: Stop) -> Option<Stop> {
-    if stop != Stop::Sp {
-        Some(stop)
-    } else if cpu.jammed {
-        Some(Stop::Jam)
-    } else {
-        None
+    match stop {
+        Stop::Sp | Stop::Left if cpu.jammed => Some(Stop::Jam),
+        Stop::Sp => None,
+        other => Some(other),
     }
 }
 

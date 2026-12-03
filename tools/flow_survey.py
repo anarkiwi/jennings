@@ -355,6 +355,26 @@ def sample_args(parser):
     return parser
 
 
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def sampled(doc, wall, work, summed, argv=None, more=None):
+    """The command line of a tool of ``doc`` over a sample: ``run`` gives each path's record by
+    ``work`` (as :func:`survey` takes it; the options of :func:`limits_parser` of ``wall`` and
+    those ``more(parser)`` adds), ``tally`` prints the lines ``summed(records)`` gives."""
+    p = argparse.ArgumentParser(description=doc.splitlines()[0])
+    sub = p.add_subparsers(dest="command", required=True)
+    run_args = sample_args(sub.add_parser("run", parents=[limits_parser(wall)]))
+    if more is not None:
+        more(run_args)
+    t = sub.add_parser("tally")
+    t.add_argument("out", type=pathlib.Path)
+    opts = p.parse_args(argv)
+    if opts.command == "run":
+        survey(opts, work)
+    else:
+        print("\n".join(summed(load(opts.out))))
+    return 0
+
+
 def main(argv=None):
     """Command line entry."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])

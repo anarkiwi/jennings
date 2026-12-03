@@ -137,8 +137,9 @@ run of calls detects a repeated state without copying memory to Python.
 `orbit(pc, acc, max_cycles, limit, keep=None, volatile=None, remap=None)` runs that loop
 natively: calls of `pc` (each as `run_to_rts_accesses`, `remap` applied) until the digest of
 RAM at `keep` before a call was seen before (`"closed"`), `limit` calls ran (`"open"`), or a
-call loads an address of `volatile` (`"volatile"`), jams (`"jam"`) or does not return within
-`max_cycles` (`"cycles"`), that call included. It
+call loads an address of `volatile` (`"volatile"`), jams (`"jam"`), does not return within
+`max_cycles` (`"cycles"`) or leaves its frame other than by its own RTS (`"left"`,
+[memo.md](memo.md#closure)), that call included. It
 returns `(end, states, accesses, edges)`: the distinct states, the distinct access keys and
 the distinct `pc << 16 | next` of consecutive instructions within a call, both ascending
 uint64 memoryviews. Each set is a 64 Ki-bit page per instruction (and direction), so a call

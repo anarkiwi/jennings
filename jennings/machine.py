@@ -506,7 +506,8 @@ def reference_orbit(image, pc, acc, max_cycles, limit, machine, volatile=(), ent
     ``(A, X, Y, P)`` at entry is added to the set ``entries`` where one is given."""
     np = importlib.import_module("numpy")
     mem = importlib.import_module("jennings.memory").NativeMemory(bytes(image))
-    mpu = importlib.import_module("jennings.devices.mpu6502").MPU(memory=mem)
+    native = importlib.import_module("jennings.devices.mpu6502")
+    mpu, HOME = native.MPU(memory=mem), native.HOME
     ref = _Reference(mpu, machine)
     vol = {a for r in machine.volatile(volatile) for a in r}
     for a in ref.where:
@@ -550,7 +551,8 @@ def reference_orbit(image, pc, acc, max_cycles, limit, machine, volatile=(), ent
             before = mpu.processorCycles
             mpu.step()
             mpu.processorCycles += ref.settle(mpu.processorCycles - before)
-        returned = mpu.sp > start - 1
+        rose = mpu.sp > start - 1
+        returned = (mpu.sp, mpu.pc) == (start, HOME)
         if returned:
             ref.leave()
         if ref.grew:
@@ -563,6 +565,6 @@ def reference_orbit(image, pc, acc, max_cycles, limit, machine, volatile=(), ent
             end = "jam"
             break
         if not returned:
-            end = "cycles"
+            end = "left" if rose else "cycles"
             break
     return end, states, sorted(accesses), sorted(edges)

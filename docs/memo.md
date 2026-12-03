@@ -124,15 +124,22 @@ when closed, `limit + 1` when open, and the calls run when a call loads a volati
 jams or does not return. The memory and registers left behind are those the brute-force orbit
 leaves.
 
-A call returns when SP rises above where it started, as `run_to_rts` has it: by its RTS, or
-by pulling its return address, which counts as a return whatever the call would do next. One
-that has not within `max_cycles` (a long call, a jump to itself, a loop that revisits a state
-within the call) ends the orbit as `"cycles"`, that call included, as a jam ends it as
-`"jam"`. Neither is ever `"closed"`. A closed orbit says every later call is one of the first
-`states - 1` again; that holds of the calls play makes only where each of those returned,
-since the state a call cut short leaves is one no call leaves, and a call that never returns
-has no next call at all. So the first call that does not return ends the orbit before the
-state it leaves is hashed, and every closed orbit's calls all returned. The tape runs only
+A call has returned when the RTS of its own frame has run: SP is where the call started and
+PC is the driver's return address (`HOME`, one past the return `run_to_rts` pushes). A run
+stops as soon as SP rises above the call's frame, and that is a return (`"sp"`) only in that
+state. Where anything else lifted SP there (the call pulled its own return address, an RTI,
+an RTS that took another frame) the call has left its frame without returning (`"left"`):
+the run is cut at that instruction, and what the routine would go on to do depends on a
+stack the driver owns, so nothing is claimed of it. A call that has done neither within
+`max_cycles` (a long call, a jump to itself, a loop that revisits a state within the call)
+has not returned either (`"cycles"`). Either ends the orbit as `"left"` or `"cycles"`, that
+call included, as a jam ends it as `"jam"`. None is ever `"closed"`. A closed orbit says
+every later call is one of the first `states - 1` again; that holds of the calls play makes
+only where each of those returned, since the state a call cut short leaves is one no call
+leaves, and a call that never returns has no next call at all. So the first call that does
+not return ends the orbit before the state it leaves is hashed, and every closed orbit's
+calls all returned. A returned call leaves SP as it found it, so every call of an orbit
+starts with the same SP. The tape runs only
 calls that returned when recorded ([below](#why-this-is-exact)), and a call it would take
 past `max_cycles` is run as an ordinary call, so the same holds under a tape.
 

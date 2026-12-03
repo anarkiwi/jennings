@@ -293,7 +293,8 @@ calls on the devices with nothing memoised. `orbit` is the oracle the memo is te
 Its digest is the RAM (or cells) digest together with the relevant parts' canonical bytes.
 `jennings.machine.reference_orbit` does the same in Python over `NativeMPU.step`, with its
 own cycle table. The tests hold all three to each other. A call that does not return within
-`max_cycles`, the cycles stolen counted, ends the orbit as `"cycles"` in all three, as without
+`max_cycles`, the cycles stolen counted, ends the orbit as `"cycles"` in all three, and one
+that leaves its frame other than by its own RTS as `"left"`, as without
 a machine ([memo.md](memo.md#closure)), so no proof with a machine takes it.
 
 ### `memo.orbit`
