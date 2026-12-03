@@ -1,4 +1,5 @@
-"""Calls that do not return: no route proves an orbit, closure or facts from one."""
+"""Calls that do not return by their own RTS: no route proves an orbit, closure or facts from
+one."""
 
 import dataclasses
 
@@ -9,6 +10,7 @@ from jennings import kept, memo
 from jennings import machine as M
 from jennings.coverage import certificate as V
 from jennings.coverage import facts as F
+from jennings.devices.mpu6502 import HOME
 from jennings.memory import NATIVE
 from test_memo import PLAY, machine
 
@@ -61,9 +63,28 @@ ODD = """
 n !byte 0
 t !byte 0
 """
-#: ``(source, the calls whose entry states are counted, the last one not returning)``.
+#: Play pulls its own return address on its third call, and would go on from there.
+PULLS = """
+    inc n
+    lda n
+    cmp #3
+    bne +
+    pla
+    pla
+-   jmp -
++   rts
+n !byte 0
+"""
+#: Play pulls its own return address at once, and would return to its caller's caller.
+POPS = """
+    pla
+    pla
+    rts
+"""
+#: ``(source, the calls whose entry states are counted, how the last one ends)``.
 STAYS = [(IDLE, 1), (SPIN, 1), (THIRD, 3), (LATE, 256), (ODD, 128)]
-NAMES = ["idle", "spin", "third", "late", "odd"]
+STAYS = [(src, states, "cycles") for src, states in STAYS] + [(PULLS, 3, "left"), (POPS, 1, "left")]
+NAMES = ["idle", "spin", "third", "late", "odd", "pulls", "pops"]
 #: Init keeps the song; play returns for song 0 and never for any other.
 BY_SONG = """
 init:
@@ -87,12 +108,12 @@ def _player(src):
     return _ram("init:\n    rts\nplay:\n" + src)
 
 
-@pytest.mark.parametrize("src,states", STAYS, ids=NAMES)
-def test_the_orbit_ends_at_the_call(src, states):
+@pytest.mark.parametrize("src,states,end", STAYS, ids=NAMES)
+def test_the_orbit_ends_at_the_call(src, states, end):
     ram, syms = image(src)
     ram = bytes(ram)
     want = machine(ram).orbit(PLAY, 0, MAX_CYCLES, 1000, volatile=IO)
-    assert want[:2] == ("cycles", states)
+    assert want[:2] == (end, states)
     cells = memo.state_cells(volatile=IO)
     for grain in memo.GRAINS:
         for fibre in (None, memo.AUTO, [syms.get("n", 0x2000)]):
@@ -102,12 +123,12 @@ def test_the_orbit_ends_at_the_call(src, states):
         assert got[:2] == want[:2], grain
 
 
-@pytest.mark.parametrize("src,states", STAYS, ids=NAMES)
-def test_flow_reports_the_call_by_every_route(src, states):
+@pytest.mark.parametrize("src,states,end", STAYS, ids=NAMES)
+def test_flow_reports_the_call_by_every_route(src, states, end):
     ram = _ram(src)
     for quick in (0, 4, 1 << 18):
         got = memo.flow(machine(ram), PLAY, 0, MAX_CYCLES, 1000, quick=quick, learn=16)
-        assert got[:2] == ("cycles", states), (quick, got[4]["route"])
+        assert got[:2] == (end, states), (quick, got[4]["route"])
 
 
 def test_flow_past_the_learned_calls_does_not_close(monkeypatch):
@@ -139,8 +160,8 @@ def _refused(src, **more):
     return True
 
 
-@pytest.mark.parametrize("src,_", STAYS, ids=NAMES)
-def test_closure_and_certify_refuse(src, _):
+@pytest.mark.parametrize("src", [s[0] for s in STAYS], ids=NAMES)
+def test_closure_and_certify_refuse(src):
     assert _refused(src)
 
 
@@ -171,12 +192,12 @@ def test_the_certificate_closure_reports_the_call():
     assert (got.end, got.ok) == ("cycles", False)
 
 
-@pytest.mark.parametrize("src,states", STAYS, ids=NAMES)
-def test_the_machine_paths_end_at_the_call(src, states):
+@pytest.mark.parametrize("src,states,end", STAYS, ids=NAMES)
+def test_the_machine_paths_end_at_the_call(src, states, end):
     ram = _ram(src)
     mach = M.Machine([M.Latch(0xD020)], 1000)
     want = machine(ram).orbit(PLAY, 0, MAX_CYCLES, 1000, volatile=IO, machine=mach)
-    assert want[:2] == ("cycles", states)
+    assert want[:2] == (end, states)
     ref = M.reference_orbit(ram, PLAY, 0, MAX_CYCLES, 1000, mach, IO)
     assert ref == (want[0], want[1], list(want[2]), list(want[3]))
     got = memo.orbit(machine(ram), PLAY, 0, MAX_CYCLES, 1000, volatile=IO, machine=mach)
@@ -184,3 +205,36 @@ def test_the_machine_paths_end_at_the_call(src, states):
     got = memo.flow(machine(ram), PLAY, 0, MAX_CYCLES, 1000, quick=4, machine=mach, volatile=IO)
     assert got[:2] == want[:2]
     assert _refused(src, machine=mach)
+
+
+@pytest.mark.parametrize("src,op", [("    rti\n", 0x40), ("    pla\n    rts\n", 0x60)])
+def test_a_return_that_takes_another_frame_is_not_the_calls_own(src, op):
+    ram = _ram(THIRD.replace("-   jmp -\n", src))
+    assert op in ram[PLAY + 8 : PLAY + 12]
+    for run in (
+        lambda m: m.orbit(PLAY, 0, MAX_CYCLES, 100),
+        lambda m: memo.orbit(m, PLAY, 0, MAX_CYCLES, 100),
+    ):
+        m = machine(ram)
+        m.sp = 0xF0
+        assert run(m)[:2] == ("left", 3)
+        assert m.sp > 0xF0
+
+
+def test_a_call_that_returns_is_left_at_home():
+    m = machine(_ram(THIRD))
+    assert m.trajectory(PLAY, 0, MAX_CYCLES, 2, [0])[0] == "sp"
+    assert (m.sp, m.pc) == (0xFF, HOME)
+    m = machine(_ram(PULLS))
+    assert m.trajectory(PLAY, 0, MAX_CYCLES, 3, [0])[0] == "left"
+    assert m.sp == 0xFF and m.pc != HOME
+
+
+def test_breaks_that_wrap_the_stack_back_to_the_calls_start_are_no_return():
+    ram = _ram("    brk\n")
+    assert ram[0xFFFE] == ram[0xFFFF] == ram[0] == 0
+    m = machine(ram)
+    assert m.trajectory(PLAY, 0, MAX_CYCLES, 1, [0])[0] == "left"
+    assert (m.sp, m.pc) == (0xFF, 0)
+    assert machine(ram).orbit(PLAY, 0, MAX_CYCLES, 10)[:2] == ("left", 1)
+    assert memo.orbit(machine(ram), PLAY, 0, MAX_CYCLES, 10)[:2] == ("left", 1)

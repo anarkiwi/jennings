@@ -5,7 +5,6 @@ over the limit from call 0 and the far routes on the fed route's learning, in co
 processes (``--only``, ``--n`` and ``--seed`` as ``flow_survey``); ``tally OUT`` sums orders.
 """
 
-import argparse
 import collections
 import pathlib
 import sys
@@ -127,16 +126,7 @@ def tally(rows, orders=ORDERS):
 
 def main(argv=None):
     """Command line entry."""
-    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    sub = p.add_subparsers(dest="command", required=True)
-    flow_survey.sample_args(sub.add_parser("run", parents=[flow_survey.limits_parser(900)]))
-    t = sub.add_parser("tally")
-    t.add_argument("out", type=pathlib.Path)
-    opts = p.parse_args(argv)
-    if opts.command == "run":
-        flow_survey.survey(opts, timed)
-    else:
-        print("\n".join(tally(flow_survey.load(opts.out))))
+    flow_survey.sampled(__doc__, 900, timed, tally, argv)
 
 
 if __name__ == "__main__":

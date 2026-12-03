@@ -37,6 +37,9 @@ else:  # pragma: no cover - sdist install without the native core
     MAX_SEGMENTS = 256
     MAX_FORKS = 1 << 24
 
+#: The PC the RTS of a call's own frame returns to: one past the return ``run_to_rts`` pushes.
+HOME = 0x0002
+
 __all__ = [
     "MPU",
     "NativeMPU",
@@ -51,6 +54,7 @@ __all__ = [
     "REG",
     "CONST",
     "BASE",
+    "HOME",
     "MAX_SEGMENTS",
     "MAX_FORKS",
     "ILLEGAL_OPCODES",
@@ -519,9 +523,10 @@ class NativeMPU(MPU):  # pylint: disable=too-many-public-methods
         Each call runs as :meth:`run_to_rts_accesses`; before each, the
         :meth:`~jennings.memory.NativeMemory.digest` of RAM at ``keep`` (default all) is taken
         and the calls end at one seen before, after ``limit`` calls, or after a call that
-        loads an address of ``volatile`` (spans as ``keep``), jams or does not return within
-        ``max_cycles``. Returns ``(end, states, accesses, edges)``: ``end`` ``"closed"``,
-        ``"open"``, ``"volatile"``, ``"jam"``, ``"cycles"`` or ``"stop"``; ``states`` the
+        loads an address of ``volatile`` (spans as ``keep``), jams, does not return within
+        ``max_cycles`` or leaves its frame other than by its own RTS. Returns ``(end, states,
+        accesses, edges)``: ``end`` ``"closed"``, ``"open"``, ``"volatile"``, ``"jam"``,
+        ``"cycles"``, ``"left"`` or ``"stop"``; ``states`` the
         distinct states; ``accesses`` the distinct access keys
         (``pc << 17 | write << 16 | addr``, ``remap`` applied) and ``edges`` the distinct
         ``pc << 16 | next`` of consecutive instructions within a call, both ascending uint64

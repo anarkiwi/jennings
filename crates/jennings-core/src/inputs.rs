@@ -24,7 +24,7 @@ use crate::access::{Accesses, Remap, ZERO};
 use crate::bus::Bus;
 use crate::cpu::Cpu;
 use crate::memo::{reg_use, regs};
-use crate::run::{AddrSet, Stop};
+use crate::run::{returned, AddrSet, Stop};
 use crate::taint::{ended, FxMap, FxSet, REG};
 
 /// The windows kept to tell a window alike an earlier one, at most.
@@ -557,7 +557,7 @@ impl Check {
         found.written = 0;
         loop {
             if cpu.sp as i32 > ctx.base as i32 - 1 {
-                return Stop::Sp;
+                return returned(cpu, ctx.base as i32);
             }
             if cpu.cycles >= ctx.end {
                 return Stop::Cycles;

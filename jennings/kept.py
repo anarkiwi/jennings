@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from jennings.devices.mpu6502 import REG
+from jennings.devices.mpu6502 import HOME, REG
 
 #: The most calls a unit is followed for.
 CHAIN = 1 << 24
@@ -129,7 +129,7 @@ class Cycle:
         m = self.machine.m
         start = m.sp
         trace, accesses = m.run_to_rts_accesses(pc, acc, max_cycles)
-        if m.jammed or m.sp <= start - 1:
+        if m.jammed or (m.sp, m.pc) != (start, HOME):
             return None
         pcs = np.asarray(trace.pc, np.uint64)
         edges = pcs[:-1] << np.uint64(16) | pcs[1:]

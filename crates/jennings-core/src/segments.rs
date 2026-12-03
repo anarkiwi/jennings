@@ -23,7 +23,7 @@ use crate::bus::Bus;
 use crate::cpu::Cpu;
 use crate::memo::{reg_use, regs};
 use crate::orbit::Keys;
-use crate::run::{AddrSet, Stop};
+use crate::run::{returned, AddrSet, Stop};
 use crate::taint::{ended, FxMap, FxSet, REG};
 
 /// The location of the SP a call was entered with: its first segment stores it, and the test
@@ -763,7 +763,10 @@ fn run<B: Bus>(
     let mut first = true;
     loop {
         if cpu.sp as i32 > above {
-            return Exit::Return;
+            return match returned(cpu, above + 1) {
+                Stop::Sp => Exit::Return,
+                left => Exit::Stop(left),
+            };
         }
         if cpu.cycles >= end {
             return Exit::Stop(Stop::Cycles);

@@ -177,7 +177,8 @@ def closure(
     """:class:`Closed` of entry `pc` called again and again with ``A = 0`` from the flat `image`
     by :func:`jennings.memo.orbit` over :func:`jennings.memo.state_cells`, `volatile` and
     `inputs` volatile but where `machine` answers; None where it stays open within `limit`
-    calls, a call loads a volatile address, jams or does not return within `max_cycles`."""
+    calls, a call loads a volatile address, jams or does not return by the RTS of its own
+    frame within `max_cycles`."""
     spans = [range(lo, hi) for lo, hi in (*volatile, *inputs)]
     held = spans if machine is None else machine.volatile(spans)
     cells = memo.state_cells(keep=(range(0x10000),), volatile=held)

@@ -21,7 +21,7 @@ use crate::bus::Bus;
 use crate::cpu::Cpu;
 use crate::flow_gen::FLOW;
 use crate::orbit::{End, Keys, Orbit};
-use crate::run::{AddrSet, Stop};
+use crate::run::{returned, AddrSet, Stop};
 use crate::taint::{Fx, FxMap, FxSet, Kind, REG};
 use fibre::{Fibre, Notes};
 
@@ -1399,7 +1399,7 @@ impl<'a, I: Bus, S: FnMut() -> bool> Run<'_, '_, I, S> {
         let (mut first, mut left) = (true, until.map_or(0, |u| u.1));
         let stop = loop {
             if cpu.sp as i32 > sp_above {
-                break Stop::Sp;
+                break returned(cpu, sp_above + 1);
             }
             if cpu.cycles >= end {
                 break Stop::Cycles;
@@ -1786,7 +1786,10 @@ fn walk<'a, B: Bus + 'a, I: Over<'a, B, T>, const T: bool>(
             break;
         }
         if stop != Stop::Sp {
-            end = End::Cycles;
+            end = match stop {
+                Stop::Left => End::Left,
+                _ => End::Cycles,
+            };
             break;
         }
     }
@@ -2337,5 +2340,40 @@ mod tests {
                 assert_eq!(edges, sorted(want.1));
             }
         }
+    }
+
+    #[test]
+    fn a_call_from_another_stack_pointer_empties_the_memo() {
+        let m = image(COUNTERS, &[]);
+        let mut bus = Box::new(*m);
+        let none = AddrSet::default();
+        memo_calls(
+            &mut *bus,
+            PLAY,
+            0,
+            MAX_CYCLES,
+            &none,
+            Grain::Call,
+            |calls| {
+                let mut flushes = Vec::new();
+                for sp in [0xFF, 0xFF, 0xFF, 0xFF, 0xF0, 0xF0, 0xFF] {
+                    let mut cpu = Cpu::new();
+                    cpu.sp = sp;
+                    let (ram, regs_after, _, _) = alone(&m, &[], &cpu);
+                    assert_eq!(calls.call(&mut cpu), Stop::Sp);
+                    let got: Vec<u8> = (0..=0xFFFF).map(|a| calls.peek(a)).collect();
+                    assert!(got == ram && regs(&cpu) == regs_after);
+                    for (a, &v) in m.iter().enumerate() {
+                        if got[a] != v {
+                            calls.poke(a as u16, v);
+                        }
+                    }
+                    flushes.push(calls.stats().flushes);
+                }
+                let grew: Vec<bool> = flushes.windows(2).map(|w| w[1] > w[0]).collect();
+                assert_eq!(grew[1..], [false, false, true, false, true]);
+                assert!(calls.stats().hits > 0);
+            },
+        );
     }
 }

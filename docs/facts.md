@@ -62,7 +62,8 @@ it proves none.
 `inputs`, and the registers a call hands the next), `volatile` and `inputs` volatile, and gives
 `Closed(calls, accesses, edges)` where the whole state at a call's entry repeats an earlier
 one within `limit` calls; None where it stays open, a call loads a volatile address (an input
-load included), jams or does not return within `max_cycles` (the orbit's `"cycles"`). That is
+load included), jams or does not return: within `max_cycles` (the orbit's `"cycles"`) or by
+the RTS of its own frame (`"left"`). That is
 exact by determinism alone: from the repeat on, every call is one of the first `calls` again,
 and each of those returned, so they hold every access, edge, fetch and slot there will ever be
 ([memo.md](memo.md#closure)). A state whose closure is None for any of these reasons goes to

@@ -44,8 +44,10 @@ pub enum Stop {
     Cycles,
     /// PC entered `stop_pcs` (before executing it).
     Pc,
-    /// SP rose above `sp_above`.
+    /// SP rose above `sp_above`; of a call, by the RTS of its own frame ([`returned`]).
     Sp,
+    /// A call's SP rose above its frame otherwise: a pull, an RTI, an RTS of another frame.
+    Left,
     /// A JAM executed.
     Jam,
     /// The `stopped` probe asked to stop after an instruction.
@@ -95,6 +97,21 @@ impl Trace {
             self.sp.push(cpu.sp);
             self.p.push(cpu.p());
         }
+    }
+}
+
+/// The PC the RTS of a call's own frame returns to: one past the return [`run_to_rts`] pushes.
+pub const HOME: u16 = 0x0002;
+
+/// How a call that started with SP at `start` ended once its SP rose above its frame:
+/// [`Stop::Sp`] where SP is `start` again and PC is [`HOME`], as the RTS of its own frame
+/// leaves them, else [`Stop::Left`].
+#[inline(always)]
+pub fn returned(cpu: &Cpu, start: i32) -> Stop {
+    if cpu.sp as i32 == start && cpu.pc == HOME {
+        Stop::Sp
+    } else {
+        Stop::Left
     }
 }
 
@@ -202,9 +219,10 @@ fn run<const FULL: bool, B: Bus, S: FnMut() -> bool>(
     stop
 }
 
-/// Call `pc` with `A = acc` until its balancing RTS lifts SP above its start.
+/// Call `pc` with `A = acc` until SP rises above its start: [`Stop::Sp`] where the RTS of the
+/// call's own frame did that, [`Stop::Left`] where anything else did ([`returned`]).
 ///
-/// The dummy return `$0100` is pushed first (`vagrant_moses.cpu.run_to_rts`);
+/// The dummy return is pushed first (`vagrant_moses.cpu.run_to_rts`);
 /// `stop_pcs` are checked before each instruction (`run_to_rts_until`).
 #[allow(clippy::too_many_arguments)]
 pub fn run_to_rts<B: Bus, S: FnMut() -> bool>(
@@ -239,6 +257,10 @@ pub fn run_to_rts<B: Bus, S: FnMut() -> bool>(
             ..Until::default()
         };
         run_until(cpu, bus, &mut until, stopped)
+    };
+    let stop = match stop {
+        Stop::Sp => returned(cpu, start_sp),
+        other => other,
     };
     if stop == Stop::Sp {
         bus.leave(cpu.cycles);
