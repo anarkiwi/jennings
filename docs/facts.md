@@ -47,6 +47,8 @@ gives `Facts`:
 | `certificates` | per state, in order, its JSON-ready record ([records](#records)); with `values`, the entries below |
 | `states` | per state, in order, its own `accesses` |
 | `assumed` | what the facts rest on beside the check, `assumed` |
+| `entry` | with a machine, `{register: tuple of values}` the calls enter with, for `a`, `x`, `y` and the flags `c`, `z`, `i`, `d`, `v`, `n`, from the states' closures ([devices](devices.md#factscertify-and-certificatecertify)); None without one or where a state's orbit stays open |
+| `driver` | with a machine whose device runs the host's code between calls, the `(addr, store)` it read or wrote, joined over the states' closures ([devices](devices.md#the-hosts-code-between-calls)); None as `entry` is |
 | `cells` | `{addr: tuple of values}` joined over the states (`cell_sets`), None without `values` or where a state leaves a cell open |
 | `scratch` | the bytes dead at entry from every state (`scratch_set`), None without `values` |
 | `slots`, `bases` | `{(pc, store, i): frozenset}` of addresses and of `(base, index)` over every state (`slot_sets`), None without `values` |

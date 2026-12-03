@@ -10,6 +10,10 @@ use crate::cpu::Cpu;
 /// a bus that tells them apart (observers see data `LOAD`/`STORE` only)
 /// overrides the rest.
 pub trait Bus {
+    /// Whether this bus, or one under it, has devices ([`crate::device::DevBus`]): only then
+    /// does the CPU call [`Bus::begin`] and [`Bus::settle`] around each instruction.
+    const DEVICES: bool = false;
+
     fn read(&mut self, addr: u16) -> u8;
     fn write(&mut self, addr: u16, v: u8);
 
@@ -69,6 +73,124 @@ pub trait Bus {
     fn poke(&mut self, addr: u16, v: u8) {
         self.write(addr, v)
     }
+
+    /// Before an instruction (with [`Bus::DEVICES`] only).
+    #[inline(always)]
+    fn begin(&mut self, _cpu: &Cpu) {}
+
+    /// After an instruction of `n` cycles (with [`Bus::DEVICES`] only): the cycles stolen.
+    #[inline(always)]
+    fn settle(&mut self, _n: u32) -> u32 {
+        0
+    }
+
+    /// A call enters with the cycle count at `cycles`.
+    #[inline(always)]
+    fn entry(&mut self, _cycles: u64) {}
+
+    /// A call returns with the cycle count at `cycles`, just past its final `RTS`.
+    #[inline(always)]
+    fn leave(&mut self, _cycles: u64) {}
+
+    /// Whether a device answers `addr` with the 6510 port as it is.
+    #[inline(always)]
+    fn mapped(&mut self, _addr: u16) -> bool {
+        false
+    }
+
+    /// Whether whether a device answers `addr` depends on the 6510 port at `$00`/`$01`.
+    #[inline(always)]
+    fn ranged(&self, _addr: u16) -> bool {
+        false
+    }
+
+    /// Whether no cycle can be stolen while the CPU runs `n` cycles from the count `cycles`.
+    #[inline(always)]
+    fn quiet(&mut self, _cycles: u64, _n: u64) -> bool {
+        true
+    }
+
+    /// Whether a device was accessed or a cycle stolen since last asked.
+    #[inline(always)]
+    fn touched(&mut self) -> bool {
+        false
+    }
+
+    /// Whether the last instruction accessed a device.
+    #[inline(always)]
+    fn stepped_device(&self) -> bool {
+        false
+    }
+
+    /// The devices' whole state, to put back with [`Bus::load_devices`].
+    fn save_devices(&mut self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    /// Put back what [`Bus::save_devices`] gave.
+    fn load_devices(&mut self, _state: &[u8]) {}
+
+    /// Append the devices' part of the state the next call enters with.
+    fn device_state(&mut self, _out: &mut Vec<u8>) {}
+
+    /// Whether a device part became part of the state since last asked.
+    fn grew(&mut self) -> bool {
+        false
+    }
+
+    /// `(addr, old, new)` of the writes devices made to memory as the last call left, taken.
+    fn take_driven(&mut self) -> Vec<(u16, u8, u8)> {
+        Vec::new()
+    }
+
+    /// A, X, Y and P the call just entered starts with, where a device gives them.
+    fn entry_regs(&mut self) -> Option<[u8; 4]> {
+        None
+    }
+
+    /// Whether a load reached a device's input since last asked.
+    fn read_input(&mut self) -> bool {
+        false
+    }
+}
+
+/// The [`Bus`] methods a bus over `self.$inner` passes on for devices.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! forward_devices {
+    ($inner:ty, $($f:tt)+) => {
+        const DEVICES: bool = <$inner as $crate::Bus>::DEVICES;
+
+        #[inline(always)]
+        fn begin(&mut self, cpu: &$crate::Cpu) {
+            self.$($f)+.begin(cpu)
+        }
+
+        #[inline(always)]
+        fn settle(&mut self, n: u32) -> u32 {
+            self.$($f)+.settle(n)
+        }
+
+        #[inline(always)]
+        fn entry(&mut self, cycles: u64) {
+            self.$($f)+.entry(cycles)
+        }
+
+        #[inline(always)]
+        fn leave(&mut self, cycles: u64) {
+            self.$($f)+.leave(cycles)
+        }
+
+        #[inline(always)]
+        fn entry_regs(&mut self) -> Option<[u8; 4]> {
+            self.$($f)+.entry_regs()
+        }
+
+        #[inline(always)]
+        fn take_driven(&mut self) -> Vec<(u16, u8, u8)> {
+            self.$($f)+.take_driven()
+        }
+    };
 }
 
 impl Bus for [u8; 0x10000] {

@@ -218,23 +218,32 @@ pub fn run_to_rts<B: Bus, S: FnMut() -> bool>(
     stopped: S,
 ) -> Stop {
     let start_sp = cpu.sp as i32;
+    bus.entry(cpu.cycles);
     for byte in [0x00, 0x01] {
         bus.write(0x100 | cpu.sp as u16, byte);
         cpu.sp = cpu.sp.wrapping_sub(1);
     }
     cpu.a = acc;
-    cpu.pc = pc;
-    if stop_pcs.is_none() {
-        return to_rts(cpu, bus, start_sp - 1, max_cycles, trace, stopped);
+    if B::DEVICES {
+        cpu.take_regs(bus.entry_regs());
     }
-    let mut until = Until {
-        sp_above: Some(start_sp - 1),
-        max_cycles: Some(max_cycles),
-        stop_pcs,
-        trace,
-        ..Until::default()
+    cpu.pc = pc;
+    let stop = if stop_pcs.is_none() {
+        to_rts(cpu, bus, start_sp - 1, max_cycles, trace, stopped)
+    } else {
+        let mut until = Until {
+            sp_above: Some(start_sp - 1),
+            max_cycles: Some(max_cycles),
+            stop_pcs,
+            trace,
+            ..Until::default()
+        };
+        run_until(cpu, bus, &mut until, stopped)
     };
-    run_until(cpu, bus, &mut until, stopped)
+    if stop == Stop::Sp {
+        bus.leave(cpu.cycles);
+    }
+    stop
 }
 
 /// [`run_until`] with only `sp_above`, `max_cycles` and `trace`, as [`run_to_rts`] sets them

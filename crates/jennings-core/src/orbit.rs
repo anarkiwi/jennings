@@ -11,6 +11,8 @@ use crate::run::{AddrSet, Stop};
 use crate::taint::{observed_call, Observer, LOAD, STORE};
 
 const STEP: u32 = 1 << 31;
+/// The 128-bit FNV prime, folding the devices' state bytes into a call's digest.
+const FNV: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013B;
 
 /// A call's instructions and data accesses as [`orbit`] keeps them: [`STEP`] with each
 /// instruction's PC, then `write << 16 | addr` of each data access it names.
@@ -142,13 +144,24 @@ pub fn orbit<B: Bus>(
     mut stopped: impl FnMut() -> bool,
 ) -> Orbit {
     let (mut accesses, mut edges) = (Keys::new(1 << 17), Keys::new(1 << 16));
-    let (mut seen, mut end) = (HashSet::new(), End::Open);
+    let (mut seen, mut end, mut states) = (HashSet::new(), End::Open, 0);
+    let mut dev = Vec::new();
     let (mut eng, mut calls) = (Walk::default(), Classes::default());
     for k in 0..=limit {
-        if !seen.insert(digest(cpu, bus)) {
+        let mut state = digest(cpu, bus);
+        if B::DEVICES {
+            dev.clear();
+            bus.device_state(&mut dev);
+            for &b in &dev {
+                state = (state ^ b as u128).wrapping_mul(FNV);
+            }
+            state ^= dev.len() as u128;
+        }
+        if !seen.insert(state) {
             end = End::Closed;
             break;
         }
+        states += 1;
         if k == limit {
             break;
         }
@@ -172,6 +185,10 @@ pub fn orbit<B: Bus>(
                 read_volatile |= key & 1 << 16 == 0 && volatile.contains(key as u16);
             }
         }
+        if B::DEVICES && bus.grew() {
+            seen.clear();
+        }
+        read_volatile |= B::DEVICES && bus.read_input();
         if stop == Stop::Stopped {
             end = End::Stopped;
             break;
@@ -187,7 +204,7 @@ pub fn orbit<B: Bus>(
     }
     Orbit {
         end,
-        states: seen.len(),
+        states,
         accesses: accesses.sorted(),
         edges: edges.sorted(),
     }

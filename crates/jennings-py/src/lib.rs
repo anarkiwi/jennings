@@ -11,7 +11,10 @@ use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+mod machine;
+
 use jennings_core::kept::{follow_all, Cycle as KeptCycle, Routine, Unit as KeptUnit};
+use jennings_core::DevBus;
 use jennings_core::{
     cells_digest, cut_calls_given, fetch_calls, memo_orbit, memo_orbit_fibre, orbit, periods,
     run_to_rts, run_until, slot_calls, trajectory, value_calls, Access, Accesses, AddrSet, Bus,
@@ -19,6 +22,7 @@ use jennings_core::{
     Learn, Opcodes, Periodic, Placed, RamBus, Remap, Segment, Slots, Stop, Trace, Until, Valued,
     BASE, CONST, MAX_FORKS, MAX_SEGMENTS, REG,
 };
+use machine::PyMachine;
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::ffi;
@@ -795,6 +799,28 @@ macro_rules! remapped {
     };
 }
 
+/// The error of a driver that needs plain memory.
+fn plain() -> PyErr {
+    PyValueError::new_err("this needs a memory with nothing mapped, watched or observed")
+}
+
+/// `volatile` as an [`AddrSet`], with a machine less the addresses it answers: its inputs
+/// are volatile only in the banks their parts answer in, which the bus tells.
+fn volatile_of(
+    volatile: Option<&Bound<'_, PyAny>>,
+    machine: Option<&Bound<'_, PyMachine>>,
+) -> PyResult<AddrSet> {
+    let given = volatile.map_or(Ok(vec![]), spans)?;
+    if let Some(m) = machine {
+        return Ok(m.get().volatile_set(&given, false));
+    }
+    let mut vol = AddrSet::default();
+    for (lo, hi) in given {
+        vol.insert_range(lo, hi);
+    }
+    Ok(vol)
+}
+
 fn ending(e: End) -> &'static str {
     match e {
         End::Closed => "closed",
@@ -1146,8 +1172,8 @@ impl Core {
     /// `pc << 17 | write << 16 | addr` (`pc` the instruction's start), `remap`'s
     /// instructions' accesses redirected; with `bases` also each access's base
     /// (`jennings_core::Base`) as a little-endian uint16, else None.
-    #[pyo3(signature = (pc, acc, max_cycles, remap=None, bases=false))]
-    #[allow(clippy::type_complexity)]
+    #[pyo3(signature = (pc, acc, max_cycles, remap=None, bases=false, machine=None))]
+    #[allow(clippy::type_complexity, clippy::too_many_arguments)]
     fn run_to_rts_accesses<'py>(
         &self,
         py: Python<'py>,
@@ -1156,6 +1182,7 @@ impl Core {
         max_cycles: u64,
         remap: Option<&Bound<'py, PyRemap>>,
         bases: bool,
+        machine: Option<&Bound<'py, PyMachine>>,
     ) -> PyResult<(
         Bound<'py, PyBytes>,
         Bound<'py, PyBytes>,
@@ -1164,24 +1191,48 @@ impl Core {
     )> {
         let mut tr = Trace::new(false);
         let rm = remap.map(|r| &r.get().0);
-        let (log, based) = self.drive(py, true, |cpu, bus, stop| {
-            let mut acc_bus = if bases {
-                Accesses::with_bases(bus, rm)
-            } else {
-                Accesses::new(bus, rm)
-            };
-            run_to_rts(
-                cpu,
-                &mut acc_bus,
-                pc,
-                acc as u8,
-                None,
-                max_cycles,
-                Some(&mut tr),
-                || stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed),
-            );
-            (acc_bus.log, acc_bus.bases)
+        let mut mach = machine.map(|m| m.get().fresh()).transpose()?;
+        let got = self.drive(py, true, |cpu, bus, stop| {
+            let stopped = || stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed);
+            macro_rules! go {
+                ($b:expr) => {{
+                    let mut acc_bus = if bases {
+                        Accesses::with_bases($b, rm)
+                    } else {
+                        Accesses::new($b, rm)
+                    };
+                    let tr = Some(&mut tr);
+                    run_to_rts(
+                        cpu,
+                        &mut acc_bus,
+                        pc,
+                        acc as u8,
+                        None,
+                        max_cycles,
+                        tr,
+                        stopped,
+                    );
+                    (acc_bus.log, acc_bus.bases)
+                }};
+            }
+            match mach.as_mut() {
+                Some(m) => {
+                    let mut ram = RamBus::of(bus.inner.mem)?;
+                    let mut dev = DevBus::new(&mut ram, m);
+                    Some(go!(&mut dev))
+                }
+                None => Some(go!(bus)),
+            }
         })?;
+        if let Some(m) = machine {
+            m.get().failed()?;
+            if mach.as_ref().is_some_and(|f| f.refused) {
+                return Err(PyValueError::new_err(
+                    "a device wrote memory in leave without JN_WRITES_MEMORY",
+                ));
+            }
+        }
+        let (log, based) = got.ok_or_else(plain)?;
         let (pcs, cycles, _) = columns(py, tr);
         let bytes: Vec<u8> = log.iter().flat_map(|v| v.to_le_bytes()).collect();
         let based: Vec<u8> = based.iter().flat_map(|v| v.to_le_bytes()).collect();
@@ -1423,7 +1474,7 @@ impl Core {
     /// `pc << 16 | next` of consecutive instructions within a call, both ascending
     /// little-endian uint64. `cells`, locations (addresses, `REG` + a register index), are
     /// the state hashed in place of the RAM at `keep`.
-    #[pyo3(signature = (pc, acc, max_cycles, limit, keep=None, volatile=None, remap=None, cells=None))]
+    #[pyo3(signature = (pc, acc, max_cycles, limit, keep=None, volatile=None, remap=None, cells=None, machine=None))]
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
     fn orbit<'py>(
         &self,
@@ -1436,6 +1487,7 @@ impl Core {
         volatile: Option<&Bound<'py, PyAny>>,
         remap: Option<&Bound<'py, PyRemap>>,
         cells: Option<Vec<u32>>,
+        machine: Option<&Bound<'py, PyMachine>>,
     ) -> PyResult<(
         &'static str,
         usize,
@@ -1444,14 +1496,31 @@ impl Core {
     )> {
         let keep = keep.map_or(Ok(vec![(0, 0x10000)]), spans)?;
         let cells = cells.map(locations).transpose()?;
-        let mut vol = AddrSet::default();
-        for (lo, hi) in volatile.map_or(Ok(vec![]), spans)? {
-            vol.insert_range(lo, hi);
-        }
+        let vol = volatile_of(volatile, machine)?;
         let rm = remap.map(|r| &r.get().0);
+        let mut mach = machine.map(|m| m.get().fresh()).transpose()?;
         let o = self.drive(py, true, |cpu, bus, stop| {
             let flat = bus.inner.mem;
-            on_ram!(bus, |b| orbit(
+            if let Some(m) = mach.as_mut() {
+                let mut ram = RamBus::of(flat)?;
+                let mut dev = DevBus::new(&mut ram, m);
+                return Some(orbit(
+                    cpu,
+                    &mut dev,
+                    pc,
+                    acc as u8,
+                    max_cycles,
+                    limit,
+                    rm,
+                    &vol,
+                    |c, b| match &cells {
+                        Some(cl) => cells_digest(c, b, &mut |b, a| b.peek(a), cl),
+                        None => flat.digest(keep.iter().copied()),
+                    },
+                    || stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed),
+                ));
+            }
+            Some(on_ram!(bus, |b| orbit(
                 cpu,
                 b,
                 pc,
@@ -1465,8 +1534,17 @@ impl Core {
                     None => flat.digest(keep.iter().copied()),
                 },
                 || stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed),
-            ))
+            )))
         })?;
+        if let Some(m) = machine {
+            m.get().failed()?;
+            if mach.as_ref().is_some_and(|f| f.refused) {
+                return Err(PyValueError::new_err(
+                    "a device wrote memory in leave without JN_WRITES_MEMORY",
+                ));
+            }
+        }
+        let o = o.ok_or_else(plain)?;
         Ok((
             ending(o.end),
             o.states,
@@ -1483,7 +1561,7 @@ impl Core {
     /// gives them, `stats` a dict of `jennings_core::MemoStats`. The memory must have nothing
     /// mapped, watched or observed. `fibre`, addresses, sets those tracked cells apart
     /// (`jennings_core::memo_orbit_fibre`).
-    #[pyo3(signature = (pc, acc, max_cycles, limit, keep=None, volatile=None, remap=None, cells=None, grain=3, fibre=None))]
+    #[pyo3(signature = (pc, acc, max_cycles, limit, keep=None, volatile=None, remap=None, cells=None, grain=3, fibre=None, machine=None))]
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
     fn memo_orbit<'py>(
         &self,
@@ -1498,6 +1576,7 @@ impl Core {
         cells: Option<Vec<u32>>,
         grain: u8,
         fibre: Option<Vec<u16>>,
+        machine: Option<&Bound<'py, PyMachine>>,
     ) -> PyResult<(
         &'static str,
         usize,
@@ -1512,7 +1591,7 @@ impl Core {
             3 => Grain::Split,
             _ => return Err(PyValueError::new_err("grain is 0, 1, 2 or 3")),
         };
-        let (mut kept, mut regs, mut vol) = (AddrSet::default(), Vec::new(), AddrSet::default());
+        let (mut kept, mut regs) = (AddrSet::default(), Vec::new());
         match cells.map(locations).transpose()? {
             Some(cl) => {
                 for c in cl {
@@ -1529,14 +1608,23 @@ impl Core {
                 }
             }
         }
-        for (lo, hi) in volatile.map_or(Ok(vec![]), spans)? {
-            vol.insert_range(lo, hi);
-        }
+        let vol = volatile_of(volatile, machine)?;
         let rm = remap.map(|r| &r.get().0);
+        let mut mach = machine.map(|m| m.get().fresh()).transpose()?;
+        if mach.is_some() && fibre.as_deref().is_some_and(|f| !f.is_empty()) {
+            return Err(PyValueError::new_err("a fibre is refused with a machine"));
+        }
         let got = self.drive(py, true, |cpu, bus, stop| {
             let mut ram = RamBus::of(bus.inner.mem)?;
             let (ram, acc) = (&mut ram, acc as u8);
             let stopped = || stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed);
+            if let Some(m) = mach.as_mut() {
+                let mut dev = DevBus::new(ram, m);
+                return Some(memo_orbit(
+                    cpu, &mut dev, pc, acc, max_cycles, limit, rm, &vol, &kept, &regs, grain,
+                    stopped,
+                ));
+            }
             Some(match fibre.as_deref().unwrap_or_default() {
                 [] => memo_orbit(
                     cpu, ram, pc, acc, max_cycles, limit, rm, &vol, &kept, &regs, grain, stopped,
@@ -1547,10 +1635,16 @@ impl Core {
                 ),
             })
         })?;
+        if let Some(m) = machine {
+            m.get().failed()?;
+            if mach.as_ref().is_some_and(|f| f.refused) {
+                return Err(PyValueError::new_err(
+                    "a device wrote memory in leave without JN_WRITES_MEMORY",
+                ));
+            }
+        }
         let Some((o, st)) = got else {
-            return Err(PyValueError::new_err(
-                "memo_orbit needs a memory with nothing mapped, watched or observed",
-            ));
+            return Err(plain());
         };
         let stats = PyDict::new(py);
         for (name, v) in [
@@ -1582,6 +1676,20 @@ impl Core {
         }
         stats.set_item("roots", st.roots)?;
         stats.set_item("fanout", st.fanout)?;
+        if let Some(m) = mach {
+            let dev = PyDict::new(py);
+            dev.set_item("accesses", m.accesses)?;
+            dev.set_item("reads", m.reads)?;
+            dev.set_item("stolen", m.stolen)?;
+            dev.set_item("units", st.device_units)?;
+            dev.set_item("relevant", m.relevant())?;
+            let entry: Vec<(u8, u8, u8, u8)> =
+                st.entry.iter().map(|r| (r[0], r[1], r[2], r[3])).collect();
+            dev.set_item("entry", entry)?;
+            let driver: Vec<(u32, u32)> = m.driver.iter().map(|k| (k & 0xFFFF, k >> 16)).collect();
+            dev.set_item("driver", driver)?;
+            stats.set_item("devices", dev)?;
+        }
         Ok((
             ending(o.end),
             o.states,
@@ -2514,6 +2622,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyValued>()?;
     m.add_class::<PyInputs>()?;
     m.add_class::<PyDigraph>()?;
+    m.add_class::<PyMachine>()?;
+    m.add_class::<machine::PyMem>()?;
     m.add_function(wrap_pyfunction!(periods_of, m)?)?;
     m.add_function(wrap_pyfunction!(follow_units, m)?)?;
     m.add("REG", REG)?;

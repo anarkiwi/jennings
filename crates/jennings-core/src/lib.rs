@@ -14,6 +14,7 @@ pub mod access;
 pub mod bus;
 pub mod census;
 pub mod cpu;
+pub mod device;
 #[rustfmt::skip]
 #[allow(clippy::all, unused_parens, unused_variables)]
 mod cpu_gen;
@@ -30,11 +31,14 @@ pub mod period;
 pub mod run;
 pub mod segments;
 pub mod taint;
+#[rustfmt::skip]
+mod timing_gen;
 
 pub use access::{access_key, base_of, Accesses, Base, Redirect, Remap, AS_IS, ZERO};
 pub use bus::Bus;
 pub use census::Census;
 pub use cpu::Cpu;
+pub use device::{DevBus, Device, Machine};
 pub use facts::{
     fetch_calls, slot_calls, value_calls, Fetches, Opcodes, Placed, Seen, Slots, Valued,
 };

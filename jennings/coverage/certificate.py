@@ -494,6 +494,7 @@ def certify(
     learn=C.CHUNK,
     driven=False,
     inputs=(),
+    machine=None,
 ):
     """The :class:`Certificate` of the cover point of ``pc`` called from ``state``, as
     :func:`~jennings.coverage.components.cover` finds it. Where the feed locations do not
@@ -512,10 +513,32 @@ def certify(
         driven: whether to look for driven groups too (each costs runs made again).
         inputs: ``(lo, hi)`` address ranges (as ``exclude``) whose every load returns any
             byte: never a feed, and listed apart as ``reads`` (:data:`VOICE3`, say).
+        machine: a :class:`~jennings.machine.Machine`, whose answered addresses are then
+            inputs and whose cap is the cycle limit (``docs/devices.md``).
 
     Raises:
-        RuntimeError: a call does not return or the feed locations do not settle.
+        RuntimeError: a call does not return or the feed locations do not settle, or with a
+            ``machine`` a store certified reaches a control address.
+        ValueError: ``machine`` is hosted (:meth:`~jennings.machine.Machine.hosted`).
     """
+    if machine is not None and machine.hosted():
+        raise ValueError("a certificate does not stand for a hosted machine's calls")
+    if machine is not None:
+        max_cycles, inputs = machine.cap(max_cycles), (*_spans(inputs), *machine.answered())
+    cert = _certify(
+        state, pc, limit, (acc, max_cycles, remap, remap_id, exclude, learn), driven, inputs
+    )
+    if machine is not None and not isinstance(cert, Open):
+        if machine.writes_controls(_access_keys(cert.accesses)):
+            raise RuntimeError("a store certified reaches a device's control address")
+    return cert
+
+
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def _certify(state, pc, limit, run, driven, inputs):
+    """:func:`certify` without a machine; ``run`` its ``acc``, ``max_cycles``, ``remap``,
+    ``remap_id``, ``exclude`` and ``learn``."""
+    acc, max_cycles, remap, remap_id, exclude, learn = run
     remap_id, spans, inputs = _remap_id(remap, remap_id), _spans(exclude), _spans(inputs)
     kw = {"acc": acc, "max_cycles": max_cycles, "remap": remap}
     how = {"remap_id": remap_id, "spans": spans, "learn": learn, "inputs": inputs}

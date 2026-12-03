@@ -19,7 +19,7 @@ PLAY = 0x1000
 
 
 def states(psid):
-    """``(play, states)`` of a test "PSID": 64 KiB of RAM played at :data:`PLAY`."""
+    """``(play, states)`` of a test "PSID": the whole RAM image played at :data:`PLAY`."""
     return PLAY, [bytes(psid)]
 
 
@@ -66,6 +66,26 @@ def test_a_tune_runs_through_both_engines_and_is_tallied(tmp_path):
     text = flow_survey.tally([json.loads(line) for line in out.read_text().splitlines()])
     assert text[0] == "2 tunes" and "routes: memo-first 2" in text and text[-1].startswith("WRONG")
     assert flow_survey.main(["tally", str(out)]) == 0
+
+
+def latched(psid, play):
+    """A machine whose latch at ``$D020`` answers the test tune's reads."""
+    from jennings import machine  # pylint: disable=import-outside-toplevel
+
+    assert play == PLAY and len(psid) == 0x10000
+    return machine.Machine([machine.Latch(0xD020)], 1000)
+
+
+@pytest.mark.skipif(not NATIVE, reason="native core not built")
+def test_a_tune_runs_on_the_machine_given(tmp_path):
+    ram, _ = image("lda $d020\nand #$0f\nclc\nadc #1\nsta $d020\ninc $10\nrts")
+    (tmp_path / "t.sid").write_bytes(bytes(ram))
+    opts = SimpleNamespace(limit=1000, memory=4, states=f"{__name__}:states", wall=60)
+    opts.machine = f"{__name__}:latched"
+    rec = flow_survey.tune(tmp_path / "t.sid", opts, multiprocessing.get_context("fork"))
+    assert rec["verdict"] == flow_survey.SAME, rec
+    assert rec["got"]["end"] == rec["ref"]["end"] == "closed" and rec["got"]["calls"] == 257
+    assert flow_survey.machine_of(None, "x", PLAY) is None
 
 
 def test_a_wall_limit_kills_the_run():

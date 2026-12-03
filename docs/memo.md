@@ -242,7 +242,8 @@ hashes then being equal, as equal states' hashes always are.
 ## What the result depends on
 
 - The memory is plain RAM: nothing mapped, watched or observed (`ValueError` otherwise), so a
-  read gives the byte last written and nothing else changes.
+  read gives the byte last written and nothing else changes. A `machine`'s devices answer
+  their own addresses under the rules of [devices.md](devices.md).
 - The per-opcode register use derived from `flow_gen.rs` names every register an opcode may
   read and exactly those it writes. `memo.rs` tests this against the generated core for every
   opcode: a register outside an opcode's reads changes nothing it does, and a register outside

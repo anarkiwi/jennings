@@ -26,12 +26,14 @@ def orbit(mpu, pc, acc, max_cycles, limit, grain="split", fibre=None, **state):
     """``(end, states, accesses, edges, stats)`` of calls of ``pc`` on the native ``mpu``.
 
     All but ``stats``, and the memory and registers left, are those of ``mpu.orbit`` with the
-    same ``state`` (its ``keep``, ``volatile``, ``remap`` and ``cells``). ``grain`` is one of
-    :data:`GRAINS`, ``fibre`` addresses of tracked cells to set apart (``docs/memo.md``), or
-    :data:`AUTO` for those :func:`jennings.coverage.counters.loose` finds from ``mpu``'s state.
+    same ``state`` (its ``keep``, ``volatile``, ``remap``, ``cells`` and ``machine``, a
+    :class:`~jennings.machine.Machine`). ``grain`` is one of :data:`GRAINS`, ``fibre`` cells to
+    set apart (``docs/memo.md``), or :data:`AUTO` for those ``counters.loose`` finds.
     """
     core = mpu._core
     state["grain"] = GRAINS.index(grain)
+    if state.get("machine") is not None:
+        state["machine"] = state["machine"].native()
     if fibre == AUTO:
         fibre = list(_loose(mpu, pc, acc=acc, max_cycles=max_cycles, remap=state.get("remap")))
     *found, stats = core.memo_orbit(pc, acc, max_cycles, limit, fibre=fibre, **state)
@@ -219,31 +221,54 @@ def _kept_far(mpu, pc, run, comps, volatile, cache=None):
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-def flow(mpu, pc, acc, max_cycles, limit, quick=QUICK, learn=QUICK, **state):
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def flow(mpu, pc, acc, max_cycles, limit, quick=QUICK, learn=QUICK, machine=None, **state):
     """``(end, states, accesses, edges, stats)`` of calls of ``pc`` on the native ``mpu``, proven.
 
     The memo's over :func:`state_cells` of ``state``'s ``keep`` and ``volatile`` where it ends
     within ``quick`` calls or the limit; else every access and edge, ``states`` 0, from a repeat
     within ``learn`` calls of the cells the calls' events depend on (``docs/memo.md``); else
-    the memo's over the limit, or where that stays open a repeat within it of those cells.
+    the memo's over the limit, or where that stays open a repeat within it of those cells. A
+    ``machine`` answers the memo's reads; the rest run without it (``docs/devices.md``).
     """
     C = importlib.import_module("jennings.coverage.components")
-    state = {"cells": state_cells(**state), "volatile": state.get("volatile", ())}
+    given, keep = state.get("volatile", ()), state.get("keep", (range(0x10000),))
+    held = given if machine is None else machine.volatile(given)
+    if machine is not None:
+        keep = [*keep, *(range(lo, hi) for lo, hi in machine.answered())]
+    state = {"cells": state_cells(keep, held), "volatile": given}
+    if machine is not None:
+        state["machine"] = machine
     first = orbit(C.machine(mpu), pc, acc, max_cycles, min(limit, quick), **state)
     if first[0] != "open" or limit <= quick:
         return (*first[:4], {"route": "memo-first", **first[4]})
-    volatile = [range(lo, hi) for lo, hi in _spans(state.get("volatile", ()))]
+    if machine is not None and machine.hosted():
+        got = orbit(mpu, pc, acc, max_cycles, limit, **state)
+        return (*got[:4], {"route": "fallback", **got[4]})
+    volatile = [range(lo, hi) for lo, hi in _spans(given)]
+    bare = max_cycles
+    if machine is not None:
+        volatile += [range(lo, hi) for lo, hi in machine.answered()]
+        bare = machine.cap(max_cycles)
     learned, cache = min(limit, max(learn, FIRST)), {}
-    fed = _fed(mpu, pc, acc, max_cycles, learned, volatile, cache)
+    fed = _clean(machine, _fed(mpu, pc, acc, bare, learned, volatile, cache))
     if fed is not None:
         return "closed", 0, fed[0], fed[1], fed[2]
     start = C.machine(mpu)
     got = orbit(mpu, pc, acc, max_cycles, limit, **state)
     if got[0] == "open" and limit > learned:
-        fed = _far(start, pc, acc, max_cycles, limit, learned, volatile, cache)
+        fed = _clean(machine, _far(start, pc, acc, bare, limit, learned, volatile, cache))
         if fed is not None:
             return "closed", 0, fed[0], fed[1], fed[2]
     return (*got[:4], {"route": "fallback", **got[4]})
+
+
+def _clean(machine, found):
+    """``found``, a result of a route run without ``machine``, unless one of its stores reaches
+    a control address, where the machine's steal bound does not hold (``docs/devices.md``)."""
+    if found is None or machine is None or not machine.writes_controls(found[0]):
+        return found
+    return None
 
 
 def state_cells(keep=(range(0x10000),), volatile=()):

@@ -150,6 +150,10 @@ pub struct MemoStats {
     pub tape_lost: u64,
     /// Bytes of the largest tape.
     pub tape_bytes: u64,
+    /// Units not stored because a device was accessed or a cycle stolen in them.
+    pub device_units: u64,
+    /// With devices, `[A, X, Y, P]` of every call at its entry, once each.
+    pub entry: std::collections::BTreeSet<[u8; 4]>,
     /// `(pc, units)`: the start PCs the memo holds most units of, most first.
     pub roots: Vec<(u16, u32)>,
     /// `(location, nodes, values)`: the locations whose bytes tell the most held units apart,
@@ -715,27 +719,64 @@ impl<'a, B: Bus, const T: bool> Memo<'a, B, T> {
         })
     }
 
-    /// The tracked state, memory then registers.
+    /// The hash of the tracked state and, with devices, of their part of the entry state.
+    #[inline(always)]
+    fn entry_hash(&mut self, cpu: &Cpu) -> u64 {
+        let h = self.state_hash(cpu);
+        if !B::DEVICES {
+            return h;
+        }
+        let mut dev = Vec::new();
+        self.bus.device_state(&mut dev);
+        let mut x = SEED ^ dev.len() as u64;
+        dev.iter()
+            .fold(h, |h, &b| h ^ splitmix(&mut x).wrapping_mul(b as u64 + 1))
+    }
+
+    /// The tracked state, memory then registers, then the devices' part.
     fn state(&mut self, cpu: &Cpu) -> Vec<u8> {
         let mem = (0..0x10000).filter(|&a| self.weight[a] != 0);
         let mut out: Vec<u8> = mem.map(|a| self.bus.peek(a as u16)).collect();
         out.extend(self.reg_cells.iter().map(|&(r, _)| reg(cpu, r)));
+        if B::DEVICES {
+            self.bus.device_state(&mut out);
+        }
         out
     }
 
-    fn snapshot(&mut self) -> Vec<u8> {
-        (0..=0xFFFF).map(|a| self.bus.peek(a)).collect()
+    fn snapshot(&mut self) -> (Vec<u8>, Vec<u8>) {
+        let ram = (0..=0xFFFF).map(|a| self.bus.peek(a)).collect();
+        (ram, self.bus.save_devices())
     }
 
-    fn restore(&mut self, ram: &[u8]) {
+    fn restore(&mut self, (ram, dev): &(Vec<u8>, Vec<u8>)) {
         for (a, &v) in ram.iter().enumerate() {
             self.bus.poke(a as u16, v);
+        }
+        if B::DEVICES {
+            self.bus.load_devices(dev);
         }
         self.rehash();
     }
 
+    /// Whether a device answers `addr`; where that turns on the 6510 port, the port's bytes
+    /// are reads of the open unit.
+    #[inline(always)]
+    fn port(&mut self, addr: u16) -> bool {
+        if addr > 1 && self.bus.ranged(addr) {
+            for a in [0, 1] {
+                let v = self.bus.peek(a);
+                self.on_read(a, v);
+            }
+        }
+        self.bus.mapped(addr)
+    }
+
     #[inline]
     fn on_read(&mut self, addr: u16, v: u8) -> u8 {
+        if B::DEVICES && self.port(addr) {
+            return v;
+        }
         let a = addr as usize;
         if T && self.fib.logging {
             self.fib.rlog.push(addr);
@@ -753,6 +794,16 @@ impl<'a, B: Bus, const T: bool> Memo<'a, B, T> {
 
     #[inline]
     fn on_write(&mut self, addr: u16, v: u8) {
+        if B::DEVICES && self.port(addr) {
+            return;
+        }
+        let old = self.bus.peek(addr);
+        self.wrote(addr, old, v);
+    }
+
+    /// The memory at `addr` changes from `old` to `v`.
+    #[inline]
+    fn wrote(&mut self, addr: u16, old: u8, v: u8) {
         let a = addr as usize;
         if !self.ever[a] {
             self.ever[a] = true;
@@ -761,7 +812,6 @@ impl<'a, B: Bus, const T: bool> Memo<'a, B, T> {
                 (self.stale, self.attention) = (true, true);
             }
         }
-        let old = self.bus.peek(addr);
         if T && self.fib.logging {
             self.fib.wlog.push((addr, old));
         }
@@ -947,6 +997,9 @@ impl<'a, B: Bus, const T: bool> Memo<'a, B, T> {
         (self.start_pc, self.start_cycles) = (cpu.pc, cpu.cycles);
         self.start_steps = cpu.steps;
         self.open = true;
+        if B::DEVICES {
+            self.bus.touched();
+        }
         self.stats.misses += 1;
         if T && self.fib.rec {
             self.fib.begin(cpu.pc, regs(cpu));
@@ -1011,6 +1064,10 @@ impl<'a, B: Bus, const T: bool> Memo<'a, B, T> {
     /// Close the open unit at `cpu`, which it has reached, and store it.
     fn close(&mut self, cpu: &Cpu) {
         self.open = false;
+        if B::DEVICES && self.bus.touched() {
+            self.stats.device_units += 1;
+            return;
+        }
         let (cycles, now) = (cpu.cycles - self.start_cycles, regs(cpu));
         let steps = cpu.steps - self.start_steps;
         if T && self.fib.rec {
@@ -1047,6 +1104,8 @@ impl<'a, B: Bus, const T: bool> Memo<'a, B, T> {
 }
 
 impl<B: Bus, const T: bool> Bus for Memo<'_, B, T> {
+    crate::forward_devices!(B, bus);
+
     #[inline(always)]
     fn read(&mut self, addr: u16) -> u8 {
         let v = self.bus.read(addr);
@@ -1157,6 +1216,8 @@ struct Tap<'t, I: Bus> {
 }
 
 impl<I: Bus> Bus for Tap<'_, I> {
+    crate::forward_devices!(I, inner);
+
     #[inline(always)]
     fn read(&mut self, addr: u16) -> u8 {
         self.inner.read(addr)
@@ -1250,6 +1311,21 @@ impl<'a, I: Bus, S: FnMut() -> bool> Run<'_, '_, I, S> {
         }
     }
 
+    /// Make the instruction at `at`, which accessed a device, and the one after it at `next`
+    /// cuts, so that it is a unit of its own.
+    #[inline(never)]
+    fn device_cut<B: Bus + 'a, const T: bool>(&mut self, at: u16, next: u16)
+    where
+        I: Over<'a, B, T>,
+    {
+        for pc in [at, next] {
+            if self.cut[pc as usize] == 0 {
+                self.cut[pc as usize] = CUT;
+                self.tap.inner.memo().spoil();
+            }
+        }
+    }
+
     /// One call from `cpu`, as [`crate::run_to_rts`] runs it.
     fn call<B: Bus + 'a, const T: bool>(&mut self, cpu: &mut Cpu) -> Stop
     where
@@ -1258,6 +1334,15 @@ impl<'a, I: Bus, S: FnMut() -> bool> Run<'_, '_, I, S> {
         let (cycles, steps) = (cpu.cycles, cpu.steps);
         let (sp_above, end) = self.setup(cpu);
         let stop = self.go(cpu, sp_above, end, None);
+        if stop == Stop::Sp {
+            let memo = self.tap.inner.memo();
+            memo.bus.leave(cpu.cycles);
+            if B::DEVICES {
+                for (addr, old, v) in memo.bus.take_driven() {
+                    memo.wrote(addr, old, v);
+                }
+            }
+        }
         if T && self.tap.inner.memo().fib.rec {
             self.record(cpu, stop, cycles, steps);
         }
@@ -1279,6 +1364,7 @@ impl<'a, I: Bus, S: FnMut() -> bool> Run<'_, '_, I, S> {
             self.start_sp = Some(cpu.sp);
         }
         let sp_above = cpu.sp as i32 - 1;
+        memo.bus.entry(cpu.cycles);
         if T && memo.fib.rec {
             memo.fib.entry(cpu.sp);
         }
@@ -1287,6 +1373,10 @@ impl<'a, I: Bus, S: FnMut() -> bool> Run<'_, '_, I, S> {
             cpu.sp = cpu.sp.wrapping_sub(1);
         }
         cpu.a = self.acc;
+        if B::DEVICES {
+            cpu.take_regs(memo.bus.entry_regs());
+            memo.stats.entry.insert([cpu.a, cpu.x, cpu.y, cpu.p()]);
+        }
         cpu.pc = self.pc;
         let end = cpu.cycles.saturating_add(self.max_cycles).saturating_add(1);
         (sp_above, end)
@@ -1342,7 +1432,8 @@ impl<'a, I: Bus, S: FnMut() -> bool> Run<'_, '_, I, S> {
                 if self.cut[at as usize] == CUT {
                     let memo = self.tap.inner.memo();
                     if let Some(unit) = memo.lookup(cpu) {
-                        if cpu.cycles + memo.cycles(unit) < end {
+                        let n = memo.cycles(unit);
+                        if cpu.cycles + n < end && (!B::DEVICES || memo.bus.quiet(cpu.cycles, n)) {
                             if T && (memo.fib.rec | memo.fib.logging) {
                                 memo.note_hit(unit, cpu);
                             }
@@ -1363,6 +1454,9 @@ impl<'a, I: Bus, S: FnMut() -> bool> Run<'_, '_, I, S> {
             cpu.step(&mut self.tap);
             if (self.stopped)() {
                 break Stop::Stopped;
+            }
+            if B::DEVICES && self.tap.inner.memo().bus.stepped_device() {
+                self.device_cut(at, cpu.pc);
             }
             let cutting = self.cutting[op as usize];
             if cutting != 0 {
@@ -1619,6 +1713,7 @@ fn walk<'a, B: Bus + 'a, I: Over<'a, B, T>, const T: bool>(
     };
     let first = (run.tap.inner.memo().snapshot(), cpu.clone());
     let (mut seen, mut end, mut states, mut at) = (Seen::new(), End::Open, 0, 0);
+    let mut since = 0;
     'calls: for k in 0..=limit {
         at = k;
         if T && run.enter(cpu, k).is_some() {
@@ -1628,7 +1723,7 @@ fn walk<'a, B: Bus + 'a, I: Over<'a, B, T>, const T: bool>(
         let taped = T && run.fx.taped();
         let h = match taped {
             true => run.tape_hash(),
-            false => run.tap.inner.memo().state_hash(cpu),
+            false => run.tap.inner.memo().entry_hash(cpu),
         };
         if !seen.insert(h) {
             if taped && run.settle(cpu, k).is_some() {
@@ -1642,9 +1737,9 @@ fn walk<'a, B: Bus + 'a, I: Over<'a, B, T>, const T: bool>(
             memo.restore(&first.0);
             *cpu = first.1.clone();
             let mut repeats = false;
-            for _ in 0..k {
+            for j in 0..k {
                 let memo = run.tap.inner.memo();
-                if memo.state_hash(cpu) == h && memo.state(cpu) == here.2 {
+                if j >= since && memo.entry_hash(cpu) == h && memo.state(cpu) == here.2 {
                     repeats = true;
                     break;
                 }
@@ -1676,6 +1771,12 @@ fn walk<'a, B: Bus + 'a, I: Over<'a, B, T>, const T: bool>(
             break;
         }
         at = k + 1;
+        if B::DEVICES && run.tap.inner.memo().bus.grew() {
+            (seen, since) = (Seen::new(), k + 1);
+        }
+        if B::DEVICES && run.tap.inner.memo().bus.read_input() {
+            run.tap.read_volatile = true;
+        }
         if run.tap.read_volatile {
             end = End::Volatile;
             break;

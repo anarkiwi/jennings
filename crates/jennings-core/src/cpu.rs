@@ -81,6 +81,15 @@ impl Cpu {
         self.n = (p >> 7) & 1;
     }
 
+    /// Take A, X, Y and P from `regs` where given.
+    #[inline]
+    pub fn take_regs(&mut self, regs: Option<[u8; 4]>) {
+        if let Some([a, x, y, p]) = regs {
+            (self.a, self.x, self.y) = (a, x, y);
+            self.set_p(p);
+        }
+    }
+
     #[inline(always)]
     fn status(&self, brk: u8) -> u8 {
         self.c
@@ -102,7 +111,13 @@ impl Cpu {
     /// Execute one instruction; cycles taken, page-cross and branch extras included.
     #[inline]
     pub fn step<B: Bus>(&mut self, bus: &mut B) -> u32 {
-        let n = cpu_gen::execute(self, bus);
+        if B::DEVICES {
+            bus.begin(self);
+        }
+        let mut n = cpu_gen::execute(self, bus);
+        if B::DEVICES {
+            n += bus.settle(n);
+        }
         self.cycles += n as u64;
         self.steps += 1;
         n
