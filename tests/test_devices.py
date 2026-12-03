@@ -131,6 +131,74 @@ def test_an_input_stays_volatile():
     assert orbits("lda $d013\nrts", [counter()], 1000, 10)[:2] == ("volatile", 1)
 
 
+def test_a_device_schedules_calls_that_jitter_with_their_returns():
+    got = orbits(COUNTED, [counter(), M.Irq(0xDC04, 1000)], (), 3000)
+    assert got[0] == "closed"
+    read = "lda $dc04\nand #3\nsta $12\n" + COUNTED
+    assert orbits(read, [counter(), M.Irq(0xDC04, 1000)], (), 3000)[0] == "closed"
+    with pytest.raises(ValueError):
+        M.Machine([M.Irq(0xDC04, 1000), M.Irq(0xDC05, 1000)]).native()
+    with pytest.raises(ValueError):
+        M.Machine([latch()]).native()
+
+
+def test_a_device_gives_the_entry_registers():
+    src = "adc #0\nsta $13\nstx $14\nlda $02\nsta $15\n" + COUNTED
+    devices = [counter(), M.Irq(0xDC04, 1000)]
+    assert orbits(src, devices, (), 3000)[0] == "closed"
+    ram, mach, seen = image(src)[0], M.Machine(devices), set()
+    M.reference_orbit(ram, PLAY, 0, MAX_CYCLES, 3000, mach, IO, seen)
+    got = memo.orbit(machine(ram), PLAY, 0, MAX_CYCLES, 3000, volatile=IO, machine=mach)
+    assert set(map(tuple, got[4]["devices"]["entry"])) == seen
+    assert {x & 1 for _, x, _, p in seen} == {p & 1 for _, _, _, p in seen} == {0, 1}
+    facts = F.certify([ram], PLAY, machine=mach, workers=1)
+    assert facts.entry == F.entry_sets(seen)
+    assert facts.entry["c"] == (0, 1) and facts.entry["a"] == (0,)
+    assert facts.driver == {(2, False), (2, True)}
+    assert F.certify([image("inc $10\nrts")[0]], PLAY, workers=1).entry is None
+
+
+def test_a_device_writes_memory_as_calls_leave_only_where_it_says_so():
+    class Unsaid(M.Irq):
+        writes_memory = False
+
+        def clone(self):
+            return Unsaid(self.addr, self.period, self.origin)
+
+    ram = image("lda $02\nsta $15\nrts")[0]
+    mpu = machine(ram)
+    mpu.orbit(PLAY, 0, MAX_CYCLES, 5, volatile=IO, machine=M.Machine([M.Irq(0xDC04, 1000)]))
+    assert mpu.memory[0x02] == 5 and mpu.memory[0x15] == 4
+    with pytest.raises(ValueError):
+        machine(ram).orbit(PLAY, 0, MAX_CYCLES, 3, machine=M.Machine([Unsaid(0xDC04, 1000)]))
+
+
+def test_entry_registers_from_a_device_refuse_the_runs_without_it():
+    regs = M.Machine([M.Irq(0xDC04, 1000)])
+    assert regs.hosted() and not M.Machine([latch()], 1000).hosted()
+    ram = image(LONG)[0]
+    got = by_fallback(LONG, regs, 1 << 17, quick=10)
+    cells = memo.state_cells([range(0x10000)], regs.volatile(IO))
+    want = memo.orbit(
+        machine(ram), PLAY, 0, MAX_CYCLES, 1 << 17, volatile=IO, cells=cells, machine=regs
+    )
+    assert got[:2] == want[:2]
+    with pytest.raises(ValueError):
+        V.certify(ram, PLAY, 1000, machine=regs)
+    with pytest.raises(F.Unproven):
+        F.certify([ram], PLAY, machine=regs, memo_limit=10, workers=1)
+
+
+def test_an_input_is_volatile_only_in_its_parts_banks():
+    ram = bytearray(0x10000)
+    ram[0], ram[1] = 0x2F, 0x37
+    cnt = counter()
+    cnt.parts[0].banks = 0xE0
+    out = "lda #$34\nsta $01\nlda $d013\nlda #$37\nsta $01\ninc $10\nrts"
+    assert orbits(out, [cnt], 1000, 600, ram)[:2] == ("closed", 257)
+    assert orbits("lda $d013\nrts", [cnt], 1000, 10, ram)[:2] == ("volatile", 1)
+
+
 def test_stolen_cycles_move_later_reads():
     assert orbits(STALLED, [counter(), stealer()], 1000, 600)[:2] == ("closed", 257)
     assert orbits(STALLED, [counter(), stealer()], 997, 300)[0] == "open"
@@ -161,7 +229,7 @@ def test_dummy_accesses_reach_the_device():
             log.append(("w", addr, v, t, flags))
             super().write(addr, v, t, flags)
 
-        def leave(self, t):
+        def leave(self, t, mem):
             log.append(("leave", t))
 
         def clone(self):
@@ -185,6 +253,11 @@ def test_the_machine_says_what_it_answers():
     assert mach.answered() == [(0xD011, 0xD014), (0xD020, 0xD021)]
     assert mach.inputs() == [(0xD013, 0xD014)] and mach.controls() == [(0xD011, 0xD012)]
     assert mach.volatile(IO) == [
+        range(0xD000, 0xD011),
+        range(0xD014, 0xD020),
+        range(0xD021, 0xE000),
+    ]
+    assert mach.volatile(IO, inputs=True) == [
         range(0xD000, 0xD011),
         range(0xD013, 0xD020),
         range(0xD021, 0xE000),
@@ -237,13 +310,16 @@ def test_flow_without_device_reads_is_flow_without_a_machine():
     assert bare[:2] == got[:2] and list(bare[2]) == list(got[2]) and list(bare[3]) == list(got[3])
 
 
-def test_flow_refuses_a_result_that_writes_a_control():
-    ram = image("lda #1\nsta $d011\n" + LONG)[0]
-    kw = {"keep": [range(0x10000)], "volatile": IO, "quick": 1000, "learn": 1 << 10}
-    got = memo.flow(
-        machine(ram), PLAY, 0, MAX_CYCLES, 70_000, machine=M.Machine([stealer()], 1000), **kw
-    )
+def by_fallback(src, mach, limit, quick=1000):
+    """The flow of ``src`` on ``mach``, after asserting it closes by the memo's fallback."""
+    kw = {"keep": [range(0x10000)], "volatile": IO, "quick": quick, "learn": 1 << 10}
+    got = memo.flow(machine(image(src)[0]), PLAY, 0, MAX_CYCLES, limit, machine=mach, **kw)
     assert got[4]["route"] == "fallback" and got[0] == "closed"
+    return got
+
+
+def test_flow_refuses_a_result_that_writes_a_control():
+    by_fallback("lda #1\nsta $d011\n" + LONG, M.Machine([stealer()], 1000), 70_000)
 
 
 def test_flow_closes_by_the_memo_on_the_machine():
@@ -335,11 +411,14 @@ def _capsule(dev):
             ctypes.CFUNCTYPE(None, vp, ctypes.POINTER(u8)),
             lambda c, i: held[c].load(bytes([i[0]])),
         ),
-        ("leave", ctypes.CFUNCTYPE(None, vp, u64), lambda c, t: None),
+        ("leave", ctypes.CFUNCTYPE(None, vp, u64, vp), lambda c, t, m: None),
     ]
 
     class Ops(ctypes.Structure):
-        _fields_ = [(name, kind) for name, kind, _ in fns]
+        _fields_ = [(name, kind) for name, kind, _ in fns] + [
+            ("next_entry", vp),
+            ("entry_regs", vp),
+        ]
 
     class Part(ctypes.Structure):
         _fields_ = [
@@ -364,6 +443,7 @@ def _capsule(dev):
             ("parts", ctypes.POINTER(Part)),
             ("nparts", u32),
             ("save_len", u32),
+            ("flags", u32),
         ]
 
     ops = Ops(*[kind(fn) for _, kind, fn in fns])

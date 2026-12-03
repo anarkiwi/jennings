@@ -4,7 +4,9 @@
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex};
 
-use jennings_core::device::{Device, Layout, Ops, Part, ABI, ALL_BANKS, NEVER, STEALS};
+use jennings_core::device::{
+    Device, Layout, Mem, Ops, Part, ABI, ALL_BANKS, NEVER, SCHEDULES, STEALS, WRITES_MEMORY,
+};
 use jennings_core::{AddrSet, Machine};
 use pyo3::exceptions::PyValueError;
 use pyo3::ffi;
@@ -110,8 +112,52 @@ unsafe extern "C" fn py_bound(c: *const c_void, n: u64) -> u64 {
 unsafe extern "C" fn py_enter(c: *mut c_void, t: u64) {
     Python::attach(|py| ctx(c).act(py, "enter", (t,)))
 }
-unsafe extern "C" fn py_leave(c: *mut c_void, t: u64) {
-    Python::attach(|py| ctx(c).act(py, "leave", (t,)))
+/// The proof's memory as a Python device's ``leave`` gets it: ``read(addr)`` and
+/// ``write(addr, value)``, valid during that call only.
+#[pyclass(module = "jennings._core", name = "MemView", unsendable)]
+pub struct PyMem(std::cell::Cell<*const Mem>);
+
+impl PyMem {
+    fn mem(&self) -> PyResult<&Mem> {
+        let p = self.0.get();
+        if p.is_null() {
+            return Err(PyValueError::new_err("a memory view outlived its leave"));
+        }
+        // SAFETY: set only for the `leave` call the view is valid for.
+        Ok(unsafe { &*p })
+    }
+}
+
+#[pymethods]
+impl PyMem {
+    /// The byte at ``addr``.
+    fn read(&self, addr: u16) -> PyResult<u8> {
+        Ok(self.mem()?.read(addr))
+    }
+
+    /// Set the byte at ``addr``.
+    fn write(&self, addr: u16, value: u8) -> PyResult<()> {
+        self.mem()?.write(addr, value);
+        Ok(())
+    }
+}
+
+unsafe extern "C" fn py_leave(c: *mut c_void, t: u64, mem: *const Mem) {
+    Python::attach(|py| {
+        let Ok(view) = Py::new(py, PyMem(std::cell::Cell::new(mem))) else {
+            return;
+        };
+        ctx(c).act(py, "leave", (t, view.clone_ref(py)));
+        view.borrow(py).0.set(std::ptr::null());
+    })
+}
+unsafe extern "C" fn py_next_entry(c: *mut c_void, t: u64) -> u64 {
+    Python::attach(|py| ctx(c).call(py, "next_entry", (t,), t))
+}
+unsafe extern "C" fn py_entry_regs(c: *mut c_void, t: u64, out: *mut u8) {
+    let me = ctx(c);
+    let out = std::slice::from_raw_parts_mut(out, 4);
+    Python::attach(|py| me.bytes(py, "entry_regs", (t,), out))
 }
 unsafe extern "C" fn py_canon(c: *mut c_void, part: u32, t: u64, out: *mut u8) {
     let me = ctx(c);
@@ -142,11 +188,14 @@ static PY_OPS: Ops = Ops {
     save: py_save,
     load: py_load,
     leave: py_leave,
+    next_entry: None,
+    entry_regs: None,
 };
 
 /// A Python device's template [`Device`] and what it points to.
 struct PyDevice {
     device: Device,
+    _ops: Box<Ops>,
     _parts: Vec<Part>,
     _spans: Vec<Vec<u32>>,
 }
@@ -179,10 +228,14 @@ fn py_device(obj: &Bound<'_, PyAny>, err: &Failure) -> PyResult<Box<PyDevice>> {
         spans.push(spans_of(&p, "inputs")?);
         spans.push(spans_of(&p, "controls")?);
         let steals: bool = p.getattr("steals")?.extract()?;
+        let schedules: bool = match p.getattr("schedules") {
+            Ok(s) => s.extract()?,
+            Err(_) => false,
+        };
         parts.push((
             p.getattr("canon_len")?.extract::<u32>()?,
             p.getattr("deps")?.extract::<u32>()?,
-            if steals { STEALS } else { 0 },
+            (if steals { STEALS } else { 0 }) | (if schedules { SCHEDULES } else { 0 }),
             banks,
         ));
     }
@@ -203,6 +256,19 @@ fn py_device(obj: &Bound<'_, PyAny>, err: &Failure) -> PyResult<Box<PyDevice>> {
         })
         .collect();
     let save = obj.call_method0("save")?.extract::<Vec<u8>>()?.len();
+    let ops = Box::new(Ops {
+        next_entry: if obj.hasattr("next_entry")? {
+            Some(py_next_entry)
+        } else {
+            None
+        },
+        entry_regs: if obj.hasattr("entry_regs")? {
+            Some(py_entry_regs)
+        } else {
+            None
+        },
+        ..PY_OPS
+    });
     let ctx = PyCtx {
         obj: obj.clone().unbind(),
         canon: parts.iter().map(|p| p.0 as usize).collect(),
@@ -213,12 +279,17 @@ fn py_device(obj: &Bound<'_, PyAny>, err: &Failure) -> PyResult<Box<PyDevice>> {
         device: Device {
             abi: ABI,
             size: std::mem::size_of::<Device>() as u32,
-            ops: &PY_OPS,
+            ops: &*ops,
             ctx: Box::into_raw(Box::new(ctx)) as *mut c_void,
             parts: raw.as_ptr(),
             nparts: raw.len() as u32,
             save_len: save as u32,
+            flags: match obj.getattr("writes_memory") {
+                Ok(w) if w.extract::<bool>()? => WRITES_MEMORY,
+                _ => 0,
+            },
         },
+        _ops: ops,
         _parts: raw,
         _spans: spans,
     }))
@@ -259,8 +330,8 @@ impl PyMachine {
         }
     }
 
-    /// `volatile` less the answered addresses, plus the inputs.
-    pub fn volatile_set(&self, volatile: &[(u32, u32)]) -> AddrSet {
+    /// `volatile` less the answered addresses, plus the inputs where `inputs`.
+    pub fn volatile_set(&self, volatile: &[(u32, u32)], inputs: bool) -> AddrSet {
         let mut out = AddrSet::default();
         for &(lo, hi) in volatile {
             for a in lo..hi.min(0x10000) {
@@ -270,7 +341,7 @@ impl PyMachine {
             }
         }
         for a in 0..=0xFFFFu16 {
-            if self.layout.input(a) {
+            if inputs && self.layout.input(a) {
                 out.insert(a);
             }
         }
@@ -338,6 +409,12 @@ impl PyMachine {
         self.runs(|a| self.layout.answers(a))
     }
 
+    /// Whether runs without the devices cannot stand for their calls: a device gives the
+    /// entry registers or writes memory as calls leave.
+    fn hosted(&self) -> bool {
+        self.layout.hosted()
+    }
+
     /// `[(lo, hi)]`: the devices' input addresses.
     fn inputs(&self) -> Vec<(u32, u32)> {
         self.runs(|a| self.layout.input(a))
@@ -348,9 +425,10 @@ impl PyMachine {
         self.runs(|a| self.layout.control(a))
     }
 
-    /// `[(lo, hi)]` of `volatile` less the answered addresses, plus the inputs.
-    fn volatile(&self, volatile: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
-        let set = self.volatile_set(&volatile);
+    /// `[(lo, hi)]` of `volatile` less the answered addresses, plus the inputs where `inputs`.
+    #[pyo3(signature = (volatile, inputs=true))]
+    fn volatile(&self, volatile: Vec<(u32, u32)>, inputs: bool) -> Vec<(u32, u32)> {
+        let set = self.volatile_set(&volatile, inputs);
         self.runs(|a| set.contains(a))
     }
 

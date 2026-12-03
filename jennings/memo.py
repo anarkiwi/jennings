@@ -242,6 +242,9 @@ def flow(mpu, pc, acc, max_cycles, limit, quick=QUICK, learn=QUICK, machine=None
     first = orbit(C.machine(mpu), pc, acc, max_cycles, min(limit, quick), **state)
     if first[0] != "open" or limit <= quick:
         return (*first[:4], {"route": "memo-first", **first[4]})
+    if machine is not None and machine.hosted():
+        got = orbit(mpu, pc, acc, max_cycles, limit, **state)
+        return (*got[:4], {"route": "fallback", **got[4]})
     volatile = [range(lo, hi) for lo, hi in _spans(given)]
     bare = max_cycles
     if machine is not None:

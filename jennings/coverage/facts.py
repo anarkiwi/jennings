@@ -49,8 +49,9 @@ class Facts:
 
     ``accesses`` ``{(pc, store): frozenset}``; ``proven`` ``{pc: how}``; ``certificates`` each
     state's JSON-ready record, a certificate's or a closure's; ``states`` each state's own
-    ``accesses``. :func:`certify` with ``values`` sets the rest, each None where unproven
-    (fields in docs/facts.md).
+    ``accesses``. :func:`certify` with ``values`` sets the rest, each None where unproven;
+    with a machine ``entry`` holds the entry registers and ``driver`` the host's accesses
+    between calls (fields in docs/facts.md).
     """
 
     accesses: dict = field(default_factory=dict)
@@ -66,6 +67,8 @@ class Facts:
     bases: dict = None
     state_slots: tuple = None
     state_bases: tuple = None
+    entry: dict = None
+    driver: frozenset = None
 
 
 class Unproven(RuntimeError):
@@ -163,6 +166,8 @@ class Closed:
     accesses: dict
     edges: tuple
     reads: int = 0
+    entry: tuple = None
+    driver: tuple = None
 
 
 # pylint: disable-next=too-many-arguments
@@ -185,7 +190,30 @@ def closure(
     for (q, kind), at in V._accesses(np.asarray(acc, np.int64)).items():
         out[(q, kind == C.STORE)] = frozenset(at)
     reads = stats["devices"]["reads"] if machine is not None else 0
-    return Closed(int(calls), out, V._edges(np.asarray(edges, np.int64)), reads)
+    if machine is None:
+        return Closed(int(calls), out, V._edges(np.asarray(edges, np.int64)), reads)
+    dev = stats["devices"]
+    entry = tuple(map(tuple, dev["entry"]))
+    driver = tuple((int(a), bool(s)) for a, s in dev["driver"])
+    return Closed(int(calls), out, V._edges(np.asarray(edges, np.int64)), reads, entry, driver)
+
+
+#: The entry registers :func:`entry_sets` gives, and each flag's bit in P.
+REGISTERS = ("a", "x", "y", "c", "z", "i", "d", "v", "n")
+_FLAG_BITS = {"c": 0, "z": 1, "i": 2, "d": 3, "v": 6, "n": 7}
+
+
+def entry_sets(entries):
+    """``{register: tuple of values}`` over ``entries``, ``(A, X, Y, P)`` tuples, for each of
+    :data:`REGISTERS` (a flag 0 or 1)."""
+    out = {r: set() for r in REGISTERS}
+    for a, x, y, p in entries:
+        out["a"].add(a)
+        out["x"].add(x)
+        out["y"].add(y)
+        for f, bit in _FLAG_BITS.items():
+            out[f].add(p >> bit & 1)
+    return {r: tuple(sorted(v)) for r, v in out.items()}
 
 
 def accesses(cert):
@@ -241,6 +269,13 @@ def certify(
         per,
         tuple(assumed),
     )
+    if machine is not None:
+        got = [records[bytes(s)].get("entry") for s in states]
+        if all(e is not None for e in got):
+            entry = entry_sets(tuple(e) for es in got for e in es)
+            hosts = [records[bytes(s)]["driver"] for s in states]
+            driver = frozenset((a, s) for h in hosts for a, s in h)
+            facts = dataclasses.replace(facts, entry=entry, driver=driver)
     if not values:
         return facts
     sets = cell_sets(facts)
@@ -301,11 +336,17 @@ def _proved(state, pc, volatile, values, run, memo_limit):
         inputs=run["inputs"],
         **more,
     )
+    entry = None if shut is None or shut.entry is None else [list(e) for e in shut.entry]
+    driver = None if entry is None else [[a, s] for a, s in shut.driver]
     if machine is not None and values and shut is not None and _replayed_apart(machine, shut):
         shut = None
+    if shut is None and machine is not None and machine.hosted():
+        raise Unproven(f"play at ${pc:04X} needs its closure on a hosted machine")
     bare = {**run, "max_cycles": cap(machine, run["max_cycles"])}
     if shut is not None:
         record = {"how": "closure", "calls": shut.calls, "ok": True, "reads": []}
+        if entry is not None:
+            record.update(entry=entry, driver=driver)
         if values:
             record.update(_closed_values(state, pc, shut, volatile, bare["max_cycles"]))
         return shut.accesses, shut.edges, record
@@ -319,6 +360,8 @@ def _proved(state, pc, volatile, values, run, memo_limit):
         "ok": bool(verdict.ok),
         "reads": sorted({tuple(map(int, r)) for r in cert.reads}),
     }
+    if entry is not None:
+        record.update(entry=entry, driver=driver)
     if values:
         record.update(_valued(state, pc, cert, acc, volatile, bare, ran))
     return acc, list(map(tuple, cert.edges)), record
@@ -326,9 +369,10 @@ def _proved(state, pc, volatile, values, run, memo_limit):
 
 def _replayed_apart(machine, shut):
     """Whether the values of `shut`, a closure on `machine`, cannot be had by replaying its
-    calls on flat RAM under the cap: a call read a device or stored to a control address."""
+    calls on flat RAM under the cap: a call read a device or stored to a control address, or
+    the machine is hosted."""
     keys = [pc << 17 | store << 16 | a for (pc, store), at in shut.accesses.items() for a in at]
-    return bool(shut.reads) or machine.writes_controls(keys)
+    return bool(shut.reads) or machine.hosted() or machine.writes_controls(keys)
 
 
 def song_data(facts, image):

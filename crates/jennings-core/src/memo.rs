@@ -152,6 +152,8 @@ pub struct MemoStats {
     pub tape_bytes: u64,
     /// Units not stored because a device was accessed or a cycle stolen in them.
     pub device_units: u64,
+    /// With devices, `[A, X, Y, P]` of every call at its entry, once each.
+    pub entry: std::collections::BTreeSet<[u8; 4]>,
     /// `(pc, units)`: the start PCs the memo holds most units of, most first.
     pub roots: Vec<(u16, u32)>,
     /// `(location, nodes, values)`: the locations whose bytes tell the most held units apart,
@@ -795,6 +797,13 @@ impl<'a, B: Bus, const T: bool> Memo<'a, B, T> {
         if B::DEVICES && self.port(addr) {
             return;
         }
+        let old = self.bus.peek(addr);
+        self.wrote(addr, old, v);
+    }
+
+    /// The memory at `addr` changes from `old` to `v`.
+    #[inline]
+    fn wrote(&mut self, addr: u16, old: u8, v: u8) {
         let a = addr as usize;
         if !self.ever[a] {
             self.ever[a] = true;
@@ -803,7 +812,6 @@ impl<'a, B: Bus, const T: bool> Memo<'a, B, T> {
                 (self.stale, self.attention) = (true, true);
             }
         }
-        let old = self.bus.peek(addr);
         if T && self.fib.logging {
             self.fib.wlog.push((addr, old));
         }
@@ -1327,7 +1335,13 @@ impl<'a, I: Bus, S: FnMut() -> bool> Run<'_, '_, I, S> {
         let (sp_above, end) = self.setup(cpu);
         let stop = self.go(cpu, sp_above, end, None);
         if stop == Stop::Sp {
-            self.tap.inner.memo().bus.leave(cpu.cycles);
+            let memo = self.tap.inner.memo();
+            memo.bus.leave(cpu.cycles);
+            if B::DEVICES {
+                for (addr, old, v) in memo.bus.take_driven() {
+                    memo.wrote(addr, old, v);
+                }
+            }
         }
         if T && self.tap.inner.memo().fib.rec {
             self.record(cpu, stop, cycles, steps);
@@ -1359,6 +1373,10 @@ impl<'a, I: Bus, S: FnMut() -> bool> Run<'_, '_, I, S> {
             cpu.sp = cpu.sp.wrapping_sub(1);
         }
         cpu.a = self.acc;
+        if B::DEVICES {
+            cpu.take_regs(memo.bus.entry_regs());
+            memo.stats.entry.insert([cpu.a, cpu.x, cpu.y, cpu.p()]);
+        }
         cpu.pc = self.pc;
         let end = cpu.cycles.saturating_add(self.max_cycles).saturating_add(1);
         (sp_above, end)
@@ -1755,6 +1773,9 @@ fn walk<'a, B: Bus + 'a, I: Over<'a, B, T>, const T: bool>(
         at = k + 1;
         if B::DEVICES && run.tap.inner.memo().bus.grew() {
             (seen, since) = (Seen::new(), k + 1);
+        }
+        if B::DEVICES && run.tap.inner.memo().bus.read_input() {
+            run.tap.read_volatile = true;
         }
         if run.tap.read_volatile {
             end = End::Volatile;

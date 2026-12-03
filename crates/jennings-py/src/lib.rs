@@ -804,14 +804,15 @@ fn plain() -> PyErr {
     PyValueError::new_err("this needs a memory with nothing mapped, watched or observed")
 }
 
-/// `volatile` as an [`AddrSet`], with a machine less the addresses it answers plus its inputs.
+/// `volatile` as an [`AddrSet`], with a machine less the addresses it answers: its inputs
+/// are volatile only in the banks their parts answer in, which the bus tells.
 fn volatile_of(
     volatile: Option<&Bound<'_, PyAny>>,
     machine: Option<&Bound<'_, PyMachine>>,
 ) -> PyResult<AddrSet> {
     let given = volatile.map_or(Ok(vec![]), spans)?;
     if let Some(m) = machine {
-        return Ok(m.get().volatile_set(&given));
+        return Ok(m.get().volatile_set(&given, false));
     }
     let mut vol = AddrSet::default();
     for (lo, hi) in given {
@@ -1225,6 +1226,11 @@ impl Core {
         })?;
         if let Some(m) = machine {
             m.get().failed()?;
+            if mach.as_ref().is_some_and(|f| f.refused) {
+                return Err(PyValueError::new_err(
+                    "a device wrote memory in leave without JN_WRITES_MEMORY",
+                ));
+            }
         }
         let (log, based) = got.ok_or_else(plain)?;
         let (pcs, cycles, _) = columns(py, tr);
@@ -1532,6 +1538,11 @@ impl Core {
         })?;
         if let Some(m) = machine {
             m.get().failed()?;
+            if mach.as_ref().is_some_and(|f| f.refused) {
+                return Err(PyValueError::new_err(
+                    "a device wrote memory in leave without JN_WRITES_MEMORY",
+                ));
+            }
         }
         let o = o.ok_or_else(plain)?;
         Ok((
@@ -1626,6 +1637,11 @@ impl Core {
         })?;
         if let Some(m) = machine {
             m.get().failed()?;
+            if mach.as_ref().is_some_and(|f| f.refused) {
+                return Err(PyValueError::new_err(
+                    "a device wrote memory in leave without JN_WRITES_MEMORY",
+                ));
+            }
         }
         let Some((o, st)) = got else {
             return Err(plain());
@@ -1667,6 +1683,11 @@ impl Core {
             dev.set_item("stolen", m.stolen)?;
             dev.set_item("units", st.device_units)?;
             dev.set_item("relevant", m.relevant())?;
+            let entry: Vec<(u8, u8, u8, u8)> =
+                st.entry.iter().map(|r| (r[0], r[1], r[2], r[3])).collect();
+            dev.set_item("entry", entry)?;
+            let driver: Vec<(u32, u32)> = m.driver.iter().map(|k| (k & 0xFFFF, k >> 16)).collect();
+            dev.set_item("driver", driver)?;
             stats.set_item("devices", dev)?;
         }
         Ok((
@@ -2602,6 +2623,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyInputs>()?;
     m.add_class::<PyDigraph>()?;
     m.add_class::<PyMachine>()?;
+    m.add_class::<machine::PyMem>()?;
     m.add_function(wrap_pyfunction!(periods_of, m)?)?;
     m.add_function(wrap_pyfunction!(follow_units, m)?)?;
     m.add("REG", REG)?;

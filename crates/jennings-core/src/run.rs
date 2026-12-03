@@ -224,6 +224,9 @@ pub fn run_to_rts<B: Bus, S: FnMut() -> bool>(
         cpu.sp = cpu.sp.wrapping_sub(1);
     }
     cpu.a = acc;
+    if B::DEVICES {
+        cpu.take_regs(bus.entry_regs());
+    }
     cpu.pc = pc;
     let stop = if stop_pcs.is_none() {
         to_rts(cpu, bus, start_sp - 1, max_cycles, trace, stopped)

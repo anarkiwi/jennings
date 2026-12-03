@@ -22,6 +22,7 @@ the closure holds only the state play can see. Each part has:
 | `deps` | a bitmask of the device's other parts whose state this part's reads, stalls or state may depend on. |
 | `steals` | whether the part can hold the CPU's RDY line low (bad lines, sprite DMA). |
 | `controls` | for a stealing part, the addresses whose writes may change when it steals (`$D011`, `$D015`, `$D017`, the sprite Y registers). |
+| `schedules` | whether the device's `next_entry` or `entry_regs` may depend on the part. Only a device with one of them may set it. |
 | `banks` | a bit per effective value `b = (mem[1] \| ~mem[0]) & 7` of the 6510 port in which the part answers its ranges (`JN_ALL_BANKS`, `0xFF`, for every value). |
 
 **Banking.** Each access is routed by the port as it stands at that access. Outside the
@@ -43,7 +44,9 @@ device instance, the `t` of successive calls never decreases.
 | `busy(t) -> u64` | the first cycle `>= t` on which RDY may be low, or `u64::MAX` if it never is with the device's state as it stands. Called only for devices with a stealing part. |
 | `steal_bound(n) -> u64` | an upper bound on the cycles the device can steal while the CPU runs `n` cycles of its own, over any run from this instance's state in which the CPU writes none of its stealing parts' `controls` (what `enter` does included). It must not decrease as `n` grows. 0 for a device that never steals. |
 | `enter(t)` | a call starts on cycle `t`. The device advances to `t` and applies what the host does around the call (an interrupt acknowledged, for example). |
-| `leave(t)` | a call returns, `t` the cycle just after its final `RTS`. The device advances to `t` and applies what the host does after the call returns (`$D019` and `$DC0D` acknowledged a fixed number of cycles after play's `RTS`, say). Not called for a call that ends by a jam, the cycle limit or a stop. |
+| `leave(t, mem)` | a call returns, `t` the cycle just after its final `RTS`. The device advances to `t` and applies what the host does after the call returns (`$D019` and `$DC0D` acknowledged a fixed number of cycles after play's `RTS`, say). `mem` is the proof's memory ([below](#the-hosts-code-between-calls)): a device that runs the host's code from play's `RTS` to the next `JSR play` (the `RTI`, the idle loop, the IRQ sequence, the KERNAL's `$FF48` and the handler) reads and writes memory through it, and sets `JN_WRITES_MEMORY` in its `flags` if it writes. Not called for a call that ends by a jam, the cycle limit or a stop. |
+| `next_entry(t) -> u64` | optional (null where the machine's `period` schedules calls). The cycle the next call enters on, given `t`, the cycle just after the previous call's final `RTS`, after `leave(t)`. The device knows the host's interrupt source and idle loop, so it gives the IRQ latency of the instruction in progress when the interrupt asserts. A value below `t` is taken as `t`. At most one device of a machine has it. |
+| `entry_regs(t, regs)` | optional (null where each call takes X, Y and the flags the previous call left, and A from the caller). Writes A, X, Y and P that the call entering on cycle `t` starts with, after `enter(t)`: what the host's handler leaves at its `JSR play`, the P the IRQ pushed from the idle loop included. B and the unused bit of P are not stored. At most one device of a machine has it. |
 | `canon(part, t, out)` | write the part's canonical state as of cycle `t` (`canon_len` bytes). The device advances to `t` first. |
 | `save(out)`, `load(in)` | copy out, and put back, the device's whole state (`save_len` bytes), its own notion of the current cycle included. |
 | `clone() -> instance`, `drop()` | a new, independent instance in the same state; release an instance. |
@@ -67,7 +70,12 @@ and jennings does not check them.
 4. **`steal_bound` really is a bound** over every run from the instance's state that writes
    no control address, and `ready`/`busy` agree with each other: `busy(t) = t` wherever
    `ready(t) > t`.
-5. **`clone` does not change the instance it copies,** so several threads may clone one
+5. **`next_entry` and `entry_regs` follow the state.** What they give depends only on `t`
+   and the state of the parts marked `schedules` and their `deps`, and `next_entry` shifts
+   with `t`: two instances whose `canon` of those parts is equal at `t1` and `t2` give
+   `next_entry` results `e1`, `e2` with `e1 - t1 = e2 - t2`, stay equal in those parts at
+   `e1` and `e2`, and give the same `entry_regs` there.
+6. **`clone` does not change the instance it copies,** so several threads may clone one
    template at once. Every other operation is called on one instance from one thread at a
    time.
 
@@ -81,7 +89,9 @@ The boundary is a C-ABI table of function pointers, handed over in a PyCapsule.
 #define JN_DEVICE_ABI 1
 #define JN_DUMMY 1u      /* flags: a dummy access */
 #define JN_STEALS 1u     /* jn_part.flags: the part can hold RDY low */
+#define JN_SCHEDULES 2u  /* jn_part.flags: next_entry depends on the part */
 #define JN_ALL_BANKS 0xFFu
+#define JN_WRITES_MEMORY 1u /* jn_device.flags: leave writes the proof's memory */
 
 typedef struct jn_part {
     const uint32_t *ranges;   uint32_t nranges;   /* nranges [lo, hi) pairs */
@@ -89,9 +99,15 @@ typedef struct jn_part {
     const uint32_t *controls; uint32_t ncontrols; /* writes that may change stalls */
     uint32_t canon_len;
     uint32_t deps;                                 /* bitmask over the device's parts */
-    uint32_t flags;                                /* JN_STEALS */
+    uint32_t flags;                                /* JN_STEALS, JN_SCHEDULES */
     uint32_t banks;                                /* bit b: answered in port bank b */
 } jn_part;
+
+typedef struct jn_mem {           /* the proof's memory, valid during one leave */
+    void *ctx;
+    uint8_t (*read)(void *ctx, uint16_t addr);
+    void    (*write)(void *ctx, uint16_t addr, uint8_t v);
+} jn_mem;
 
 typedef struct jn_device_ops {
     void   *(*clone)(const void *ctx);
@@ -105,7 +121,9 @@ typedef struct jn_device_ops {
     void    (*canon)(void *ctx, uint32_t part, uint64_t t, uint8_t *out);
     void    (*save)(void *ctx, uint8_t *out);
     void    (*load)(void *ctx, const uint8_t *in);
-    void    (*leave)(void *ctx, uint64_t t);
+    void    (*leave)(void *ctx, uint64_t t, const jn_mem *mem);
+    uint64_t (*next_entry)(void *ctx, uint64_t t); /* NULL: the machine's period */
+    void    (*entry_regs)(void *ctx, uint64_t t, uint8_t regs[4]); /* A X Y P; NULL: carried */
 } jn_device_ops;
 
 typedef struct jn_device {
@@ -115,6 +133,7 @@ typedef struct jn_device {
     void *ctx;                    /* the template instance */
     const jn_part *parts;  uint32_t nparts;   /* at most 32 */
     uint32_t save_len;
+    uint32_t flags;               /* JN_WRITES_MEMORY: leave writes mem */
 } jn_device;
 ```
 
@@ -143,31 +162,64 @@ Why this boundary:
   thread, with no Python object kept alive on the hot path.
 - **Python devices.** Any Python object with the same methods (`read`, `write`, `ready`,
   `busy`, `steal_bound`, `enter`, `leave`, `canon`, `save`, `load`, `clone`, and a `parts`
-  list) is
+  list, and `next_entry` and `entry_regs` (giving 4 bytes) where it has them; `leave` takes
+  a view with `read(addr)` and `write(addr, value)`, and `writes_memory = True` sets
+  `JN_WRITES_MEMORY`) is
   wrapped by jennings in a table of the same kind, whose functions take the GIL. The tests'
   devices and quick prototypes use this. It goes through the same ABI path as a native device,
   only slower.
 
 ## The call schedule
 
-`Machine(devices, period, entry=0)`:
+`Machine(devices, period=(), entry=0)`:
 
 - `entry` is the machine cycle at which the first call starts.
-- `period` is the cycles from one call's entry to the next: an int, or a tuple of ints taken
-  in turn (call `k` starts `period[k % len]` cycles after call `k - 1` did).
+- Where a device has `next_entry`, it schedules every later call: call `k + 1` enters on
+  `next_entry(R_k)`, `R_k` the cycle after call `k`'s final `RTS`, and `period` is ignored.
+- Otherwise `period` is the cycles from one call's entry to the next: an int, or a tuple of
+  ints taken in turn (call `k` starts `period[k % len]` cycles after call `k - 1` did).
 
-This is the host's interrupt schedule, and the caller supplies it: a PSID player's CIA timer
-or raster interrupt, for example. A call `k` starts at `T_k`. While it runs, the machine
+Each call enters with `A = acc` and the X, Y and flags the previous call left, as a `JSR`
+loop leaves them, unless a device has `entry_regs`: then A, X, Y and P are what it gives at
+the entry cycle, as an IRQ host's handler leaves them.
+
+This is the host's interrupt schedule: a PSID player's CIA timer or raster interrupt, for
+example. Under a real driver the gap between entries jitters by a few cycles from call to
+call, because the IRQ asserts on the device's schedule and the 6510 first finishes the
+instruction of the idle loop in progress. A fixed `period` is exact for such a host only
+over a recorded prefix; `next_entry` is exact throughout. A call `k` starts at `T_k`. While it runs, the machine
 cycle is `T_k` plus the cycles the call has taken so far, stolen cycles included. Between
 calls the CPU does not touch the devices. `leave` applies what the host does after the call
-returns, at the cycle its `RTS` ends. Each device then advances, lazily, to `T_{k+1}`, where
+returns, at the cycle its `RTS` ends, and `next_entry` then gives `T_{k+1}`. Each device
+advances, lazily, to `T_{k+1}`, where
 `enter` applies the host's accesses before the next call. Both belong to the call's
 transition: they run before the next entry's canonical state is taken, in every proof that
 runs on the machine. The routes that run without devices need neither, because no result of
 theirs rests on a device's state.
 
+### The host's code between calls
+
+Between play's `RTS` and the next `JSR play`, a real host runs its own code: the `RTI`, the
+idle loop, the IRQ sequence, the KERNAL's `$FF48` and the handler. That code uses memory
+play can reach: the stack (the return address, the IRQ's pushes), `$0314/5`, `$FFFE/F`,
+`$00/$01` and the driver itself. A device that models the host runs it in `leave` through
+`mem`, the proof's memory, so its reads see what play left and its writes land where play
+will read them. The view is RAM as the proof holds it, never a device: the device routes the
+host's own I/O accesses by the port, which it reads through the view. jennings applies the
+writes to the proof's memory as part of the call's transition, before the next entry's state
+is taken, and the memo updates its state and invalidates what they change as for any store.
+A device that writes through `mem` without `JN_WRITES_MEMORY` fails the run (`ValueError`).
+Every address the host's code reads or writes is listed in `stats["devices"]["driver"]` as
+`(addr, store)`, and `Facts.driver` joins them over the states.
+
+A machine is *hosted* (`Machine.hosted()`) where a device gives the entry registers or
+writes memory as calls leave. Runs without the machine (the taint routes, the certificate,
+values replayed on flat RAM) do not stand for a hosted machine's calls, so they are not used
+([memo.flow](#memoflow), [facts](#factscertify-and-certificatecertify)).
+
 Calls are frame-locked when the schedule puts every entry at the same phase of the devices
-(a constant `period` equal to the frame, say). Their canonical states then repeat once play's
+(a constant `period` equal to the frame, say, or a `next_entry` whose latency depends only
+on where in the frame play returns). Their canonical states then repeat once play's
 state repeats, and the closure can find the repeat.
 
 ## The CPU side
@@ -208,10 +260,12 @@ held until the next device access.
 ### What changes with a machine
 
 - **State.** A call's entry state is the tracked memory and registers as before, plus, for
-  each *relevant* part, `canon(part, T_k)`, plus `k % len(period)` when `period` is a tuple.
+  each *relevant* part, `canon(part, T_k)`, plus `k % len(period)` when a tuple `period`
+  schedules calls.
   The canonical state is taken before `enter`. A part is relevant once a call has read one of
   its addresses (dummy reads included), and so is every part in its `deps`. A stealing part
-  is relevant from the start, because its stalls change every call's cycles.
+  is relevant from the start, because its stalls change every call's cycles, and so is a
+  part marked `schedules`, because it sets when every call enters.
 - **Relevance only grows.** When a call makes a new part relevant, the states seen so far
   were taken without it. The set of seen states is emptied, and repeats are looked for only
   among the calls entered after that call. `states` counts calls, as before.
@@ -220,10 +274,15 @@ held until the next device access.
 
 ### Inputs
 
-The addresses a part lists as `inputs` stay volatile. A call that loads one ends the orbit as
-`"volatile"`, as today, and the certificate takes it as an input. Each proof takes as volatile
-the caller's `volatile`, less the addresses the machine answers, plus the machine's inputs.
-`Machine.volatile(spans)` gives exactly this.
+The addresses a part lists as `inputs` stay volatile in the banks the part answers in. A call
+that loads one there ends the orbit as `"volatile"`, as today; the bus tells, since only it
+knows the port at the load. Outside the part's banks the address is tracked memory like any
+other. Each proof run on the machine takes as volatile, by address, the caller's `volatile`
+less the addresses the machine answers (`Machine.volatile(spans)`), and its state cells
+include RAM under the answered addresses. The certificate and the taint routes, which run on
+flat RAM, take every answered address as volatile or an input whatever the port holds
+(`Machine.volatile(spans, inputs=True)` with the answered ranges). Without a machine the
+caller's `volatile` is taken by address, as before.
 
 ## The proofs with a machine
 
@@ -268,11 +327,22 @@ The memo routes (`memo-first`, `fallback`) run on the machine. The taint routes 
 `kept`, and their far forms) run, as before, on flat RAM under the cap, with the caller's
 `volatile` and the answered addresses volatile. A call they run that loads an answered
 address hands the result on to the memo routes, as a volatile load does today. So does a
-call that runs past the cap, and a result with a store to a control address. The state cells
+call that runs past the cap, and a result with a store to a control address. On a hosted
+machine no run without the machine stands for its calls, so `flow` goes from `memo-first`
+straight to the memo's `fallback`. The state cells
 of the memo routes leave out only the machine's volatile addresses, so RAM under banked-out
 I/O is state.
 
 ### `facts.certify` and `certificate.certify`
+
+- With a machine, `facts.certify` records the entry registers its closures saw. Each closed
+  state's record has `entry`, the distinct `[A, X, Y, P]` its calls entered with, and
+  `Facts.entry` joins them over the states as `{register: tuple of values}` for A, X, Y and
+  each flag C, Z, I, D, V, N (`facts.entry_sets`). The closure ran every call up to the repeat,
+  and every later call is one of those again, so the set is every value any call enters with.
+  A register with one value is a proven constant at entry; one with several takes those
+  values only. `Facts.entry` is None without a machine, or where a state's orbit did not
+  close (its certificate makes no claim on the entry registers).
 
 - `facts.certify(..., machine=)` proves each state by the closure on the machine first.
   Where `values` are asked for and the closure's calls read a device, the values (which
@@ -281,6 +351,9 @@ I/O is state.
   inputs, as they take I/O today. A certificate holds for every byte an input could read,
   hence for whatever the device reads. It runs under the cap, so its cycle bound covers the
   stolen cycles, and it is refused where a store it certifies reaches a control address.
+  On a hosted machine `certificate.certify` refuses the machine (`ValueError`), and
+  `facts.certify` takes only closures: a state whose closure stays open, or whose values
+  would need flat replays, raises `Unproven`.
 
 ## Why a proof with devices is exact
 
@@ -299,13 +372,29 @@ gives, as `NativeMPU.orbit(machine=)` runs them: the same end, accesses, edges a
    advance lazily, so the next access finds them at the right cycle either way.
 3. **Repeat detection holds every state a read can see.** Banking changes nothing here:
    the port is tracked memory, and a part not reached by any access is not read. Suppose calls `a < b`, both entered
-   after relevance last grew, have equal states: equal memory, registers, `k % len(period)`,
-   and canonical bytes of every relevant part. Between `a` and `b`, no part outside the
+   after relevance last grew, have equal states: equal memory, registers, `k % len(period)`
+   where periods schedule calls, and canonical bytes of every relevant part, taken at the
+   entry cycles `T_a` and `T_b`. Between `a` and `b`, no part outside the
    relevant set was read (else it would have become relevant, after `a`). Run from `b`: every
    value read from memory and registers is the same as from `a`. Every read of a relevant part
    at `T_b + d` gives what the read at `T_a + d` gave, by time-shift invariance with `deps`
-   closed. Every stall is the same, because stealing parts are relevant. The schedule's gaps
-   are the same, because the phase index is equal. So the run from `b` is the run from `a`,
+   closed. Every stall is the same, because stealing parts are relevant. So the call from `b`
+   returns at `R_b = T_b + (R_a - T_a)`. The entry of the next call is part of the call's
+   transition. With periods its gap is the same, because the phase index is equal. With
+   `next_entry` the parts it depends on are relevant from the start, so their canonical
+   bytes at `T_b` equal those at `T_a`, and after the same operations, by time-shift
+   invariance, they are equal at `R_b` and `R_a`. `next_entry` is deterministic from those
+   parts and `t` and shifts with `t` (guarantee 5), so `T_{b+1} - R_b = T_{a+1} - R_a`, and
+   the next entry's phase relative to every relevant part's state is the same. Repeat
+   detection needs no separate entry phase: it is in the canonical bytes taken at entry.
+   The entry registers are part of the transition too. Without `entry_regs` they are those
+   the previous call left (registers the memo tracks are in the state). With it they are
+   `entry_regs(T_b)`, which equals `entry_regs(T_a)` because the parts it depends on are
+   relevant from the start and their canonical bytes are equal at `T_a` and `T_b`. The
+   host's code in `leave` is part of the transition as well: it is a function of the device's
+   state and `t` (guarantee 1) and of the memory it reads, which is the proof's memory, and
+   its writes go to the proof's memory before the next state is taken. So equal states at
+   `a` and `b` give equal memory after the host's code at `R_a` and `R_b`. So the run from `b` is the run from `a`,
    shifted, up to `b + (b - a)`. It reads no part outside the set, and by induction it repeats
    for ever. A part that has never been read cannot have changed any value the calls saw. So
    the calls up to `b` hold every access and edge there are.
@@ -335,9 +424,12 @@ plain execution.
 
 ## Tests
 
-`jennings.machine` holds three small devices: a latched register (reads give `$F0 | last
-written`), a free-running counter (reads give the cycle phase modulo a period), and a stealer
-(holds RDY low for a fixed window of every frame). The tests run small routines on them
+`jennings.machine` holds four small devices: a latched register (reads give `$F0 | last
+written`), a free-running counter (reads give the cycle phase modulo a period), a stealer
+(holds RDY low for a fixed window of every frame), and an interrupt timer whose
+`next_entry` enters each call after the `JMP *` in progress when it wraps, so entries jitter
+with where calls return. A banked counter checks that its input is volatile only when banked
+in. The tests run small routines on them
 through every route, with constant and tuple periods, and compare the results with
 `NativeMPU.orbit(machine=)` and `reference_orbit`. They also compare each route's result with
 the same route run without a machine, on routines that touch no device.

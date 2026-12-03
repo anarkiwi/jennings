@@ -137,6 +137,21 @@ pub trait Bus {
     fn grew(&mut self) -> bool {
         false
     }
+
+    /// `(addr, old, new)` of the writes devices made to memory as the last call left, taken.
+    fn take_driven(&mut self) -> Vec<(u16, u8, u8)> {
+        Vec::new()
+    }
+
+    /// A, X, Y and P the call just entered starts with, where a device gives them.
+    fn entry_regs(&mut self) -> Option<[u8; 4]> {
+        None
+    }
+
+    /// Whether a load reached a device's input since last asked.
+    fn read_input(&mut self) -> bool {
+        false
+    }
 }
 
 /// The [`Bus`] methods a bus over `self.$inner` passes on for devices.
@@ -164,6 +179,16 @@ macro_rules! forward_devices {
         #[inline(always)]
         fn leave(&mut self, cycles: u64) {
             self.$($f)+.leave(cycles)
+        }
+
+        #[inline(always)]
+        fn entry_regs(&mut self) -> Option<[u8; 4]> {
+            self.$($f)+.entry_regs()
+        }
+
+        #[inline(always)]
+        fn take_driven(&mut self) -> Vec<(u16, u8, u8)> {
+            self.$($f)+.take_driven()
         }
     };
 }

@@ -92,26 +92,38 @@ ALL_BANKS = 0xFF
 class Part:  # pylint: disable=too-few-public-methods,too-many-instance-attributes
     """A Python device's part (docs/devices.md#a-device): ``ranges`` it answers, ``inputs``
     among them, ``canon_len`` bytes of canonical state, ``deps`` the parts it depends on,
-    ``steals``, ``controls`` whose writes may change its stalls, the port ``banks`` it is in."""
+    ``steals``, ``controls`` whose writes may change its stalls, the port ``banks`` it is in,
+    ``schedules`` where the device's ``next_entry`` depends on it."""
 
     # pylint: disable-next=too-many-arguments
     def __init__(
-        self, ranges, canon_len, *, inputs=(), deps=0, steals=False, controls=(), banks=ALL_BANKS
+        self,
+        ranges,
+        canon_len,
+        *,
+        inputs=(),
+        deps=0,
+        steals=False,
+        controls=(),
+        banks=ALL_BANKS,
+        schedules=False,
     ):
         self.ranges, self.inputs = ranges_of(ranges), ranges_of(inputs)
         self.canon_len, self.deps, self.steals = int(canon_len), int(deps), bool(steals)
         self.controls, self.banks = ranges_of(controls), int(banks)
+        self.schedules = bool(schedules)
 
 
 class Machine:
     """Devices and the call schedule: the first call enters on machine cycle ``entry``, each
-    next one ``period`` cycles after the one before (a tuple of periods taken in turn).
-    ``devices`` are ``"jennings.device.v1"`` capsules or Python objects (docs/devices.md)."""
+    next one where a device's ``next_entry`` puts it, else ``period`` cycles after the one
+    before (a tuple of periods taken in turn). ``devices`` are ``"jennings.device.v1"``
+    capsules or Python objects (docs/devices.md)."""
 
-    def __init__(self, devices, period, entry=0):
+    def __init__(self, devices, period=(), entry=0):
         self.devices = tuple(devices)
         self.period = tuple(period) if isinstance(period, (tuple, list)) else (int(period),)
-        if not self.period or min(self.period) <= 0:
+        if self.period and min(self.period) <= 0:
             raise ValueError("periods must be positive")
         self.entry = int(entry)
         self._native = None
@@ -127,14 +139,21 @@ class Machine:
         """``[(lo, hi)]``: the addresses the devices answer, inputs included."""
         return self.native().answered()
 
+    def hosted(self):
+        """Whether a device gives the registers each call enters with or writes memory as a
+        call leaves, so that no run without the machine stands for its calls."""
+        return self.native().hosted()
+
     def inputs(self):
         """``[(lo, hi)]``: the devices' input addresses."""
         return self.native().inputs()
 
-    def volatile(self, spans=()):
-        """``[range]``: ``spans`` less the answered addresses that are not inputs, plus the
-        inputs: what a proof on this machine takes as volatile."""
-        return [range(lo, hi) for lo, hi in self.native().volatile(ranges_of(spans))]
+    def volatile(self, spans=(), inputs=False):
+        """``[range]``: ``spans`` less the answered addresses, plus the inputs where
+        ``inputs``. Without them, what a proof on this machine takes as volatile whatever the
+        banks: the bus finds a load of an input in a bank its part answers in."""
+        got = self.native().volatile(ranges_of(spans), bool(inputs))
+        return [range(lo, hi) for lo, hi in got]
 
     def cap(self, max_cycles):
         """The largest ``m`` with ``m`` plus the devices' steal bounds of ``m`` within
@@ -177,7 +196,7 @@ class _Device:
     def enter(self, t):  # pylint: disable=missing-function-docstring
         pass
 
-    def leave(self, t):  # pylint: disable=missing-function-docstring
+    def leave(self, t, mem):  # pylint: disable=missing-function-docstring
         pass
 
 
@@ -285,6 +304,34 @@ class Stealer(_Device):
         return Stealer(self.addr, self.frame, self.start, self.width, self.on)
 
 
+class Irq(Counter):
+    """A test device: a timer at ``addr`` reading its phase through ``frame`` cycles from the
+    cycle it was last written; each call enters seven cycles after the ``JMP *`` of the host's
+    idle loop in progress when the timer next wraps ends, with X the phase and C its low bit;
+    the host counts the calls at ``$02``."""
+
+    writes_memory = True
+
+    def __init__(self, addr, frame, origin=0):
+        super().__init__(addr, frame, origin)
+        self.parts = [Part([(addr, addr + 1)], 2, schedules=True)]
+
+    # pylint: disable=missing-function-docstring
+    def next_entry(self, t):
+        wait = self.period - self.phase(t)
+        return t + 3 * -(-wait // 3) + 7
+
+    def leave(self, t, mem):
+        mem.write(2, mem.read(2) + 1 & 0xFF)
+
+    def entry_regs(self, t):
+        p = self.phase(t)
+        return bytes([0, p & 0xFF, 0, 0x20 | p & 1])
+
+    def clone(self):
+        return Irq(self.addr, self.period, self.origin)
+
+
 class _Reference:  # pylint: disable=too-many-instance-attributes
     """The calls of :func:`reference_orbit` on clones of ``machine``'s Python devices."""
 
@@ -293,7 +340,7 @@ class _Reference:  # pylint: disable=too-many-instance-attributes
         self.mpu, self.ram = mpu, np.frombuffer(mpu.memory, np.uint8)
         self.devs = [d.clone() for d in machine.devices]
         self.parts, self.where = [], {}
-        for d, dev in enumerate(self.devs):
+        for d, dev in enumerate(machine.devices):
             first = len(self.parts)
             for i, p in enumerate(dev.parts):
                 self.parts.append(
@@ -301,10 +348,31 @@ class _Reference:  # pylint: disable=too-many-instance-attributes
                 )
                 for lo, hi in p.ranges:
                     self.where.update({a: len(self.parts) - 1 for a in range(lo, hi)})
-        self.relevant = {q for q, (_, _, p, _) in enumerate(self.parts) if p.steals}
+        self.relevant = set()
+        for q, (_, _, p, _) in enumerate(self.parts):
+            if p.steals or p.schedules:
+                self.relate(q)
+        self.inputs = {a for _, _, p, _ in self.parts for lo, hi in p.inputs for a in range(lo, hi)}
+        self.scheduler = next((d for d in self.devs if hasattr(d, "next_entry")), None)
+        self.regs = next((d for d in self.devs if hasattr(d, "entry_regs")), None)
         self.period, self.next, self.k, self.offset = machine.period, machine.entry, 0, 0
+        self.entered = machine.entry
         self.grew, self.shadow = False, {a: int(self.ram[a]) for a in self.where}
         self.inst = None
+
+    def read(self, addr, t=None, flags=0):
+        """A device read at cycle ``t``, or with none the proof's memory as ``leave`` reads it."""
+        if t is None:
+            return int(self.ram[addr])
+        q = self.routed(addr)
+        self.relate(q)
+        return int(self.devs[self.parts[q][0]].read(addr, t, flags))
+
+    def write(self, addr, v):
+        """The proof's memory as ``leave`` writes it."""
+        self.ram[addr] = v
+        if addr in self.shadow:
+            self.shadow[addr] = v
 
     def routed(self, addr):
         """The part ``addr`` reaches with the 6510 port as it is, or None."""
@@ -329,7 +397,8 @@ class _Reference:  # pylint: disable=too-many-instance-attributes
             for q, (d, i, _, _) in enumerate(self.parts)
             if q in self.relevant
         )
-        return out + (bytes([self.k % len(self.period)]) if len(self.period) > 1 else b"")
+        phased = self.scheduler is None and len(self.period) > 1
+        return out + (bytes([self.k % len(self.period)]) if phased else b"")
 
     def enter(self):
         """A call enters."""
@@ -337,8 +406,18 @@ class _Reference:  # pylint: disable=too-many-instance-attributes
         self.offset = t - self.mpu.processorCycles
         for d in self.devs:
             d.enter(t)
-        self.next = t + self.period[self.k % len(self.period)]
+        self.entered = t
+        if self.scheduler is None:
+            self.next = t + self.period[self.k % len(self.period)]
         self.k += 1
+
+    def leave(self):
+        """A call returns, just past its final ``RTS``."""
+        t = self.mpu.processorCycles + self.offset
+        for d in self.devs:
+            d.leave(t, self)
+        if self.scheduler is not None:
+            self.next = max(t, int(self.scheduler.next_entry(t)))
 
     def ready(self, t):
         """The first cycle from ``t`` every device lets a read go ahead on."""
@@ -393,12 +472,6 @@ class _Reference:  # pylint: disable=too-many-instance-attributes
             return tm.at[-1]
         return tm.at[tm.data] + (tm.cross and inst["cross"] and not tm.rmw)
 
-    def read(self, addr, t, flags=0):
-        """A device read."""
-        q = self.routed(addr)
-        self.relate(q)
-        return int(self.devs[self.parts[q][0]].read(addr, t, flags))
-
     def on_read(self, addr):
         """The read subscription: the device's byte where it answers."""
         if self.routed(addr) is None:
@@ -426,10 +499,11 @@ class _Reference:  # pylint: disable=too-many-instance-attributes
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals
-def reference_orbit(image, pc, acc, max_cycles, limit, machine, volatile=()):
+def reference_orbit(image, pc, acc, max_cycles, limit, machine, volatile=(), entries=None):
     """``(end, states, accesses, edges)`` of calls of ``pc`` on ``machine`` from the 64 KiB
     ``image``, as ``NativeMPU.orbit(..., machine=)`` gives them over all RAM, run in Python
-    over ``NativeMPU.step``; ``machine``'s devices must be Python objects."""
+    over ``NativeMPU.step``; ``machine``'s devices must be Python objects. Each call's
+    ``(A, X, Y, P)`` at entry is added to the set ``entries`` where one is given."""
     np = importlib.import_module("numpy")
     mem = importlib.import_module("jennings.memory").NativeMemory(bytes(image))
     mpu = importlib.import_module("jennings.devices.mpu6502").MPU(memory=mem)
@@ -442,7 +516,8 @@ def reference_orbit(image, pc, acc, max_cycles, limit, machine, volatile=()):
 
     def seen(addr, write):
         accesses.add(mpu.pc << 17 | write << 16 | addr)
-        call["volatile"] |= not write and addr in vol
+        hit = addr in vol or addr in ref.inputs and ref.routed(addr) is not None
+        call["volatile"] |= not write and hit
 
     mem.observe_data_access(lambda a: seen(a, 0), lambda a, v: seen(a, 1))
     states, end, held = 0, "open", set()
@@ -461,6 +536,10 @@ def reference_orbit(image, pc, acc, max_cycles, limit, machine, volatile=()):
             mem[0x100 | mpu.sp] = byte
             mpu.sp = (mpu.sp - 1) & 0xFF
         mpu.a, mpu.pc = acc, pc
+        if ref.regs is not None:
+            mpu.a, mpu.x, mpu.y, mpu.p = bytes(ref.regs.entry_regs(ref.entered))
+        if entries is not None:
+            entries.add((mpu.a, mpu.x, mpu.y, mpu.p))
         stop = mpu.processorCycles + max_cycles + 1
         prev = None
         while mpu.sp <= start - 1 and mpu.processorCycles < stop:
@@ -472,8 +551,7 @@ def reference_orbit(image, pc, acc, max_cycles, limit, machine, volatile=()):
             mpu.step()
             mpu.processorCycles += ref.settle(mpu.processorCycles - before)
         if mpu.sp > start - 1:
-            for d in ref.devs:
-                d.leave(mpu.processorCycles + ref.offset)
+            ref.leave()
         if ref.grew:
             held.clear()
             ref.grew = False

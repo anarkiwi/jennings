@@ -31,10 +31,15 @@ MAX_CYCLES = 2_000_000
 SAME = "same"
 
 
+def function_of(spec):
+    """The function ``spec``, ``MODULE:FUNCTION``, names."""
+    module, function = spec.split(":")
+    return getattr(importlib.import_module(module), function)
+
+
 def states_of(spec, psid):
     """``(play, states)`` of the PSID bytes ``psid`` by ``spec``, ``MODULE:FUNCTION``."""
-    module, function = spec.split(":")
-    return getattr(importlib.import_module(module), function)(psid)
+    return function_of(spec)(psid)
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
@@ -57,10 +62,7 @@ def engine_run(engine, mpu, play, limit, machine=None):
 def machine_of(spec, path, play):
     """The machine ``spec`` (``MODULE:FUNCTION`` of the PSID bytes and play) gives the PSID at
     ``path``, or None without a spec."""
-    if not spec:
-        return None
-    module, function = spec.split(":")
-    return getattr(importlib.import_module(module), function)(pathlib.Path(path).read_bytes(), play)
+    return function_of(spec)(pathlib.Path(path).read_bytes(), play) if spec else None
 
 
 def prelude(path, memory, spec):

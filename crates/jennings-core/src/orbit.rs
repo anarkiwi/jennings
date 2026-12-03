@@ -188,6 +188,7 @@ pub fn orbit<B: Bus>(
         if B::DEVICES && bus.grew() {
             seen.clear();
         }
+        read_volatile |= B::DEVICES && bus.read_input();
         if stop == Stop::Stopped {
             end = End::Stopped;
             break;

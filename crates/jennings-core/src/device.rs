@@ -17,6 +17,10 @@ pub const ABI: u32 = 1;
 pub const DUMMY: u32 = 1;
 /// [`Part::flags`]: the part can hold RDY low.
 pub const STEALS: u32 = 1;
+/// [`Part::flags`]: the device's `next_entry` and `entry_regs` depend on this part.
+pub const SCHEDULES: u32 = 2;
+/// [`Device::flags`]: the device's `leave` writes the proof's memory.
+pub const WRITES_MEMORY: u32 = 1;
 /// [`Part::banks`]: answered whatever the 6510 port holds.
 pub const ALL_BANKS: u32 = 0xFF;
 /// What `busy` gives where RDY is never low.
@@ -41,6 +45,28 @@ pub struct Part {
     pub banks: u32,
 }
 
+/// The proof's memory as a device's `leave` reads and writes it: RAM, never a device.
+#[repr(C)]
+pub struct Mem {
+    pub ctx: *mut c_void,
+    pub read: unsafe extern "C" fn(*mut c_void, u16) -> u8,
+    pub write: unsafe extern "C" fn(*mut c_void, u16, u8),
+}
+
+impl Mem {
+    /// The byte at `addr`.
+    pub fn read(&self, addr: u16) -> u8 {
+        // SAFETY: a view valid for the `leave` call it was handed to.
+        unsafe { (self.read)(self.ctx, addr) }
+    }
+
+    /// Set the byte at `addr`.
+    pub fn write(&self, addr: u16, v: u8) {
+        // SAFETY: as `read`.
+        unsafe { (self.write)(self.ctx, addr, v) }
+    }
+}
+
 /// A device's operations; `ctx` is the instance they act on.
 #[repr(C)]
 pub struct Ops {
@@ -55,7 +81,12 @@ pub struct Ops {
     pub canon: unsafe extern "C" fn(*mut c_void, u32, u64, *mut u8),
     pub save: unsafe extern "C" fn(*mut c_void, *mut u8),
     pub load: unsafe extern "C" fn(*mut c_void, *const u8),
-    pub leave: unsafe extern "C" fn(*mut c_void, u64),
+    pub leave: unsafe extern "C" fn(*mut c_void, u64, *const Mem),
+    /// The next call's entry cycle from the cycle after the last `RTS`; null where the
+    /// machine's periods schedule calls.
+    pub next_entry: Option<unsafe extern "C" fn(*mut c_void, u64) -> u64>,
+    /// A, X, Y and P a call enters with on cycle `t`; null where they carry over.
+    pub entry_regs: Option<unsafe extern "C" fn(*mut c_void, u64, *mut u8)>,
 }
 
 /// What a `"jennings.device.v1"` capsule points to: a template instance and its layout.
@@ -68,6 +99,7 @@ pub struct Device {
     pub parts: *const Part,
     pub nparts: u32,
     pub save_len: u32,
+    pub flags: u32,
 }
 
 /// A device model in Rust, exported through the ABI by [`export`].
@@ -84,7 +116,19 @@ pub trait Model: Clone + Send + 'static {
         0
     }
     fn enter(&mut self, _t: u64) {}
-    fn leave(&mut self, _t: u64) {}
+    fn leave(&mut self, _t: u64, _mem: &Mem) {}
+    /// Whether [`Model::next_entry`] schedules the calls.
+    const SCHEDULES: bool = false;
+    fn next_entry(&mut self, t: u64) -> u64 {
+        t
+    }
+    /// Whether [`Model::leave`] writes the proof's memory.
+    const WRITES_MEMORY: bool = false;
+    /// Whether [`Model::entry_regs`] gives the entry registers.
+    const REGS: bool = false;
+    fn entry_regs(&mut self, _t: u64) -> [u8; 4] {
+        [0; 4]
+    }
     fn canon(&mut self, part: u32, t: u64, out: &mut [u8]);
     fn save(&self, out: &mut [u8]);
     fn load(&mut self, state: &[u8]);
@@ -99,6 +143,8 @@ pub struct PartSpec {
     pub canon_len: u32,
     pub deps: u32,
     pub steals: bool,
+    /// [`SCHEDULES`].
+    pub schedules: bool,
     /// [`Part::banks`]; 0 is taken as [`ALL_BANKS`].
     pub banks: u8,
 }
@@ -165,8 +211,15 @@ unsafe extern "C" fn m_bound<M: Model>(ctx: *const c_void, n: u64) -> u64 {
 unsafe extern "C" fn m_enter<M: Model>(ctx: *mut c_void, t: u64) {
     held::<M>(ctx).model.enter(t)
 }
-unsafe extern "C" fn m_leave<M: Model>(ctx: *mut c_void, t: u64) {
-    held::<M>(ctx).model.leave(t)
+unsafe extern "C" fn m_leave<M: Model>(ctx: *mut c_void, t: u64, mem: *const Mem) {
+    held::<M>(ctx).model.leave(t, &*mem)
+}
+unsafe extern "C" fn m_next<M: Model>(ctx: *mut c_void, t: u64) -> u64 {
+    held::<M>(ctx).model.next_entry(t)
+}
+unsafe extern "C" fn m_regs<M: Model>(ctx: *mut c_void, t: u64, out: *mut u8) {
+    let regs = held::<M>(ctx).model.entry_regs(t);
+    std::slice::from_raw_parts_mut(out, 4).copy_from_slice(&regs);
 }
 unsafe extern "C" fn m_canon<M: Model>(ctx: *mut c_void, part: u32, t: u64, out: *mut u8) {
     let h = held::<M>(ctx);
@@ -200,6 +253,12 @@ fn ops_of<M: Model>() -> &'static Ops {
             save: m_save::<M>,
             load: m_load::<M>,
             leave: m_leave::<M>,
+            next_entry: if M::SCHEDULES {
+                Some(m_next::<M>)
+            } else {
+                None
+            },
+            entry_regs: if M::REGS { Some(m_regs::<M>) } else { None },
         };
     }
     &Of::<M>::OPS
@@ -240,7 +299,7 @@ pub fn export<M: Model>(model: M, parts: &[PartSpec], save_len: u32) -> Box<Expo
             ncontrols: p.controls.len() as u32,
             canon_len: p.canon_len,
             deps: p.deps,
-            flags: if p.steals { STEALS } else { 0 },
+            flags: (if p.steals { STEALS } else { 0 }) | (if p.schedules { SCHEDULES } else { 0 }),
             banks: if p.banks == 0 {
                 ALL_BANKS
             } else {
@@ -262,6 +321,7 @@ pub fn export<M: Model>(model: M, parts: &[PartSpec], save_len: u32) -> Box<Expo
             parts: raw.as_ptr(),
             nparts: raw.len() as u32,
             save_len,
+            flags: if M::WRITES_MEMORY { WRITES_MEMORY } else { 0 },
         },
         _parts: raw,
         _spans: spans,
@@ -305,6 +365,7 @@ struct Flat {
     /// This part and every part it depends on, transitively.
     closure: Vec<usize>,
     steals: bool,
+    schedules: bool,
     banks: u8,
 }
 
@@ -316,6 +377,9 @@ pub struct Layout {
     answered: AddrSet,
     controls: AddrSet,
     banked: bool,
+    scheduler: Option<usize>,
+    regs: Option<usize>,
+    writes: Vec<bool>,
 }
 
 fn pairs(p: *const u32, n: u32) -> Vec<(u32, u32)> {
@@ -340,6 +404,9 @@ impl Layout {
             answered: AddrSet::default(),
             controls: AddrSet::default(),
             banked: false,
+            scheduler: None,
+            regs: None,
+            writes: Vec::new(),
         };
         for (d, &dp) in devices.iter().enumerate() {
             let dev = &*dp;
@@ -351,6 +418,20 @@ impl Layout {
             }
             let first = out.parts.len();
             let parts = std::slice::from_raw_parts(dev.parts, dev.nparts as usize);
+            let schedules = (*dev.ops).next_entry.is_some();
+            if schedules && out.scheduler.replace(d).is_some() {
+                return Err(format!("device {d}: a second device schedules the calls"));
+            }
+            out.writes.push(dev.flags & WRITES_MEMORY != 0);
+            let regs = (*dev.ops).entry_regs.is_some();
+            if regs && out.regs.replace(d).is_some() {
+                return Err(format!("device {d}: a second device gives entry registers"));
+            }
+            if !schedules && !regs && parts.iter().any(|p| p.flags & SCHEDULES != 0) {
+                return Err(format!(
+                    "device {d}: a part schedules without next_entry or entry_regs"
+                ));
+            }
             for (i, p) in parts.iter().enumerate() {
                 if p.deps >> dev.nparts != 0 && dev.nparts < 32 {
                     return Err(format!("device {d} part {i}: deps name no part"));
@@ -397,6 +478,7 @@ impl Layout {
                     len: p.canon_len as usize,
                     closure: Vec::new(),
                     steals: p.flags & STEALS != 0,
+                    schedules: p.flags & SCHEDULES != 0,
                     banks: p.banks as u8,
                 });
             }
@@ -430,10 +512,53 @@ impl Layout {
         self.inputs.contains(addr)
     }
 
+    /// Whether runs without the devices cannot stand for their calls: a device gives the entry
+    /// registers or writes memory as calls leave.
+    pub fn hosted(&self) -> bool {
+        self.regs.is_some() || self.writes.contains(&true)
+    }
+
+    /// The device whose `entry_regs` gives the entry registers, if any.
+    pub fn regs(&self) -> Option<usize> {
+        self.regs
+    }
+
+    /// The device whose `next_entry` schedules the calls, if any.
+    pub fn scheduler(&self) -> Option<usize> {
+        self.scheduler
+    }
+
     /// Whether a write to `addr` may change a stealing part's stalls.
     pub fn control(&self, addr: u16) -> bool {
         self.controls.contains(addr)
     }
+}
+
+/// The proof's memory under a [`Mem`] handed to `leave`.
+struct View<'r, B: Bus> {
+    ram: &'r mut B,
+    driven: Vec<(u16, u8, u8)>,
+    driver: std::collections::BTreeSet<u32>,
+    allowed: bool,
+    refused: bool,
+}
+
+unsafe extern "C" fn view_read<B: Bus>(ctx: *mut c_void, addr: u16) -> u8 {
+    let v = &mut *(ctx as *mut View<B>);
+    v.driver.insert(addr as u32);
+    v.ram.peek(addr)
+}
+
+unsafe extern "C" fn view_write<B: Bus>(ctx: *mut c_void, addr: u16, value: u8) {
+    let v = &mut *(ctx as *mut View<B>);
+    if !v.allowed {
+        v.refused = true;
+        return;
+    }
+    v.driver.insert(1 << 16 | addr as u32);
+    let old = v.ram.peek(addr);
+    v.driven.push((addr, old, value));
+    v.ram.poke(addr, value);
 }
 
 /// A clone of a template, dropped with it.
@@ -468,6 +593,17 @@ pub struct Machine {
     pub reads: u64,
     /// Cycles RDY stalled the CPU.
     pub stolen: u64,
+    /// Whether a load reached an input in a bank its part answers in, since last taken.
+    pub read_input: bool,
+    /// A, X, Y and P the call entered last enters with, where a device gives them.
+    pub regs: Option<[u8; 4]>,
+    /// `(addr, old, new)` of the writes devices made to the proof's memory in `leave`, since
+    /// last taken.
+    pub driven: Vec<(u16, u8, u8)>,
+    /// `store << 16 | addr` of every access devices made to the proof's memory in `leave`.
+    pub driver: std::collections::BTreeSet<u32>,
+    /// Whether a device without [`WRITES_MEMORY`] tried to write memory in `leave`.
+    pub refused: bool,
 }
 
 // SAFETY: instances are owned by this machine and called from one thread at a time.
@@ -475,7 +611,8 @@ unsafe impl Send for Machine {}
 
 impl Machine {
     /// Fresh clones of `devices`, the first call entering on cycle `entry` and each next one
-    /// `period` cycles later (taken in turn).
+    /// `period` cycles later (taken in turn), or where the scheduling device's `next_entry`
+    /// puts it.
     ///
     /// # Safety
     /// As [`Layout::of`].
@@ -484,10 +621,10 @@ impl Machine {
         period: &[u64],
         entry: u64,
     ) -> Result<Self, String> {
-        if period.is_empty() || period.contains(&0) {
+        let layout = Layout::of(devices)?;
+        if layout.scheduler.is_none() && (period.is_empty() || period.contains(&0)) {
             return Err("periods must be positive".into());
         }
-        let layout = Layout::of(devices)?;
         let devs: Vec<Instance> = devices
             .iter()
             .map(|&d| {
@@ -520,9 +657,14 @@ impl Machine {
             accesses: 0,
             reads: 0,
             stolen: 0,
+            read_input: false,
+            regs: None,
+            driven: Vec::new(),
+            driver: Default::default(),
+            refused: false,
         };
         for p in 0..m.layout.parts.len() {
-            if m.layout.parts[p].steals {
+            if m.layout.parts[p].steals || m.layout.parts[p].schedules {
                 m.relate(p);
             }
         }
@@ -585,23 +727,57 @@ impl Machine {
             // SAFETY: an owned instance.
             unsafe { ((*d.ops).enter)(d.ctx, t) };
         }
-        self.next = t.wrapping_add(self.period[(self.k % self.period.len() as u64) as usize]);
+        if let Some(r) = self.layout.regs {
+            let d = &self.devs[r];
+            let mut regs = [0u8; 4];
+            // SAFETY: an owned instance whose ops have `entry_regs`, and a 4-byte buffer.
+            unsafe { ((*d.ops).entry_regs.expect("regs"))(d.ctx, t, regs.as_mut_ptr()) };
+            self.regs = Some(regs);
+        }
+        if self.layout.scheduler.is_none() {
+            let k = (self.k % self.period.len() as u64) as usize;
+            self.next = t.wrapping_add(self.period[k]);
+        }
         self.k += 1;
         self.busy = None;
     }
 
-    /// A call returns with the CPU's cycle count at `cycles`, just past its final `RTS`.
-    pub fn leave(&mut self, cycles: u64) {
+    /// A call returns with the CPU's cycle count at `cycles`, just past its final `RTS`; the
+    /// devices read and write the proof's memory `ram` (`(addr, old, new)` of each write is
+    /// added to [`Machine::driven`]).
+    pub fn leave<B: Bus>(&mut self, cycles: u64, ram: &mut B) {
         let t = self.time(cycles);
-        for d in &self.devs {
-            // SAFETY: an owned instance.
-            unsafe { ((*d.ops).leave)(d.ctx, t) };
+        let mut view = View {
+            ram,
+            driven: std::mem::take(&mut self.driven),
+            driver: std::mem::take(&mut self.driver),
+            allowed: false,
+            refused: false,
+        };
+        for (i, d) in self.devs.iter().enumerate() {
+            view.allowed = self.layout.writes[i];
+            let mem = Mem {
+                ctx: &mut view as *mut View<B> as *mut c_void,
+                read: view_read::<B>,
+                write: view_write::<B>,
+            };
+            // SAFETY: an owned instance, and a view that outlives the call.
+            unsafe { ((*d.ops).leave)(d.ctx, t, &mem) };
+        }
+        self.refused |= view.refused;
+        (self.driven, self.driver) = (view.driven, view.driver);
+        if let Some(s) = self.layout.scheduler {
+            let d = &self.devs[s];
+            // SAFETY: an owned instance whose ops have `next_entry`.
+            let next = unsafe { ((*d.ops).next_entry.expect("scheduler"))(d.ctx, t) };
+            self.next = next.max(t);
         }
         self.busy = None;
     }
 
     /// Append the state the next call enters with: each relevant part's canonical bytes at
-    /// its entry cycle, and the schedule's phase where it has more than one period.
+    /// its entry cycle, and the schedule's phase where periods schedule calls and there are
+    /// more than one.
     pub fn state(&mut self, out: &mut Vec<u8>) {
         let t = self.next;
         for (p, f) in self.layout.parts.iter().enumerate() {
@@ -614,7 +790,7 @@ impl Machine {
             // SAFETY: an owned instance and a buffer of the part's length.
             unsafe { ((*d.ops).canon)(d.ctx, f.part, t, out[at..].as_mut_ptr()) };
         }
-        if self.period.len() > 1 {
+        if self.layout.scheduler.is_none() && self.period.len() > 1 {
             let phase = self.k % self.period.len() as u64;
             out.extend_from_slice(&phase.to_le_bytes());
         }
@@ -973,6 +1149,9 @@ impl<B: Bus> Bus for DevBus<'_, B> {
 
     #[inline(always)]
     fn load(&mut self, addr: u16) -> u8 {
+        if self.m.layout.inputs.contains(addr) && self.routed(addr) {
+            self.m.read_input = true;
+        }
         self.on_load(addr, |b| b.load(addr))
     }
 
@@ -1057,7 +1236,11 @@ impl<B: Bus> Bus for DevBus<'_, B> {
     }
 
     fn leave(&mut self, cycles: u64) {
-        self.m.leave(cycles);
+        self.m.leave(cycles, &mut *self.inner);
+    }
+
+    fn take_driven(&mut self) -> Vec<(u16, u8, u8)> {
+        std::mem::take(&mut self.m.driven)
     }
 
     #[inline(always)]
@@ -1103,6 +1286,14 @@ impl<B: Bus> Bus for DevBus<'_, B> {
 
     fn grew(&mut self) -> bool {
         self.m.take_grew()
+    }
+
+    fn read_input(&mut self) -> bool {
+        std::mem::take(&mut self.m.read_input)
+    }
+
+    fn entry_regs(&mut self) -> Option<[u8; 4]> {
+        self.m.regs
     }
 }
 
@@ -1154,6 +1345,52 @@ mod tests {
         }
         fn canon(&mut self, _p: u32, t: u64, out: &mut [u8]) {
             out.copy_from_slice(&(((t - self.origin) % self.period) as u16).to_le_bytes());
+        }
+        fn save(&self, out: &mut [u8]) {
+            out.copy_from_slice(&self.origin.to_le_bytes());
+        }
+        fn load(&mut self, s: &[u8]) {
+            self.origin = u64::from_le_bytes(s.try_into().unwrap());
+        }
+    }
+
+    /// A timer through `0..frame` from the cycle last written; calls enter seven cycles after
+    /// the host's `JMP *` in progress when it next wraps ends, with X the phase and C its low
+    /// bit; the host counts the calls at `$02`.
+    #[derive(Clone)]
+    struct Irq {
+        frame: u64,
+        origin: u64,
+    }
+
+    impl Irq {
+        fn phase(&self, t: u64) -> u64 {
+            (t - self.origin) % self.frame
+        }
+    }
+
+    impl Model for Irq {
+        const SCHEDULES: bool = true;
+        fn read(&mut self, _a: u16, t: u64, _f: u32) -> u8 {
+            self.phase(t) as u8
+        }
+        fn write(&mut self, _a: u16, _v: u8, t: u64, _f: u32) {
+            self.origin = t;
+        }
+        fn next_entry(&mut self, t: u64) -> u64 {
+            t + (self.frame - self.phase(t)).div_ceil(3) * 3 + 7
+        }
+        fn leave(&mut self, _t: u64, mem: &Mem) {
+            mem.write(2, mem.read(2).wrapping_add(1));
+        }
+        const REGS: bool = true;
+        const WRITES_MEMORY: bool = true;
+        fn entry_regs(&mut self, t: u64) -> [u8; 4] {
+            let p = self.phase(t);
+            [0, p as u8, 0, 0x20 | (p & 1) as u8]
+        }
+        fn canon(&mut self, _p: u32, t: u64, out: &mut [u8]) {
+            out.copy_from_slice(&(self.phase(t) as u16).to_le_bytes());
         }
         fn save(&self, out: &mut [u8]) {
             out.copy_from_slice(&self.origin.to_le_bytes());
@@ -1261,6 +1498,12 @@ mod tests {
         export(s, &[p], 1)
     }
 
+    fn irq(frame: u64) -> Box<Exported> {
+        let mut p = part(0xDC04, 0xDC05, 2);
+        p.schedules = true;
+        export(Irq { frame, origin: 0 }, &[p], 8)
+    }
+
     fn machine(devs: &[&Exported], period: &[u64]) -> Machine {
         let ptrs: Vec<*const Device> = devs.iter().map(|d| d.device()).collect();
         unsafe { Machine::new(&ptrs, period, 0) }.unwrap()
@@ -1272,14 +1515,10 @@ mod tests {
         m
     }
 
-    fn volatile(m: &Machine) -> AddrSet {
-        (0..=0xFFFFu16).filter(|&a| m.layout().input(a)).collect()
-    }
-
     /// The plain orbit of `code` on the machine `make()` gives, over all RAM.
     fn brute(code: &[u8], make: &dyn Fn() -> Machine, limit: usize) -> (Orbit, Box<[u8; 0x10000]>) {
         let (mut ram, mut cpu, mut m) = (image(code), Cpu::new(), make());
-        let vol = volatile(&m);
+        let vol = AddrSet::default();
         let mut bus = DevBus::new(&mut *ram, &mut m);
         let digest = |_: &Cpu, b: &mut DevBus<[u8; 0x10000]>| {
             let mut h = 0u128;
@@ -1310,7 +1549,7 @@ mod tests {
         let want = brute(code, make, limit);
         for grain in [Grain::Call, Grain::Sub, Grain::Loop, Grain::Split] {
             let (mut ram, mut cpu, mut m) = (image(code), Cpu::new(), make());
-            let vol = volatile(&m);
+            let vol = AddrSet::default();
             let keep: AddrSet = (0..0x300u16).collect();
             let mut bus = DevBus::new(&mut *ram, &mut m);
             let (got, _) = memo_orbit(
@@ -1374,6 +1613,72 @@ mod tests {
         assert_eq!((drift.end, drift.states), (End::Closed, 6401));
         let tuple = agree(COUNTED, &|| machine(&[&c], &[600, 400]), 3000);
         assert_eq!((tuple.end, tuple.states), (End::Closed, 257));
+    }
+
+    #[test]
+    fn a_device_schedules_calls_that_jitter_with_their_returns() {
+        let (c, q) = (counter(1000), irq(1000));
+        let o = agree(COUNTED, &|| machine(&[&c, &q], &[]), 3000);
+        assert_eq!(o.end, End::Closed);
+        let carried = [&[0x69, 0x00, 0x85, 0x13, 0x86, 0x14][..], COUNTED].concat();
+        let o = agree(&carried, &|| machine(&[&c, &q], &[]), 3000);
+        assert_eq!(o.end, End::Closed);
+        let mut m = machine(&[&q], &[]);
+        let mut ram = image(&[]);
+        assert_eq!(m.relevant(), [(0, 0)]);
+        m.enter(0);
+        m.leave(10, &mut *ram);
+        assert_eq!((ram[2], m.driven.clone()), (1, vec![(2, 0, 1)]));
+        assert_eq!(
+            m.driver.iter().copied().collect::<Vec<_>>(),
+            [2, 1 << 16 | 2]
+        );
+        assert_eq!(m.next, 10 + 990 + 7);
+        m.enter(0);
+        m.leave(4, &mut *ram);
+        assert_eq!(m.next, 1011 + 990 + 7);
+        m.enter(0);
+        assert_eq!(m.regs, Some([0, 8, 0, 0x20]));
+        let ptrs = [q.device(), q.device()];
+        assert!(unsafe { Machine::new(&ptrs, &[], 0) }.is_err());
+        let mut p = part(0xD020, 0xD021, 1);
+        p.schedules = true;
+        let bad = export(Latch(0), &[p], 1);
+        assert!(unsafe { Machine::new(&[bad.device()], &[1000], 0) }.is_err());
+        let lat = latch();
+        assert!(unsafe { Machine::new(&[lat.device()], &[], 0) }.is_err());
+    }
+
+    /// LDA #$34 ; STA $01 ; LDA $D013 ; LDA #$37 ; STA $01 ; INC $10 ; RTS.
+    const SWITCHED: &[u8] = &[
+        0xA9, 0x34, 0x85, 0x01, 0xAD, 0x13, 0xD0, 0xA9, 0x37, 0x85, 0x01, 0xE6, 0x10, 0x60,
+    ];
+
+    #[test]
+    fn an_input_is_volatile_only_in_its_parts_banks() {
+        let mut p = part(0xD012, 0xD014, 2);
+        p.inputs = vec![(0xD013, 0xD014)];
+        p.banks = 0xE0;
+        let c = export(
+            Counter {
+                period: 1000,
+                origin: 0,
+            },
+            &[p],
+            8,
+        );
+        let mut code = vec![0xA9, 0x2F, 0x85, 0x00];
+        code.extend_from_slice(SWITCHED);
+        let o = agree(&code, &|| machine(&[&c], &[1000]), 600);
+        assert_eq!((o.end, o.states), (End::Closed, 257));
+        let o = agree(
+            &[
+                0xA9, 0x2F, 0x85, 0x00, 0xA9, 0x37, 0x85, 0x01, 0xAD, 0x13, 0xD0, 0x60,
+            ],
+            &|| machine(&[&c], &[1000]),
+            10,
+        );
+        assert_eq!(o.end, End::Volatile);
     }
 
     #[test]

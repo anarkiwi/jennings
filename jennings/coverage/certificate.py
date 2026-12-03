@@ -519,7 +519,10 @@ def certify(
     Raises:
         RuntimeError: a call does not return or the feed locations do not settle, or with a
             ``machine`` a store certified reaches a control address.
+        ValueError: ``machine`` is hosted (:meth:`~jennings.machine.Machine.hosted`).
     """
+    if machine is not None and machine.hosted():
+        raise ValueError("a certificate does not stand for a hosted machine's calls")
     if machine is not None:
         max_cycles, inputs = machine.cap(max_cycles), (*_spans(inputs), *machine.answered())
     cert = _certify(
