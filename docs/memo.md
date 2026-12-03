@@ -422,7 +422,8 @@ A run is checked against what the proof assumes: its edges must all be among the
 learned (taint seen only over learned code), the kept cells after it must be the cycle's,
 and it must load no volatile address. A run failing any check, or a unit not repeating
 within 2^24 calls (`kept.CHAIN`), or more than 2^22 situations run in all (`kept.RUNS`),
-sends the result to the memo. The native core follows each unit on a thread of its own
+sends the result to the memo; `kept_orbit(..., runs=n)` holds the situations run to `n`. The
+native core follows each unit on a thread of its own
 (`jennings._core.follow_units`); `kept.python` is the same following in Python, which the tests
 hold it to. No result of this route is an upper bound.
 

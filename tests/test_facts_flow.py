@@ -1,0 +1,198 @@
+"""jennings.coverage.facts: run facts proven by the flow of an entry's calls."""
+
+import numpy as np
+import pytest
+
+import helpers as H
+from jennings.coverage import facts as F
+from jennings.memory import NATIVE
+
+pytestmark = pytest.mark.skipif(not NATIVE, reason="native core not built")
+
+#: A song position of period 5 and two sweeps of periods 7 and 11 that nothing follows, each
+#: reading a table at its value; a byte stored before it is loaded; a count nothing reads.
+SWEEPS = """
+init:
+    rts
+play:
+    inc count
+    inc pos
+    lda pos
+    cmp #5
+    bne +
+    lda #0
+    sta pos
++   ldx pos
+    lda song,x
+    sta tmp
+    lda tmp
+    sta $d400
+    inc swa
+    lda swa
+    cmp #7
+    bne +
+    lda #0
+    sta swa
++   ldx swa
+    lda wave,x
+    sta $d401
+    inc swb
+    lda swb
+    cmp #11
+    bne +
+    lda #0
+    sta swb
++   ldx swb
+    lda wave,x
+    sta $d402
+    rts
+song !byte 1, 2, 3, 4, 5
+wave !byte 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11
+pos !byte 0
+swa !byte 0
+swb !byte 0
+tmp !byte 0
+count !byte 0
+"""
+#: The first repeat of the three counters together, and of the whole state with the count.
+JOINT, WHOLE = 5 * 7 * 11, 5 * 7 * 11 * 256
+SAME = ("accesses", "executed", "edges", "cells", "scratch", "slots", "bases")
+
+
+def _player(src=SWEEPS):
+    ram, syms = H.image(src)
+    return bytes(ram), syms
+
+
+def _both(ram, play, values=True):
+    """The facts of ``ram`` as :func:`facts.certify` proves them and by the certificate."""
+    return F.certify([ram], play, values=values), F.certify(
+        [ram], play, values=values, memo_limit=0
+    )
+
+
+@pytest.mark.parametrize("quick,route,calls", [(64, "kept", 64), (1024, "fed", JOINT)])
+def test_the_flow_proves_what_the_certificate_proves(monkeypatch, quick, route, calls):
+    monkeypatch.setattr(F, "QUICK", quick)
+    ram, syms = _player()
+    assert F.closure(ram, syms["play"], limit=quick) is None
+    flow = F.flowed(ram, syms["play"])
+    assert (flow.route, flow.calls) == (route, calls)
+    got, want = _both(ram, syms["play"])
+    assert got.proven == {syms["play"]: "flow"} and want.proven == {syms["play"]: "certificate"}
+    rec = got.certificates[0]
+    assert (rec["how"], rec["route"], rec["calls"], rec["ok"]) == ("flow", route, calls, True)
+    assert rec["slots_by"] == "flow" and not rec["slots_open"] and not rec["cells_open"]
+    for name in SAME:
+        assert getattr(got, name) == getattr(want, name), name
+    assert got.scratch == frozenset({syms["tmp"]})
+    assert set(rec["live"]) == {f"{syms[c]:04x}" for c in ("pos", "swa", "swb", "count")}
+
+
+def test_a_state_that_closes_within_the_quick_calls_is_proven_by_its_closure(monkeypatch):
+    ram, syms = _player()
+    assert F.certify([ram], syms["play"]).proven == {syms["play"]: "closure"}
+    monkeypatch.setattr(F, "QUICK", WHOLE - 1)
+    assert F.certify([ram], syms["play"]).proven == {syms["play"]: "flow"}
+
+
+def test_no_flow_is_tried_past_a_memo_limit_within_the_quick_calls(monkeypatch):
+    monkeypatch.setattr(F, "QUICK", 64)
+    monkeypatch.setattr(F, "flowed", None)
+    ram, syms = _player()
+    for memo_limit, how in ((0, "certificate"), (64, "certificate")):
+        got = F.certify([ram], syms["play"], memo_limit=memo_limit)
+        assert got.proven == {syms["play"]: how}
+
+
+#: :data:`SWEEPS` with the first sweep's table read through an operand a store patches.
+PATCHED = SWEEPS.replace("+   ldx swa\n    lda wave,x", "+   lda swa\n    sta at+1\nat  lda wave")
+
+
+def test_values_a_flow_does_not_give_are_taken_by_the_routes_after_it(monkeypatch):
+    monkeypatch.setattr(F, "QUICK", 64)
+    ram, syms = _player(PATCHED)
+    play = syms["play"]
+    assert F.flowed(ram, play) is not None
+    plain, want = _both(ram, play, values=False)
+    assert plain.proven == {play: "flow"}
+    assert (plain.accesses, plain.edges) == (want.accesses, want.edges)
+    got, want = _both(ram, play)
+    assert got.proven == {play: "closure"} and syms["at"] + 1 in got.cells
+    for name in SAME:
+        assert getattr(got, name) == getattr(want, name), name
+
+
+def test_a_unit_meeting_a_situation_the_calls_did_not_is_no_flow(monkeypatch):
+    ram, syms = _player()
+    play = syms["play"]
+    assert F.flowed(ram, play, learn=64).route == "kept"
+    assert F.flowed(ram, play, learn=8) is None
+    monkeypatch.setattr(F, "QUICK", 8)
+    assert F.certify([ram], play, memo_limit=2 * WHOLE).proven == {play: "closure"}
+
+
+def test_a_flow_whose_slots_do_not_join_gives_no_values(monkeypatch):
+    monkeypatch.setattr(F, "QUICK", 64)
+    ram, syms = _player()
+    play = syms["play"]
+    flow = F.flowed(ram, play)
+    assert F._flow_values(ram, play, flow, (), F.MAX_CYCLES) is not None
+    more = {**flow.accesses, (syms["play"], False): frozenset({0x4000})}
+    wider = F.Flowed(flow.calls, more, flow.edges, flow.route)
+    assert F._flow_values(ram, play, wider, (), F.MAX_CYCLES) is None
+
+
+def test_a_play_that_loads_an_input_or_does_not_return_has_no_flow(monkeypatch):
+    monkeypatch.setattr(F, "QUICK", 64)
+    ram, syms = _player(SWEEPS.replace("    inc count\n", "    inc count\n    lda $d012\n"))
+    assert F.flowed(ram, syms["play"]) is None
+    ram, syms = _player(SWEEPS.replace("    rts\nsong", "-   jmp -\nsong"))
+    assert F.flowed(ram, syms["play"], max_cycles=5000) is None
+
+
+#: Entry ``$1000``: ``a`` is stored on both arms of a branch before its load, ``b`` on one
+#: arm only, ``c`` is stepped in place before it is stored, ``d`` is stored at an index that
+#: also reaches ``e``.
+ARMS = """
+    lda sel
+    beq +
+    sta a
+    sta b
+    jmp ++
++   sta a
+++  lda a
+    lda b
+    inc c
+    sta c
+    lda c
+    ldx sel
+    sta d,x
+    lda d
+    rts
+sel !byte 0
+a !byte 0
+b !byte 0
+c !byte 0
+d !byte 0
+e !byte 0
+"""
+
+
+def test_a_byte_is_dead_where_every_path_to_its_loads_stores_it_alone_first():
+    ram, syms = H.image(ARMS)
+    ram[syms["sel"]] = 1
+    taken = F.certify([bytes(ram)], 0x1000, memo_limit=0)
+    ram[syms["sel"]] = 0
+    other = F.certify([bytes(ram)], 0x1000, memo_limit=0)
+    accesses = {
+        k: taken.accesses.get(k, frozenset()) | other.accesses.get(k, frozenset())
+        for k in {*taken.accesses, *other.accesses}
+    }
+    both = F.Facts(accesses, taken.executed | other.executed, taken.edges | other.edges)
+    cand = np.zeros(0x10000, bool)
+    cand[[syms[n] for n in "abcd"]] = True
+    dead, live = F.stored_first(0x1000, both, cand)
+    assert dead == [syms["a"]] and live == [syms[n] for n in "bcd"]
+    one = F.Facts(taken.accesses, taken.executed, taken.edges)
+    assert F.stored_first(0x1000, one, cand)[0] == [syms["a"], syms["b"]]

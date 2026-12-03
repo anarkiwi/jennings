@@ -18,6 +18,9 @@ import profile_run
 STAGES = (
     "jennings.coverage.facts:certificate",
     "jennings.coverage.facts:closure",
+    "jennings.coverage.facts:flowed",
+    "jennings.coverage.facts:_flow_values",
+    "jennings.coverage.facts:stored_first",
     "jennings.coverage.facts:_closed_values",
     "jennings.coverage.facts:_valued",
     "jennings.coverage.facts:classes",

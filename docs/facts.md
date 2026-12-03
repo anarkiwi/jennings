@@ -34,7 +34,8 @@ steers more than hardware writes, with each read site's verdict entry in `sites`
 `certify(states, pc, volatile=(), values=False, *, limit=LIMIT, max_cycles=MAX_CYCLES,
 inputs=IO, assumed=ASSUMED, memo_limit=MEMO_LIMIT, workers=None)` proves each distinct state
 once, on up to `workers` threads ([Parallel states](#parallel-states)), by its
-[closure](#closure) where the whole state repeats within `memo_limit` calls, else by
+[closure](#closure) where the whole state repeats within `memo_limit` calls, by its
+[flow](#flow) where that closure is still open past `QUICK` of them, else by
 `certificate` (each class of calls tainted, `TAINT`, [Once per class](#once-per-class)), and
 gives `Facts`. `memo_limit=0` takes every state by `certificate`: the closure runs no call, so
 it proves none.
@@ -73,6 +74,47 @@ and its limit is its own, apart from the certificate's `limit`. A state it prove
 `accesses` and `edges` from it, and with `values` its cells, scratch and slots are taken over
 its calls (`cells_by` and `slots_by` `closure`); the others are certified as before.
 
+### Flow
+
+`certify` takes each state by the first of these that proves it: its closure within
+`facts.QUICK` calls (`memo.QUICK`), its flow, its closure within `memo_limit` calls, its
+certificate. A `memo_limit` of `QUICK` calls or fewer, or a machine, leaves the flow out.
+
+`flowed(image, pc, volatile=(), *, learn=None, max_cycles, inputs)` gives `Flowed(calls,
+accesses, edges, route)` by the fed or the kept route of
+[`memo.flow`](memo.md#proven-orbit-from-the-flow-of-the-calls) over `learn` calls (`QUICK`),
+`volatile` and `inputs` volatile, and None where neither completes, a call loads a volatile
+address (an input load included), jams or does not return. On the fed route the fed cells
+repeat within the calls and `calls` is the calls to that repeat. On the kept route the kept
+cells repeat within them, each unit is followed through their cycle, and the route is taken
+only where no unit meets a situation the stepped calls did not (`kept_orbit(..., runs=0)`);
+`calls` is then the calls stepped. Nothing replays the result apart from the flow that gave
+it: it rests on the taint tracker being complete, as `memo.flow` does, where a closure rests
+on determinism alone and a certificate on its verification.
+
+With `values`, a state's flow gives its record only where no proven store may write a byte of
+a run instruction (it has no cells); a state with cells goes on to the later routes. Its slots
+and pairs are those of the `calls` calls:
+
+- On the fed route every later call is one of those calls again, access for access.
+- On the kept route, a site's taint holds every cell its execution depends on, by data or by
+  control: whether it runs, and the base, index and address of each access it makes. Those
+  cells are kept cells or cells of one unit, since units share no site, so what a site does
+  in a call is a function of the kept cells and of its unit's situation there. The kept cells
+  of every call are those of a stepped call, and no unit met a situation the stepped calls
+  did not, so each access a site ever makes, with its place, base and index, it makes in a
+  stepped call.
+
+The record is given only where each instruction's slots over those calls join to its proven
+accesses (`differ`), as for a closure. Its scratch on the fed route is `scratch` over the
+calls. On the kept route it is `stored_first(pc, facts, cand)`: a byte is dead where no path
+of the proven edges from the entry reaches an instruction that loads it except through one
+that stores that byte and no other without loading it. Every instruction a call runs follows
+the one before by a proven edge, and an instruction whose proven stores are one address
+stores it each time it runs, so no call loads such a byte before storing it. The rest are
+`live`: a byte only some paths store first, or one stored by an indexed store that reaches
+others, is not shown dead.
+
 ### Records
 
 Each state's record in `certificates` is a dict with `how` and the fields of its proof:
@@ -81,8 +123,9 @@ Each state's record in `certificates` is a dict with `how` and the fields of its
 |---|---|
 | `"certificate"` | `calls` (the certified calls), `feed` (the feed's size), `ok` (the verdict, always true), `reads` (`[pc, address]` of each input load, ascending) |
 | `"closure"` | `calls` (the calls to the whole state's repeat), `ok` (true), `reads` (`[]`: a state loading an input is certified instead) |
+| `"flow"` | `calls` (the calls its `Flowed` took), `route` (`"fed"` or `"kept"`), `ok` (true), `reads` (`[]`) |
 
-With `values`, both kinds also hold `slots`, `pairs`, `slots_by`, `slots_open`, `cells`,
+With `values`, every kind also holds `slots`, `pairs`, `slots_by`, `slots_open`, `cells`,
 `cells_by`, `cells_open`, `scratch` and `live`, as below.
 
 `footprint(facts, image)` gives the bool [65536] masks `(loaded, stored, code)` of any facts
