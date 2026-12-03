@@ -2,8 +2,9 @@
 
 ``run HVSC INDEX OUT``: a seeded sample of ``INDEX``'s PSIDs with a play address (``--only``
 those listed), each first song's post-init state (``--states``: ``MODULE:FUNCTION`` giving
-``(play, states)``) through both engines in contained processes; ``tally OUT`` sums the
-verdicts and ``compare A B`` sets two runs' flows side by side.
+``(play, states)``) through both engines in contained processes, on the devices of a machine
+where ``--machine`` (``MODULE:FUNCTION`` of the PSID bytes and play) gives one; ``tally OUT``
+sums the verdicts and ``compare A B`` sets two runs' flows side by side.
 """
 
 import argparse
@@ -36,14 +37,30 @@ def states_of(spec, psid):
     return getattr(importlib.import_module(module), function)(psid)
 
 
-def engine_run(engine, mpu, play, limit):
-    """``(end, states, accesses, edges, stats)`` of ``engine`` ("flow" or "memo") on ``mpu``."""
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def engine_run(engine, mpu, play, limit, machine=None):
+    """``(end, states, accesses, edges, stats)`` of ``engine`` ("flow" or "memo") on ``mpu``,
+    ``machine``'s devices answering their addresses where one is given."""
     from jennings import memo  # pylint: disable=import-outside-toplevel
 
+    more = {} if machine is None else {"machine": machine}
     if engine == "flow":
-        return memo.flow(mpu, play, 0, MAX_CYCLES, limit, **RAM)
-    cells = {"cells": memo.state_cells(**RAM), "volatile": RAM["volatile"]}
-    return memo.orbit(mpu, play, 0, MAX_CYCLES, limit, **cells)
+        return memo.flow(mpu, play, 0, MAX_CYCLES, limit, **RAM, **more)
+    held, keep = RAM["volatile"], RAM["keep"]
+    if machine is not None:
+        held = machine.volatile(held)
+        keep = [*keep, *(range(lo, hi) for lo, hi in machine.answered())]
+    cells = {"cells": memo.state_cells(keep, held)}
+    return memo.orbit(mpu, play, 0, MAX_CYCLES, limit, volatile=RAM["volatile"], **cells, **more)
+
+
+def machine_of(spec, path, play):
+    """The machine ``spec`` (``MODULE:FUNCTION`` of the PSID bytes and play) gives the PSID at
+    ``path``, or None without a spec."""
+    if not spec:
+        return None
+    module, function = spec.split(":")
+    return getattr(importlib.import_module(module), function)(pathlib.Path(path).read_bytes(), play)
 
 
 def prelude(path, memory, spec):
@@ -56,14 +73,17 @@ def prelude(path, memory, spec):
 
 
 def run(conn, job):
-    """A contained run of ``job`` (path, engine, limit, GiB, states spec), sent on ``conn``."""
-    path, engine, limit, memory, spec = job
+    """A contained run of ``job`` (path, engine, limit, GiB, states spec, machine spec), sent
+    on ``conn``."""
+    path, engine, limit, memory, spec, *rest = job
     from jennings.coverage import components  # pylint: disable=import-outside-toplevel
 
     play, states = prelude(path, memory, spec)
+    machine = machine_of(rest[0] if rest else None, path, play)
     conn.send({"stage": "state", "play": play, "songs": len(states)})
     start = time.time()
-    end, calls, acc, edges, stats = engine_run(engine, components.machine(states[0]), play, limit)
+    mpu = components.machine(states[0])
+    end, calls, acc, edges, stats = engine_run(engine, mpu, play, limit, machine)
     conn.send(
         {
             "stage": "done",
@@ -141,7 +161,14 @@ def compare(ref, got):
 
 def tune(path, opts, ctx):
     """The record of one tune: both engines' runs and the comparison."""
-    job = lambda engine: (str(path), engine, opts.limit, opts.memory, opts.states)
+    job = lambda engine: (
+        str(path),
+        engine,
+        opts.limit,
+        opts.memory,
+        opts.states,
+        getattr(opts, "machine", None),
+    )
     ref, got = contained(job("memo"), opts.wall, ctx), contained(job("flow"), opts.wall, ctx)
     verdict, sets = compare(ref, got)
     slim = lambda r: {k: v for k, v in r.items() if k not in ("accesses", "edges")}
@@ -305,6 +332,7 @@ def limits_parser(wall):
     limits.add_argument("--wall", type=float, default=wall)
     limits.add_argument("--memory", type=int, default=12)
     limits.add_argument("--states", default="liftcheck:song_states")
+    limits.add_argument("--machine", help="MODULE:FUNCTION giving a jennings.machine.Machine")
     return limits
 
 

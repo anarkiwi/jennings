@@ -206,6 +206,8 @@ impl<'a, B: Bus> Accesses<'a, B> {
 }
 
 impl<B: Bus> Bus for Accesses<'_, B> {
+    crate::forward_devices!(B, inner);
+
     #[inline(always)]
     fn target(&self, addr: u16) -> Option<i32> {
         Accesses::target(self, addr)
@@ -322,6 +324,8 @@ impl<B: Bus> Redirect<'_, B> {
 }
 
 impl<B: Bus> Bus for Redirect<'_, B> {
+    crate::forward_devices!(B, inner);
+
     #[inline(always)]
     fn target(&self, addr: u16) -> Option<i32> {
         let src = self.table?[addr as usize];

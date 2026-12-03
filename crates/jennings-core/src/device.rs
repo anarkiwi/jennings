@@ -1,0 +1,1532 @@
+//! Devices that answer a proof's reads (docs/devices.md): the C ABI a machine hands them
+//! over in ([`Device`]), a safe way to export a Rust model through it ([`Model`],
+//! [`export`]), the devices of one run with the call schedule ([`Machine`]) and the bus
+//! adapter that places each access on its 6510 cycle and adds the cycles RDY stalls
+//! ([`DevBus`]).
+
+use std::ffi::c_void;
+
+use crate::bus::Bus;
+use crate::cpu::Cpu;
+use crate::run::AddrSet;
+use crate::timing_gen::TIMING;
+
+/// The ABI version a [`Device`] must carry.
+pub const ABI: u32 = 1;
+/// Access flag: a dummy access the 6510 makes.
+pub const DUMMY: u32 = 1;
+/// [`Part::flags`]: the part can hold RDY low.
+pub const STEALS: u32 = 1;
+/// [`Part::banks`]: answered whatever the 6510 port holds.
+pub const ALL_BANKS: u32 = 0xFF;
+/// What `busy` gives where RDY is never low.
+pub const NEVER: u64 = u64::MAX;
+/// The most parts a device may have.
+pub const MAX_PARTS: u32 = 32;
+
+/// A part of a device: the `[lo, hi)` ranges it answers, the inputs among them, the
+/// addresses whose writes may change its stalls, its canonical state's length, the parts it
+/// depends on, [`STEALS`] and the 6510 port banks it is answered in.
+#[repr(C)]
+pub struct Part {
+    pub ranges: *const u32,
+    pub nranges: u32,
+    pub inputs: *const u32,
+    pub ninputs: u32,
+    pub controls: *const u32,
+    pub ncontrols: u32,
+    pub canon_len: u32,
+    pub deps: u32,
+    pub flags: u32,
+    pub banks: u32,
+}
+
+/// A device's operations; `ctx` is the instance they act on.
+#[repr(C)]
+pub struct Ops {
+    pub clone: unsafe extern "C" fn(*const c_void) -> *mut c_void,
+    pub drop: unsafe extern "C" fn(*mut c_void),
+    pub read: unsafe extern "C" fn(*mut c_void, u16, u64, u32) -> u8,
+    pub write: unsafe extern "C" fn(*mut c_void, u16, u8, u64, u32),
+    pub ready: unsafe extern "C" fn(*mut c_void, u64) -> u64,
+    pub busy: unsafe extern "C" fn(*mut c_void, u64) -> u64,
+    pub steal_bound: unsafe extern "C" fn(*const c_void, u64) -> u64,
+    pub enter: unsafe extern "C" fn(*mut c_void, u64),
+    pub canon: unsafe extern "C" fn(*mut c_void, u32, u64, *mut u8),
+    pub save: unsafe extern "C" fn(*mut c_void, *mut u8),
+    pub load: unsafe extern "C" fn(*mut c_void, *const u8),
+    pub leave: unsafe extern "C" fn(*mut c_void, u64),
+}
+
+/// What a `"jennings.device.v1"` capsule points to: a template instance and its layout.
+#[repr(C)]
+pub struct Device {
+    pub abi: u32,
+    pub size: u32,
+    pub ops: *const Ops,
+    pub ctx: *mut c_void,
+    pub parts: *const Part,
+    pub nparts: u32,
+    pub save_len: u32,
+}
+
+/// A device model in Rust, exported through the ABI by [`export`].
+pub trait Model: Clone + Send + 'static {
+    fn read(&mut self, addr: u16, t: u64, flags: u32) -> u8;
+    fn write(&mut self, addr: u16, v: u8, t: u64, flags: u32);
+    fn ready(&mut self, t: u64) -> u64 {
+        t
+    }
+    fn busy(&mut self, _t: u64) -> u64 {
+        NEVER
+    }
+    fn steal_bound(&self, _n: u64) -> u64 {
+        0
+    }
+    fn enter(&mut self, _t: u64) {}
+    fn leave(&mut self, _t: u64) {}
+    fn canon(&mut self, part: u32, t: u64, out: &mut [u8]);
+    fn save(&self, out: &mut [u8]);
+    fn load(&mut self, state: &[u8]);
+}
+
+/// A part as [`export`] takes it.
+#[derive(Clone, Debug, Default)]
+pub struct PartSpec {
+    pub ranges: Vec<(u32, u32)>,
+    pub inputs: Vec<(u32, u32)>,
+    pub controls: Vec<(u32, u32)>,
+    pub canon_len: u32,
+    pub deps: u32,
+    pub steals: bool,
+    /// [`Part::banks`]; 0 is taken as [`ALL_BANKS`].
+    pub banks: u8,
+}
+
+/// A [`Device`] with the memory it points to, released with it.
+pub struct Exported {
+    device: Device,
+    _parts: Vec<Part>,
+    _spans: Vec<Vec<u32>>,
+    drop_ctx: unsafe extern "C" fn(*mut c_void),
+}
+
+// SAFETY: the template is only cloned and asked for bounds, which take it by shared reference.
+unsafe impl Send for Exported {}
+unsafe impl Sync for Exported {}
+
+impl Exported {
+    /// The device, valid while `self` lives.
+    pub fn device(&self) -> *const Device {
+        &self.device
+    }
+}
+
+impl Drop for Exported {
+    fn drop(&mut self) {
+        // SAFETY: the template was made by `export` and is released once, here.
+        unsafe { (self.drop_ctx)(self.device.ctx) }
+    }
+}
+
+/// A [`Model`] with the lengths of its buffers, as an exported instance holds it.
+#[derive(Clone)]
+struct Held<M> {
+    model: M,
+    canon: Vec<usize>,
+    save: usize,
+}
+
+unsafe fn held<'a, M>(ctx: *mut c_void) -> &'a mut Held<M> {
+    &mut *(ctx as *mut Held<M>)
+}
+
+unsafe extern "C" fn m_clone<M: Model>(ctx: *const c_void) -> *mut c_void {
+    Box::into_raw(Box::new((*(ctx as *const Held<M>)).clone())) as *mut c_void
+}
+unsafe extern "C" fn m_drop<M: Model>(ctx: *mut c_void) {
+    drop(Box::from_raw(ctx as *mut Held<M>));
+}
+unsafe extern "C" fn m_read<M: Model>(ctx: *mut c_void, a: u16, t: u64, f: u32) -> u8 {
+    held::<M>(ctx).model.read(a, t, f)
+}
+unsafe extern "C" fn m_write<M: Model>(ctx: *mut c_void, a: u16, v: u8, t: u64, f: u32) {
+    held::<M>(ctx).model.write(a, v, t, f)
+}
+unsafe extern "C" fn m_ready<M: Model>(ctx: *mut c_void, t: u64) -> u64 {
+    held::<M>(ctx).model.ready(t)
+}
+unsafe extern "C" fn m_busy<M: Model>(ctx: *mut c_void, t: u64) -> u64 {
+    held::<M>(ctx).model.busy(t)
+}
+unsafe extern "C" fn m_bound<M: Model>(ctx: *const c_void, n: u64) -> u64 {
+    (*(ctx as *const Held<M>)).model.steal_bound(n)
+}
+unsafe extern "C" fn m_enter<M: Model>(ctx: *mut c_void, t: u64) {
+    held::<M>(ctx).model.enter(t)
+}
+unsafe extern "C" fn m_leave<M: Model>(ctx: *mut c_void, t: u64) {
+    held::<M>(ctx).model.leave(t)
+}
+unsafe extern "C" fn m_canon<M: Model>(ctx: *mut c_void, part: u32, t: u64, out: *mut u8) {
+    let h = held::<M>(ctx);
+    let len = h.canon[part as usize];
+    h.model
+        .canon(part, t, std::slice::from_raw_parts_mut(out, len));
+}
+unsafe extern "C" fn m_save<M: Model>(ctx: *mut c_void, out: *mut u8) {
+    let h = held::<M>(ctx);
+    h.model.save(std::slice::from_raw_parts_mut(out, h.save))
+}
+unsafe extern "C" fn m_load<M: Model>(ctx: *mut c_void, state: *const u8) {
+    let h = held::<M>(ctx);
+    h.model.load(std::slice::from_raw_parts(state, h.save))
+}
+
+/// The ops of a [`Model`] `M`.
+fn ops_of<M: Model>() -> &'static Ops {
+    struct Of<M>(std::marker::PhantomData<M>);
+    impl<M: Model> Of<M> {
+        const OPS: Ops = Ops {
+            clone: m_clone::<M>,
+            drop: m_drop::<M>,
+            read: m_read::<M>,
+            write: m_write::<M>,
+            ready: m_ready::<M>,
+            busy: m_busy::<M>,
+            steal_bound: m_bound::<M>,
+            enter: m_enter::<M>,
+            canon: m_canon::<M>,
+            save: m_save::<M>,
+            load: m_load::<M>,
+            leave: m_leave::<M>,
+        };
+    }
+    &Of::<M>::OPS
+}
+
+/// `model` exported as a template [`Device`] with `parts` and `save_len` bytes of saved state.
+pub fn export<M: Model>(model: M, parts: &[PartSpec], save_len: u32) -> Box<Exported> {
+    let mut spans = Vec::new();
+    for p in parts {
+        spans.push(
+            p.ranges
+                .iter()
+                .flat_map(|&(l, h)| [l, h])
+                .collect::<Vec<u32>>(),
+        );
+        spans.push(
+            p.inputs
+                .iter()
+                .flat_map(|&(l, h)| [l, h])
+                .collect::<Vec<u32>>(),
+        );
+        spans.push(
+            p.controls
+                .iter()
+                .flat_map(|&(l, h)| [l, h])
+                .collect::<Vec<u32>>(),
+        );
+    }
+    let raw: Vec<Part> = parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| Part {
+            ranges: spans[3 * i].as_ptr(),
+            nranges: p.ranges.len() as u32,
+            inputs: spans[3 * i + 1].as_ptr(),
+            ninputs: p.inputs.len() as u32,
+            controls: spans[3 * i + 2].as_ptr(),
+            ncontrols: p.controls.len() as u32,
+            canon_len: p.canon_len,
+            deps: p.deps,
+            flags: if p.steals { STEALS } else { 0 },
+            banks: if p.banks == 0 {
+                ALL_BANKS
+            } else {
+                p.banks as u32
+            },
+        })
+        .collect();
+    let ops = ops_of::<M>();
+    Box::new(Exported {
+        device: Device {
+            abi: ABI,
+            size: std::mem::size_of::<Device>() as u32,
+            ops,
+            ctx: Box::into_raw(Box::new(Held {
+                model,
+                canon: parts.iter().map(|p| p.canon_len as usize).collect(),
+                save: save_len as usize,
+            })) as *mut c_void,
+            parts: raw.as_ptr(),
+            nparts: raw.len() as u32,
+            save_len,
+        },
+        _parts: raw,
+        _spans: spans,
+        drop_ctx: ops.drop,
+    })
+}
+
+/// One opcode's bus cycles, as `jennings.machine.timing` gives them.
+pub struct Timing {
+    pub n: u8,
+    pub cross: bool,
+    pub at: &'static [u8],
+    pub data: u8,
+    pub writes: u8,
+    pub dummy: u8,
+    pub dummy_cross: bool,
+    pub zdummy: u8,
+    pub rmw: bool,
+    pub index: u8,
+    pub mode: u8,
+}
+
+const NONE: u8 = 0xFF;
+const ZP: u8 = 2;
+const ZPY: u8 = 4;
+const ABS: u8 = 5;
+const ABSY: u8 = 7;
+const INDX: u8 = 8;
+const INDY: u8 = 9;
+
+/// The bus cycles of opcode `op`.
+pub fn timing(op: u8) -> &'static Timing {
+    &TIMING[op as usize]
+}
+
+/// A part of a [`Machine`].
+struct Flat {
+    dev: usize,
+    part: u32,
+    len: usize,
+    /// This part and every part it depends on, transitively.
+    closure: Vec<usize>,
+    steals: bool,
+    banks: u8,
+}
+
+/// Where the devices' parts are: built from the templates alone.
+pub struct Layout {
+    map: Box<[u16]>,
+    parts: Vec<Flat>,
+    inputs: AddrSet,
+    answered: AddrSet,
+    controls: AddrSet,
+    banked: bool,
+}
+
+fn pairs(p: *const u32, n: u32) -> Vec<(u32, u32)> {
+    if n == 0 {
+        return Vec::new();
+    }
+    // SAFETY: the device guarantees `n` pairs at `p`.
+    let s = unsafe { std::slice::from_raw_parts(p, 2 * n as usize) };
+    s.chunks(2).map(|c| (c[0], c[1])).collect()
+}
+
+impl Layout {
+    /// The layout of `devices`; an error where one is malformed or parts overlap.
+    ///
+    /// # Safety
+    /// Each pointer is a [`Device`] that stays valid while the layout is used.
+    pub unsafe fn of(devices: &[*const Device]) -> Result<Layout, String> {
+        let mut out = Layout {
+            map: vec![0; 0x10000].into_boxed_slice(),
+            parts: Vec::new(),
+            inputs: AddrSet::default(),
+            answered: AddrSet::default(),
+            controls: AddrSet::default(),
+            banked: false,
+        };
+        for (d, &dp) in devices.iter().enumerate() {
+            let dev = &*dp;
+            if dev.abi != ABI || dev.size != std::mem::size_of::<Device>() as u32 {
+                return Err(format!("device {d}: ABI {} size {}", dev.abi, dev.size));
+            }
+            if dev.nparts > MAX_PARTS {
+                return Err(format!("device {d}: more than {MAX_PARTS} parts"));
+            }
+            let first = out.parts.len();
+            let parts = std::slice::from_raw_parts(dev.parts, dev.nparts as usize);
+            for (i, p) in parts.iter().enumerate() {
+                if p.deps >> dev.nparts != 0 && dev.nparts < 32 {
+                    return Err(format!("device {d} part {i}: deps name no part"));
+                }
+                let flat = out.parts.len() + 1;
+                for (lo, hi) in pairs(p.ranges, p.nranges) {
+                    if lo > hi || hi > 0x10000 {
+                        return Err(format!("device {d} part {i}: bad range"));
+                    }
+                    for a in lo..hi {
+                        if out.map[a as usize] != 0 {
+                            return Err(format!("address ${a:04X} answered twice"));
+                        }
+                        out.map[a as usize] = flat as u16;
+                        out.answered.insert(a as u16);
+                    }
+                }
+                for (lo, hi) in pairs(p.inputs, p.ninputs) {
+                    for a in lo..hi.min(0x10000) {
+                        if out.map[a as usize] as usize != flat {
+                            return Err(format!("input ${a:04X} outside its part's ranges"));
+                        }
+                        out.inputs.insert(a as u16);
+                    }
+                }
+                if p.flags & STEALS != 0 {
+                    for (lo, hi) in pairs(p.controls, p.ncontrols) {
+                        out.controls.insert_range(lo, hi);
+                    }
+                }
+                if p.banks & 0xFF == 0 || p.banks > 0xFF {
+                    return Err(format!("device {d} part {i}: banks name no bank"));
+                }
+                let low = pairs(p.ranges, p.nranges)
+                    .iter()
+                    .any(|&(lo, hi)| lo < 2 && hi > lo);
+                if p.banks != ALL_BANKS && low {
+                    return Err(format!("device {d} part {i}: banked over the 6510 port"));
+                }
+                out.banked |= p.banks != ALL_BANKS;
+                out.parts.push(Flat {
+                    dev: d,
+                    part: i as u32,
+                    len: p.canon_len as usize,
+                    closure: Vec::new(),
+                    steals: p.flags & STEALS != 0,
+                    banks: p.banks as u8,
+                });
+            }
+            for i in 0..parts.len() {
+                let mut seen = vec![false; parts.len()];
+                let mut todo = vec![i];
+                while let Some(j) = todo.pop() {
+                    if std::mem::replace(&mut seen[j], true) {
+                        continue;
+                    }
+                    for (q, s) in seen.iter().enumerate() {
+                        if parts[j].deps >> q & 1 != 0 && !s {
+                            todo.push(q);
+                        }
+                    }
+                }
+                let closure = (0..parts.len()).filter(|&q| seen[q]).map(|q| first + q);
+                out.parts[first + i].closure = closure.collect();
+            }
+        }
+        Ok(out)
+    }
+
+    /// Whether `addr` is answered by a device.
+    pub fn answers(&self, addr: u16) -> bool {
+        self.answered.contains(addr)
+    }
+
+    /// Whether `addr` is a device's input.
+    pub fn input(&self, addr: u16) -> bool {
+        self.inputs.contains(addr)
+    }
+
+    /// Whether a write to `addr` may change a stealing part's stalls.
+    pub fn control(&self, addr: u16) -> bool {
+        self.controls.contains(addr)
+    }
+}
+
+/// A clone of a template, dropped with it.
+struct Instance {
+    ops: *const Ops,
+    ctx: *mut c_void,
+    save_len: usize,
+}
+
+impl Drop for Instance {
+    fn drop(&mut self) {
+        // SAFETY: made by the template's clone; dropped once.
+        unsafe { ((*self.ops).drop)(self.ctx) }
+    }
+}
+
+/// The devices of one run, the call schedule and what the run has made relevant.
+pub struct Machine {
+    devs: Vec<Instance>,
+    layout: Layout,
+    relevant: Vec<bool>,
+    grew: bool,
+    stealers: Vec<usize>,
+    period: Vec<u64>,
+    next: u64,
+    k: u64,
+    offset: u64,
+    busy: Option<u64>,
+    /// Device accesses, dummy ones included.
+    pub accesses: u64,
+    /// Device reads among them.
+    pub reads: u64,
+    /// Cycles RDY stalled the CPU.
+    pub stolen: u64,
+}
+
+// SAFETY: instances are owned by this machine and called from one thread at a time.
+unsafe impl Send for Machine {}
+
+impl Machine {
+    /// Fresh clones of `devices`, the first call entering on cycle `entry` and each next one
+    /// `period` cycles later (taken in turn).
+    ///
+    /// # Safety
+    /// As [`Layout::of`].
+    pub unsafe fn new(
+        devices: &[*const Device],
+        period: &[u64],
+        entry: u64,
+    ) -> Result<Self, String> {
+        if period.is_empty() || period.contains(&0) {
+            return Err("periods must be positive".into());
+        }
+        let layout = Layout::of(devices)?;
+        let devs: Vec<Instance> = devices
+            .iter()
+            .map(|&d| {
+                let d = &*d;
+                Instance {
+                    ops: d.ops,
+                    ctx: ((*d.ops).clone)(d.ctx),
+                    save_len: d.save_len as usize,
+                }
+            })
+            .collect();
+        let mut stealers: Vec<usize> = layout
+            .parts
+            .iter()
+            .filter(|p| p.steals)
+            .map(|p| p.dev)
+            .collect();
+        stealers.dedup();
+        let mut m = Machine {
+            devs,
+            relevant: vec![false; layout.parts.len()],
+            layout,
+            grew: false,
+            stealers,
+            period: period.to_vec(),
+            next: entry,
+            k: 0,
+            offset: 0,
+            busy: None,
+            accesses: 0,
+            reads: 0,
+            stolen: 0,
+        };
+        for p in 0..m.layout.parts.len() {
+            if m.layout.parts[p].steals {
+                m.relate(p);
+            }
+        }
+        m.grew = false;
+        Ok(m)
+    }
+
+    /// The layout of the devices.
+    pub fn layout(&self) -> &Layout {
+        &self.layout
+    }
+
+    /// The machine cycle at the CPU's cycle count `cycles`.
+    #[inline(always)]
+    pub fn time(&self, cycles: u64) -> u64 {
+        cycles.wrapping_add(self.offset)
+    }
+
+    /// Whether `addr` is in a part's ranges, whatever the banks.
+    #[inline(always)]
+    pub fn ranged(&self, addr: u16) -> bool {
+        self.layout.map[addr as usize] != 0
+    }
+
+    /// Whether `addr` is answered by a device with the 6510 port's effective bits `bank`.
+    #[inline(always)]
+    pub fn mapped(&self, addr: u16, bank: u8) -> bool {
+        match self.layout.map[addr as usize] {
+            0 => false,
+            p => self.layout.parts[p as usize - 1].banks >> bank & 1 != 0,
+        }
+    }
+
+    /// Whether any part is answered in some banks only.
+    #[inline(always)]
+    pub fn banked(&self) -> bool {
+        self.layout.banked
+    }
+
+    /// Whether any device can stall the CPU.
+    pub fn steals(&self) -> bool {
+        !self.stealers.is_empty()
+    }
+
+    fn relate(&mut self, p: usize) {
+        for i in 0..self.layout.parts[p].closure.len() {
+            let q = self.layout.parts[p].closure[i];
+            if !self.relevant[q] {
+                self.relevant[q] = true;
+                self.grew = true;
+            }
+        }
+    }
+
+    /// A call enters with the CPU's cycle count at `cycles`.
+    pub fn enter(&mut self, cycles: u64) {
+        let t = self.next;
+        self.offset = t.wrapping_sub(cycles);
+        for d in &self.devs {
+            // SAFETY: an owned instance.
+            unsafe { ((*d.ops).enter)(d.ctx, t) };
+        }
+        self.next = t.wrapping_add(self.period[(self.k % self.period.len() as u64) as usize]);
+        self.k += 1;
+        self.busy = None;
+    }
+
+    /// A call returns with the CPU's cycle count at `cycles`, just past its final `RTS`.
+    pub fn leave(&mut self, cycles: u64) {
+        let t = self.time(cycles);
+        for d in &self.devs {
+            // SAFETY: an owned instance.
+            unsafe { ((*d.ops).leave)(d.ctx, t) };
+        }
+        self.busy = None;
+    }
+
+    /// Append the state the next call enters with: each relevant part's canonical bytes at
+    /// its entry cycle, and the schedule's phase where it has more than one period.
+    pub fn state(&mut self, out: &mut Vec<u8>) {
+        let t = self.next;
+        for (p, f) in self.layout.parts.iter().enumerate() {
+            if !self.relevant[p] {
+                continue;
+            }
+            let at = out.len();
+            out.resize(at + f.len, 0);
+            let d = &self.devs[f.dev];
+            // SAFETY: an owned instance and a buffer of the part's length.
+            unsafe { ((*d.ops).canon)(d.ctx, f.part, t, out[at..].as_mut_ptr()) };
+        }
+        if self.period.len() > 1 {
+            let phase = self.k % self.period.len() as u64;
+            out.extend_from_slice(&phase.to_le_bytes());
+        }
+        self.busy = None;
+    }
+
+    /// Everything needed to put the run back where it is.
+    pub fn save(&mut self) -> Vec<u8> {
+        let mut out = Vec::new();
+        for v in [self.next, self.k, self.offset] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for d in &self.devs {
+            let at = out.len();
+            out.resize(at + d.save_len, 0);
+            // SAFETY: an owned instance and a buffer of its save length.
+            unsafe { ((*d.ops).save)(d.ctx, out[at..].as_mut_ptr()) };
+        }
+        out
+    }
+
+    /// Put back what [`Machine::save`] gave.
+    pub fn load(&mut self, s: &[u8]) {
+        let word = |i: usize| u64::from_le_bytes(s[8 * i..8 * i + 8].try_into().expect("8"));
+        (self.next, self.k, self.offset) = (word(0), word(1), word(2));
+        let mut at = 24;
+        for d in &self.devs {
+            // SAFETY: an owned instance and a buffer of its save length.
+            unsafe { ((*d.ops).load)(d.ctx, s[at..].as_ptr()) };
+            at += d.save_len;
+        }
+        self.busy = None;
+    }
+
+    /// Whether a part became relevant since last asked.
+    pub fn take_grew(&mut self) -> bool {
+        std::mem::take(&mut self.grew)
+    }
+
+    /// The relevant parts, as `(device, part)`.
+    pub fn relevant(&self) -> Vec<(usize, u32)> {
+        let parts = self.layout.parts.iter().enumerate();
+        parts
+            .filter(|&(p, _)| self.relevant[p])
+            .map(|(_, f)| (f.dev, f.part))
+            .collect()
+    }
+
+    /// The device read of `addr` on cycle `t`.
+    pub fn read(&mut self, addr: u16, t: u64, flags: u32) -> u8 {
+        let p = self.layout.map[addr as usize] as usize - 1;
+        if !self.relevant[p] {
+            self.relate(p);
+        }
+        self.accesses += 1;
+        self.reads += 1;
+        self.busy = None;
+        let d = &self.devs[self.layout.parts[p].dev];
+        // SAFETY: an owned instance.
+        unsafe { ((*d.ops).read)(d.ctx, addr, t, flags) }
+    }
+
+    /// The device write of `v` to `addr` on cycle `t`.
+    pub fn write(&mut self, addr: u16, v: u8, t: u64, flags: u32) {
+        let p = self.layout.map[addr as usize] as usize - 1;
+        self.accesses += 1;
+        self.busy = None;
+        let d = &self.devs[self.layout.parts[p].dev];
+        // SAFETY: an owned instance.
+        unsafe { ((*d.ops).write)(d.ctx, addr, v, t, flags) }
+    }
+
+    /// The first cycle from `t` on which every stealing device lets a read go ahead.
+    pub fn ready(&mut self, t: u64) -> u64 {
+        let mut t = t;
+        loop {
+            let before = t;
+            for &s in &self.stealers {
+                let d = &self.devs[s];
+                // SAFETY: an owned instance.
+                t = unsafe { ((*d.ops).ready)(d.ctx, t) };
+            }
+            if t == before {
+                return t;
+            }
+        }
+    }
+
+    /// The first cycle from `t` on which some device may hold RDY low.
+    pub fn busy(&mut self, t: u64) -> u64 {
+        if let Some(b) = self.busy {
+            if b >= t {
+                return b;
+            }
+        }
+        let mut b = NEVER;
+        for &s in &self.stealers {
+            let d = &self.devs[s];
+            // SAFETY: an owned instance.
+            b = b.min(unsafe { ((*d.ops).busy)(d.ctx, t) });
+        }
+        self.busy = (b > t).then_some(b);
+        b
+    }
+
+    /// The most cycles the devices steal while the CPU runs `n` of its own.
+    pub fn steal_bound(&self, n: u64) -> u64 {
+        let each = self
+            .devs
+            .iter()
+            .map(|d| unsafe { ((*d.ops).steal_bound)(d.ctx, n) });
+        each.fold(0u64, |s, b| s.saturating_add(b))
+    }
+
+    /// The largest `m` with `m + steal_bound(m) <= max_cycles`.
+    pub fn cap(&self, max_cycles: u64) -> u64 {
+        let (mut lo, mut hi) = (0u64, max_cycles);
+        while lo < hi {
+            let mid = lo + (hi - lo).div_ceil(2);
+            if mid.saturating_add(self.steal_bound(mid)) <= max_cycles {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        lo
+    }
+}
+
+/// `inner` with the addresses `m` answers sent to its devices, each access on its 6510 bus
+/// cycle, and the cycles RDY stalls added to each instruction ([`Bus::settle`]).
+pub struct DevBus<'a, B: Bus> {
+    inner: &'a mut B,
+    pub m: &'a mut Machine,
+    tm: &'static Timing,
+    t0: u64,
+    t: u64,
+    ci: u32,
+    k: usize,
+    pc: u16,
+    base: u16,
+    idx: u8,
+    ptr: [u8; 2],
+    old: u8,
+    quiet: bool,
+    inst: bool,
+    unit: bool,
+}
+
+impl<'a, B: Bus> DevBus<'a, B> {
+    pub fn new(inner: &'a mut B, m: &'a mut Machine) -> Self {
+        DevBus {
+            inner,
+            m,
+            tm: &TIMING[0xEA],
+            t0: 0,
+            t: 0,
+            ci: 0,
+            k: 0,
+            pc: 0,
+            base: 0,
+            idx: 0,
+            ptr: [0; 2],
+            old: 0,
+            quiet: true,
+            inst: false,
+            unit: false,
+        }
+    }
+
+    /// The bus the devices sit over.
+    pub fn inner(&mut self) -> &mut B {
+        self.inner
+    }
+
+    #[inline(always)]
+    fn writes(&self, i: u32) -> bool {
+        i < 8 && self.tm.writes >> i & 1 != 0
+    }
+
+    /// Whether no device can stall the rest of the instruction.
+    fn settle_quiet(&mut self) {
+        let end = self.t0 + self.tm.n as u64 + 3;
+        self.quiet = self.m.stealers.is_empty() || self.m.busy(self.t) >= end;
+    }
+
+    /// The machine cycle of the instruction's bus cycle `i`, read cycles before it stalled.
+    #[inline]
+    fn cycle(&mut self, i: u32) -> u64 {
+        if self.quiet {
+            if i >= self.ci {
+                self.ci = i + 1;
+                self.t = self.t0 + i as u64 + 1;
+            }
+            return self.t0 + i as u64;
+        }
+        while self.ci < i {
+            if !self.writes(self.ci) {
+                self.t = self.m.ready(self.t);
+            }
+            self.t += 1;
+            self.ci += 1;
+        }
+        if self.ci > i {
+            return self.t - 1;
+        }
+        if !self.writes(i) {
+            self.t = self.m.ready(self.t);
+        }
+        let at = self.t;
+        self.t += 1;
+        self.ci = i + 1;
+        at
+    }
+
+    fn crossed(&self) -> bool {
+        let base = if self.tm.mode == INDY {
+            u16::from_le_bytes(self.ptr)
+        } else {
+            self.base
+        };
+        (base ^ base.wrapping_add(self.idx as u16)) & 0xFF00 != 0
+    }
+
+    /// The bus cycle of the access being made, and its index in the instruction.
+    #[inline]
+    fn slot(&mut self) -> (usize, u32) {
+        let (k, tm) = (self.k, self.tm);
+        self.k += 1;
+        let i = match tm.at.get(k) {
+            Some(&c) => c as u32 + (tm.cross && k + 1 == tm.at.len() && self.crossed()) as u32,
+            None => (tm.n as u32).saturating_sub(1),
+        };
+        (k, i)
+    }
+
+    /// The dummy reads the 6510 makes before access `k`.
+    #[inline]
+    fn dummies(&mut self, k: usize) {
+        let tm = self.tm;
+        if k == 0 && tm.zdummy != NONE {
+            let a = self.base & 0xFF;
+            if self.routed(a) {
+                let t = self.cycle(tm.zdummy as u32);
+                self.hit();
+                self.m.read(a, t, DUMMY);
+                self.done();
+            }
+        }
+        if k == tm.data as usize && tm.dummy != NONE && (!tm.dummy_cross || self.crossed()) {
+            let base = if tm.mode == INDY {
+                u16::from_le_bytes(self.ptr)
+            } else {
+                self.base
+            };
+            let a = base & 0xFF00 | base.wrapping_add(self.idx as u16) & 0xFF;
+            if self.routed(a) {
+                let t = self.cycle(tm.dummy as u32);
+                self.hit();
+                self.m.read(a, t, DUMMY);
+                self.done();
+            }
+        }
+    }
+
+    /// Whether `addr` reaches a device with the 6510 port as it is.
+    #[inline(always)]
+    fn routed(&mut self, addr: u16) -> bool {
+        if !self.m.ranged(addr) {
+            return false;
+        }
+        let bank = match self.m.banked() {
+            true => (self.inner.peek(1) | !self.inner.peek(0)) & 7,
+            false => 0,
+        };
+        self.m.mapped(addr, bank)
+    }
+
+    #[inline]
+    fn hit(&mut self) {
+        self.inst = true;
+        self.unit = true;
+    }
+
+    /// After a device access: whether the rest of the instruction can still not stall.
+    #[inline]
+    fn done(&mut self) {
+        if self.quiet && !self.m.stealers.is_empty() {
+            self.settle_quiet();
+        }
+    }
+
+    #[inline]
+    fn on_load(&mut self, addr: u16, ram: impl FnOnce(&mut B) -> u8) -> u8 {
+        let (k, i) = self.slot();
+        self.dummies(k);
+        let v = if self.routed(addr) {
+            let t = self.cycle(i);
+            self.hit();
+            let v = self.m.read(addr, t, 0);
+            self.done();
+            v
+        } else {
+            ram(self.inner)
+        };
+        if self.tm.mode == INDY && k < 2 {
+            self.ptr[k] = v;
+        }
+        if self.tm.rmw && k == self.tm.data as usize {
+            self.old = v;
+        }
+        v
+    }
+
+    #[inline]
+    fn on_store(&mut self, addr: u16, v: u8, ram: impl FnOnce(&mut B, u8)) {
+        let (k, i) = self.slot();
+        self.dummies(k);
+        if self.routed(addr) {
+            if self.tm.rmw && k == self.tm.data as usize + 1 {
+                let t = self.cycle(i - 1);
+                self.m.write(addr, self.old, t, DUMMY);
+            }
+            let t = self.cycle(i);
+            self.hit();
+            self.m.write(addr, v, t, 0);
+            self.done();
+        } else {
+            ram(self.inner, v)
+        }
+    }
+}
+
+impl<B: Bus> Bus for DevBus<'_, B> {
+    const DEVICES: bool = true;
+
+    #[inline(always)]
+    fn read(&mut self, addr: u16) -> u8 {
+        self.on_load(addr, |b| b.read(addr))
+    }
+
+    #[inline(always)]
+    fn write(&mut self, addr: u16, v: u8) {
+        self.on_store(addr, v, |b, v| b.write(addr, v))
+    }
+
+    #[inline(always)]
+    fn fetch(&mut self, addr: u16) -> u8 {
+        if self.routed(addr) {
+            let t = self.t0 + addr.wrapping_sub(self.pc).min(2) as u64;
+            self.hit();
+            return self.m.read(addr, t, 0);
+        }
+        self.inner.fetch(addr)
+    }
+
+    #[inline(always)]
+    fn load(&mut self, addr: u16) -> u8 {
+        self.on_load(addr, |b| b.load(addr))
+    }
+
+    #[inline(always)]
+    fn store(&mut self, addr: u16, v: u8) {
+        self.on_store(addr, v, |b, v| b.store(addr, v))
+    }
+
+    #[inline(always)]
+    fn stack_read(&mut self, addr: u16) -> u8 {
+        self.on_load(addr, |b| b.stack_read(addr))
+    }
+
+    #[inline(always)]
+    fn stack_write(&mut self, addr: u16, v: u8) {
+        self.on_store(addr, v, |b, v| b.stack_write(addr, v))
+    }
+
+    #[inline(always)]
+    fn sync(&mut self, cpu: &Cpu) {
+        self.inner.sync(cpu)
+    }
+
+    #[inline(always)]
+    fn target(&self, addr: u16) -> Option<i32> {
+        self.inner.target(addr)
+    }
+
+    #[inline(always)]
+    fn peek(&mut self, addr: u16) -> u8 {
+        self.inner.peek(addr)
+    }
+
+    #[inline(always)]
+    fn poke(&mut self, addr: u16, v: u8) {
+        self.inner.poke(addr, v)
+    }
+
+    #[inline]
+    fn begin(&mut self, cpu: &Cpu) {
+        let op = self.inner.peek(cpu.pc);
+        let tm = &TIMING[op as usize];
+        self.tm = tm;
+        self.t0 = self.m.time(cpu.cycles);
+        (self.t, self.ci, self.k, self.pc, self.inst) = (self.t0, 0, 0, cpu.pc, false);
+        self.idx = match tm.index {
+            1 => cpu.x,
+            2 => cpu.y,
+            _ => 0,
+        };
+        let b1 = self.inner.peek(cpu.pc.wrapping_add(1)) as u16;
+        self.base = match tm.mode {
+            ZP..=ZPY | INDX | INDY => b1,
+            ABS..=ABSY => b1 | (self.inner.peek(cpu.pc.wrapping_add(2)) as u16) << 8,
+            _ => 0,
+        };
+        self.settle_quiet();
+    }
+
+    #[inline]
+    fn settle(&mut self, n: u32) -> u32 {
+        if self.quiet {
+            return 0;
+        }
+        while self.ci < n {
+            if !self.writes(self.ci) {
+                self.t = self.m.ready(self.t);
+            }
+            self.t += 1;
+            self.ci += 1;
+        }
+        let stall = (self.t - self.t0).saturating_sub(n as u64);
+        if stall > 0 {
+            self.unit = true;
+            self.m.stolen += stall;
+        }
+        stall as u32
+    }
+
+    fn entry(&mut self, cycles: u64) {
+        self.m.enter(cycles);
+    }
+
+    fn leave(&mut self, cycles: u64) {
+        self.m.leave(cycles);
+    }
+
+    #[inline(always)]
+    fn mapped(&mut self, addr: u16) -> bool {
+        self.routed(addr)
+    }
+
+    #[inline(always)]
+    fn ranged(&self, addr: u16) -> bool {
+        self.m.banked() && self.m.ranged(addr)
+    }
+
+    #[inline]
+    fn quiet(&mut self, cycles: u64, n: u64) -> bool {
+        if self.m.stealers.is_empty() {
+            return true;
+        }
+        let t = self.m.time(cycles);
+        self.m.busy(t) >= t.saturating_add(n)
+    }
+
+    #[inline(always)]
+    fn touched(&mut self) -> bool {
+        std::mem::take(&mut self.unit)
+    }
+
+    #[inline(always)]
+    fn stepped_device(&self) -> bool {
+        self.inst
+    }
+
+    fn save_devices(&mut self) -> Vec<u8> {
+        self.m.save()
+    }
+
+    fn load_devices(&mut self, s: &[u8]) {
+        self.m.load(s)
+    }
+
+    fn device_state(&mut self, out: &mut Vec<u8>) {
+        self.m.state(out)
+    }
+
+    fn grew(&mut self) -> bool {
+        self.m.take_grew()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flow_gen::FLOW;
+    use crate::memo::{memo_orbit, Grain};
+    use crate::orbit::{orbit, End, Orbit};
+
+    const PLAY: u16 = 0x1000;
+    const MAX_CYCLES: u64 = 20_000;
+
+    /// A register reading `$F0` with its last written low nibble.
+    #[derive(Clone)]
+    struct Latch(u8);
+
+    impl Model for Latch {
+        fn read(&mut self, _a: u16, _t: u64, _f: u32) -> u8 {
+            0xF0 | self.0
+        }
+        fn write(&mut self, _a: u16, v: u8, _t: u64, _f: u32) {
+            self.0 = v & 0x0F;
+        }
+        fn canon(&mut self, _p: u32, _t: u64, out: &mut [u8]) {
+            out[0] = self.0;
+        }
+        fn save(&self, out: &mut [u8]) {
+            out[0] = self.0;
+        }
+        fn load(&mut self, s: &[u8]) {
+            self.0 = s[0];
+        }
+    }
+
+    /// A counter through `0..period` once a cycle from the cycle last written.
+    #[derive(Clone)]
+    struct Counter {
+        period: u64,
+        origin: u64,
+    }
+
+    impl Model for Counter {
+        fn read(&mut self, _a: u16, t: u64, _f: u32) -> u8 {
+            ((t - self.origin) % self.period) as u8
+        }
+        fn write(&mut self, _a: u16, _v: u8, t: u64, _f: u32) {
+            self.origin = t;
+        }
+        fn canon(&mut self, _p: u32, t: u64, out: &mut [u8]) {
+            out.copy_from_slice(&(((t - self.origin) % self.period) as u16).to_le_bytes());
+        }
+        fn save(&self, out: &mut [u8]) {
+            out.copy_from_slice(&self.origin.to_le_bytes());
+        }
+        fn load(&mut self, s: &[u8]) {
+            self.origin = u64::from_le_bytes(s.try_into().unwrap());
+        }
+    }
+
+    /// RDY low on cycles `start..start + width` of each `frame` while on.
+    #[derive(Clone)]
+    struct Stealer {
+        frame: u64,
+        start: u64,
+        width: u64,
+        on: bool,
+    }
+
+    impl Model for Stealer {
+        fn read(&mut self, _a: u16, _t: u64, _f: u32) -> u8 {
+            self.on as u8
+        }
+        fn write(&mut self, _a: u16, v: u8, _t: u64, _f: u32) {
+            self.on = v & 1 != 0;
+        }
+        fn ready(&mut self, t: u64) -> u64 {
+            let p = t % self.frame;
+            if self.on && (self.start..self.start + self.width).contains(&p) {
+                return t + self.start + self.width - p;
+            }
+            t
+        }
+        fn busy(&mut self, t: u64) -> u64 {
+            if !self.on {
+                return NEVER;
+            }
+            let p = t % self.frame;
+            if (self.start..self.start + self.width).contains(&p) {
+                return t;
+            }
+            t + (self.start + self.frame - p) % self.frame
+        }
+        fn steal_bound(&self, n: u64) -> u64 {
+            self.width * (n / (self.frame - self.width) + 2)
+        }
+        fn canon(&mut self, _p: u32, t: u64, out: &mut [u8]) {
+            out[0] = self.on as u8;
+            out[1..].copy_from_slice(&((t % self.frame) as u16).to_le_bytes());
+        }
+        fn save(&self, out: &mut [u8]) {
+            out[0] = self.on as u8;
+        }
+        fn load(&mut self, s: &[u8]) {
+            self.on = s[0] != 0;
+        }
+    }
+
+    /// Every access a device sees, `(addr, value, t, write, flags)`.
+    #[derive(Clone, Default)]
+    struct Log(std::sync::Arc<std::sync::Mutex<Vec<Seen>>>);
+
+    /// `(addr, value, t, write, flags)` of an access.
+    type Seen = (u16, u8, u64, bool, u32);
+
+    impl Model for Log {
+        fn read(&mut self, a: u16, t: u64, f: u32) -> u8 {
+            self.0.lock().unwrap().push((a, 0, t, false, f));
+            0x40
+        }
+        fn write(&mut self, a: u16, v: u8, t: u64, f: u32) {
+            self.0.lock().unwrap().push((a, v, t, true, f));
+        }
+        fn canon(&mut self, _p: u32, _t: u64, _out: &mut [u8]) {}
+        fn save(&self, _out: &mut [u8]) {}
+        fn load(&mut self, _s: &[u8]) {}
+    }
+
+    fn part(lo: u32, hi: u32, canon_len: u32) -> PartSpec {
+        PartSpec {
+            ranges: vec![(lo, hi)],
+            canon_len,
+            ..PartSpec::default()
+        }
+    }
+
+    fn latch() -> Box<Exported> {
+        export(Latch(0), &[part(0xD020, 0xD021, 1)], 1)
+    }
+
+    fn counter(period: u64) -> Box<Exported> {
+        let mut p = part(0xD012, 0xD014, 2);
+        p.inputs = vec![(0xD013, 0xD014)];
+        export(Counter { period, origin: 0 }, &[p], 8)
+    }
+
+    fn stealer(frame: u64, start: u64, width: u64) -> Box<Exported> {
+        let mut p = part(0xD011, 0xD012, 3);
+        p.steals = true;
+        let s = Stealer {
+            frame,
+            start,
+            width,
+            on: true,
+        };
+        export(s, &[p], 1)
+    }
+
+    fn machine(devs: &[&Exported], period: &[u64]) -> Machine {
+        let ptrs: Vec<*const Device> = devs.iter().map(|d| d.device()).collect();
+        unsafe { Machine::new(&ptrs, period, 0) }.unwrap()
+    }
+
+    fn image(code: &[u8]) -> Box<[u8; 0x10000]> {
+        let mut m = Box::new([0u8; 0x10000]);
+        m[PLAY as usize..PLAY as usize + code.len()].copy_from_slice(code);
+        m
+    }
+
+    fn volatile(m: &Machine) -> AddrSet {
+        (0..=0xFFFFu16).filter(|&a| m.layout().input(a)).collect()
+    }
+
+    /// The plain orbit of `code` on the machine `make()` gives, over all RAM.
+    fn brute(code: &[u8], make: &dyn Fn() -> Machine, limit: usize) -> (Orbit, Box<[u8; 0x10000]>) {
+        let (mut ram, mut cpu, mut m) = (image(code), Cpu::new(), make());
+        let vol = volatile(&m);
+        let mut bus = DevBus::new(&mut *ram, &mut m);
+        let digest = |_: &Cpu, b: &mut DevBus<[u8; 0x10000]>| {
+            let mut h = 0u128;
+            for a in 0..0x300usize {
+                h = h
+                    .wrapping_mul(0x1_0000_0000_0000_01B3)
+                    .wrapping_add(b.peek(a as u16) as u128);
+            }
+            h
+        };
+        let o = orbit(
+            &mut cpu,
+            &mut bus,
+            PLAY,
+            0,
+            MAX_CYCLES,
+            limit,
+            None,
+            &vol,
+            digest,
+            || false,
+        );
+        (o, ram)
+    }
+
+    /// The memo's orbit at every grain equals [`brute`]'s, RAM left included.
+    fn agree(code: &[u8], make: &dyn Fn() -> Machine, limit: usize) -> Orbit {
+        let want = brute(code, make, limit);
+        for grain in [Grain::Call, Grain::Sub, Grain::Loop, Grain::Split] {
+            let (mut ram, mut cpu, mut m) = (image(code), Cpu::new(), make());
+            let vol = volatile(&m);
+            let keep: AddrSet = (0..0x300u16).collect();
+            let mut bus = DevBus::new(&mut *ram, &mut m);
+            let (got, _) = memo_orbit(
+                &mut cpu,
+                &mut bus,
+                PLAY,
+                0,
+                MAX_CYCLES,
+                limit,
+                None,
+                &vol,
+                &keep,
+                &[],
+                grain,
+                || false,
+            );
+            assert_eq!(got, want.0, "{grain:?}");
+            assert!(ram == want.1, "{grain:?}: RAM");
+        }
+        want.0
+    }
+
+    /// LDA $D020 ; AND #$0F ; ADC #1 ; STA $D020 ; STA $11 ; LDX $10 ; INX ; STX $10 ; RTS.
+    const LATCHED: &[u8] = &[
+        0xAD, 0x20, 0xD0, 0x29, 0x0F, 0x69, 0x01, 0x8D, 0x20, 0xD0, 0x85, 0x11, 0xA6, 0x10, 0xE8,
+        0x86, 0x10, 0x60,
+    ];
+
+    #[test]
+    fn a_latched_register_is_state_and_closes_with_the_ram() {
+        let lat = latch();
+        let o = agree(LATCHED, &|| machine(&[&lat], &[1000]), 2000);
+        assert_eq!((o.end, o.states), (End::Closed, 257));
+    }
+
+    /// LDA $10 ; CMP #$40 ; BCC +3 ; LDA $D020 ; INC $10 ; RTS: the latch is read from call 64.
+    const LATE: &[u8] = &[
+        0xA5, 0x10, 0xC9, 0x40, 0x90, 0x03, 0xAD, 0x20, 0xD0, 0xE6, 0x10, 0x60,
+    ];
+
+    #[test]
+    fn a_part_read_late_restarts_the_search_for_a_repeat() {
+        let lat = latch();
+        let o = agree(LATE, &|| machine(&[&lat], &[1000]), 2000);
+        assert_eq!((o.end, o.states), (End::Closed, 65 + 256));
+    }
+
+    /// LDA $D012 ; AND #7 ; TAX ; loop: DEX ; BPL loop ; LDA $D012 ; STA $12 ; INC $10 ; RTS.
+    const COUNTED: &[u8] = &[
+        0xAD, 0x12, 0xD0, 0x29, 0x07, 0xAA, 0xCA, 0x10, 0xFD, 0xAD, 0x12, 0xD0, 0x85, 0x12, 0xE6,
+        0x10, 0x60,
+    ];
+
+    #[test]
+    fn a_counter_repeats_where_calls_are_frame_locked_and_not_elsewhere() {
+        let c = counter(1000);
+        let locked = agree(COUNTED, &|| machine(&[&c], &[1000]), 3000);
+        assert_eq!((locked.end, locked.states), (End::Closed, 257));
+        let short = counter(100);
+        let drift = agree(COUNTED, &|| machine(&[&short], &[101]), 30_000);
+        assert_eq!((drift.end, drift.states), (End::Closed, 6401));
+        let tuple = agree(COUNTED, &|| machine(&[&c], &[600, 400]), 3000);
+        assert_eq!((tuple.end, tuple.states), (End::Closed, 257));
+    }
+
+    #[test]
+    fn an_input_ends_the_orbit_as_volatile() {
+        let c = counter(1000);
+        let code = [0xAD, 0x13, 0xD0, 0x60];
+        let o = agree(&code, &|| machine(&[&c], &[1000]), 100);
+        assert_eq!((o.end, o.states), (End::Volatile, 1));
+    }
+
+    /// LDX $10 ; loop: LDA $2000,X ; DEX ; BNE loop ; LDA $D012 ; STA $12 ; INC $10 ; RTS.
+    const STALLED: &[u8] = &[
+        0xA6, 0x10, 0xBD, 0x00, 0x20, 0xCA, 0xD0, 0xFA, 0xAD, 0x12, 0xD0, 0x85, 0x12, 0xE6, 0x10,
+        0x60,
+    ];
+
+    #[test]
+    fn stolen_cycles_move_later_reads_alike_in_the_memo_and_the_plain_orbit() {
+        let (c, s) = (counter(1000), stealer(1000, 300, 40));
+        let o = agree(STALLED, &|| machine(&[&c, &s], &[1000]), 3000);
+        assert_eq!((o.end, o.states), (End::Closed, 257));
+        let o = agree(STALLED, &|| machine(&[&c, &s], &[997]), 3000);
+        assert_eq!(o.end, End::Open);
+    }
+
+    fn step(code: &[u8], devs: &[&Exported], x: u8, y: u8) -> (u32, Cpu) {
+        let (mut ram, mut cpu, mut m) = (image(code), Cpu::new(), machine(devs, &[1000]));
+        ram[0x20] = 0xF0;
+        ram[0x21] = 0xD0;
+        (cpu.pc, cpu.x, cpu.y) = (PLAY, x, y);
+        let mut bus = DevBus::new(&mut *ram, &mut m);
+        bus.entry(0);
+        (cpu.step(&mut bus), cpu)
+    }
+
+    fn logged(code: &[u8], x: u8, y: u8) -> Vec<Seen> {
+        let log = Log::default();
+        let dev = export(log.clone(), &[part(0xD000, 0xD100, 0)], 0);
+        step(code, &[&dev], x, y);
+        let got = log.0.lock().unwrap().clone();
+        got
+    }
+
+    #[test]
+    fn accesses_fall_on_their_bus_cycles_with_the_dummies() {
+        assert_eq!(
+            logged(&[0xAD, 0x12, 0xD0], 0, 0),
+            [(0xD012, 0, 3, false, 0)]
+        );
+        let lda_x = logged(&[0xBD, 0xF0, 0xD0], 0x20, 0);
+        assert_eq!(
+            lda_x,
+            [
+                (0xD010, 0, 3, false, DUMMY),
+                (0xD110 & 0xD0FF, 0, 0, false, 0)
+            ][..1]
+        );
+        assert_eq!(
+            logged(&[0xBD, 0x10, 0xD0], 0x01, 0),
+            [(0xD011, 0, 3, false, 0)]
+        );
+        let sta_x = logged(&[0x9D, 0x10, 0xD0], 0x01, 0);
+        assert_eq!(
+            sta_x,
+            [(0xD011, 0, 3, false, DUMMY), (0xD011, 0, 4, true, 0)]
+        );
+        let inc = logged(&[0xEE, 0x19, 0xD0], 0, 0);
+        let rmw = [
+            (0xD019, 0, 3, false, 0),
+            (0xD019, 0x40, 4, true, DUMMY),
+            (0xD019, 0x41, 5, true, 0),
+        ];
+        assert_eq!(inc, rmw);
+        let lda_iy = logged(&[0xB1, 0x20], 0, 0x20);
+        assert_eq!(lda_iy, [(0xD010, 0, 4, false, DUMMY)]);
+        let lda_zx = logged(&[0xB5, 0x20], 0x01, 0);
+        assert!(lda_zx.is_empty());
+    }
+
+    #[test]
+    fn rdy_stalls_reads_and_lets_writes_through() {
+        let s = stealer(1000, 2, 5);
+        let (n, cpu) = step(&[0xAD, 0x00, 0x20], &[&s], 0, 0);
+        assert_eq!((n, cpu.cycles), (4 + 5, 9));
+        let s = stealer(1000, 3, 5);
+        let (n, _) = step(&[0x8D, 0x00, 0x20], &[&s], 0, 0);
+        assert_eq!(n, 4, "a write cycle goes ahead under RDY");
+        let s = stealer(1000, 3, 5);
+        let (n, _) = step(&[0x48], &[&s], 0, 0);
+        assert_eq!(n, 3);
+        let s = stealer(1000, 500, 5);
+        assert_eq!(step(&[0xEA], &[&s], 0, 0).0, 2);
+    }
+
+    #[test]
+    fn the_cap_leaves_room_for_every_stolen_cycle() {
+        let s = stealer(1000, 300, 40);
+        let m = machine(&[&s], &[1000]);
+        let c = m.cap(20_000);
+        assert!(c + m.steal_bound(c) <= 20_000 && c + 1 + m.steal_bound(c + 1) > 20_000);
+        assert_eq!(machine(&[&latch()], &[1000]).cap(77), 77);
+    }
+
+    #[test]
+    fn layouts_refuse_overlaps_bad_abis_and_stray_inputs() {
+        let (a, b) = (latch(), latch());
+        let ptrs = [a.device(), b.device()];
+        assert!(unsafe { Machine::new(&ptrs, &[1], 0) }.is_err());
+        assert!(unsafe { Machine::new(&ptrs[..1], &[0], 0) }.is_err());
+        let mut p = part(0xD000, 0xD001, 1);
+        p.inputs = vec![(0xD001, 0xD002)];
+        let stray = export(Latch(0), &[p], 1);
+        assert!(unsafe { Layout::of(&[stray.device()]) }.is_err());
+        let mut bad = export(Latch(0), &[part(0xD000, 0xD001, 1)], 1);
+        bad.device.abi = 2;
+        assert!(unsafe { Layout::of(&[bad.device()]) }.is_err());
+    }
+
+    #[test]
+    fn deps_make_parts_relevant_together() {
+        let ps = [
+            part(0xD000, 0xD001, 1),
+            PartSpec {
+                deps: 1,
+                ..part(0xD001, 0xD002, 1)
+            },
+        ];
+        let dev = export(Latch(3), &ps, 1);
+        let mut m = machine(&[&dev], &[100]);
+        assert!(m.relevant().is_empty());
+        m.read(0xD001, 0, 0);
+        assert_eq!(m.relevant(), [(0, 0), (0, 1)]);
+        assert!(m.take_grew() && !m.take_grew());
+        let mut st = Vec::new();
+        m.state(&mut st);
+        assert_eq!(st, [3, 3]);
+    }
+
+    #[test]
+    fn the_table_makes_the_accesses_the_core_makes() {
+        for op in 0..=255u8 {
+            let (t, f) = (timing(op), &FLOW[op as usize]);
+            if t.n == 0 || !matches!(f.kind, crate::taint::Kind::Next) {
+                continue;
+            }
+            let data = f.load_addr.len() + f.store_addr.len();
+            assert_eq!(t.at.len(), data, "{op:02X}");
+            assert!(t.at.iter().all(|&c| c < t.n), "{op:02X}");
+            assert_eq!(
+                t.writes.count_ones() as usize,
+                f.store_addr.len() + t.rmw as usize,
+                "{op:02X}"
+            );
+        }
+    }
+}

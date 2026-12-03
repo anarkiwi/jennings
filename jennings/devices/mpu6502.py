@@ -484,7 +484,7 @@ class NativeMPU(MPU):  # pylint: disable=too-many-public-methods
         return Trace(pcs, cycles, cols)
 
     # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-    def run_to_rts_accesses(self, pc, acc, max_cycles, remap=None, bases=False):
+    def run_to_rts_accesses(self, pc, acc, max_cycles, remap=None, bases=False, machine=None):
         """:meth:`run_to_rts_traced`, also returning its data accesses in order.
 
         Returns ``(Trace, accesses)``: ``accesses`` a read-only uint64 :class:`memoryview`,
@@ -492,14 +492,28 @@ class NativeMPU(MPU):  # pylint: disable=too-many-public-methods
         instruction's start). A :class:`Remap` redirects its instructions' accesses. With
         ``bases``, ``(Trace, accesses, bases)``: per access a uint16 base address, the operand
         of an indexed absolute or zero-page mode, the pointer word of ``(zp),Y`` (its pointer
-        bytes based on themselves), else the address accessed (see ``docs/native.md``).
+        bytes based on themselves), else the address accessed (see ``docs/native.md``). A
+        :class:`~jennings.machine.Machine` answers its addresses (``docs/devices.md``).
         """
-        pcs, cycles, log, based = self._core.run_to_rts_accesses(pc, acc, max_cycles, remap, bases)
+        mach = None if machine is None else machine.native()
+        got = self._core.run_to_rts_accesses(pc, acc, max_cycles, remap, bases, mach)
+        pcs, cycles, log, based = got
         out = Trace(pcs, cycles, None), memoryview(log).cast("Q")
         return out + (memoryview(based).cast("H"),) if bases else out
 
     # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-    def orbit(self, pc, acc, max_cycles, limit, keep=None, volatile=None, remap=None, cells=None):
+    def orbit(
+        self,
+        pc,
+        acc,
+        max_cycles,
+        limit,
+        keep=None,
+        volatile=None,
+        remap=None,
+        cells=None,
+        machine=None,
+    ):
         """Calls of ``pc`` with ``acc`` repeated natively until a state repeats.
 
         Each call runs as :meth:`run_to_rts_accesses`; before each, the
@@ -511,10 +525,12 @@ class NativeMPU(MPU):  # pylint: disable=too-many-public-methods
         (``pc << 17 | write << 16 | addr``, ``remap`` applied) and ``edges`` the distinct
         ``pc << 16 | next`` of consecutive instructions within a call, both ascending uint64
         :class:`memoryview`. ``cells``, locations (addresses, :data:`REG` + a register index),
-        are the state hashed in place of ``keep``'s RAM.
+        are the state hashed in place of ``keep``'s RAM. A :class:`~jennings.machine.Machine`
+        answers its addresses, its relevant parts' states joining the state (docs/devices.md).
         """
+        mach = None if machine is None else machine.native()
         end, states, acc_log, edges = self._core.orbit(
-            pc, acc, max_cycles, limit, keep, volatile, remap, cells
+            pc, acc, max_cycles, limit, keep, volatile, remap, cells, mach
         )
         return end, states, memoryview(acc_log).cast("Q"), memoryview(edges).cast("Q")
 

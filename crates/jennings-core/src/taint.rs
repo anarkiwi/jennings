@@ -894,6 +894,8 @@ impl<B: Bus, O: Observer> Observed<'_, '_, B, O> {
 }
 
 impl<B: Bus, O: Observer> Bus for Observed<'_, '_, B, O> {
+    crate::forward_devices!(B, inner);
+
     #[inline(always)]
     fn read(&mut self, addr: u16) -> u8 {
         self.note_read(READ, addr);

@@ -113,6 +113,11 @@ mpu.run_to_rts(play, 0, 200_000)
 the first repeated state, every data access and control edge) without emulating what it has
 already seen. See [docs/memo.md](docs/memo.md).
 
+`jennings.machine.Machine` lets a machine's own device models (a C-ABI table in a PyCapsule, or
+Python objects) answer the reads of `memo.orbit`, `memo.flow`, `NativeMPU.orbit`,
+`facts.certify` and `certificate.certify`, with the host's call schedule. See
+[docs/devices.md](docs/devices.md).
+
 ## Compatibility
 
 Mirrors the py65 API surface used in practice: `devices.mpu6502.MPU`

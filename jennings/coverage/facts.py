@@ -18,6 +18,7 @@ from jennings.coverage.cfg import instruction_bytes
 from jennings.decoding import LENGTH
 from jennings.devices.mpu6502 import Cancel, Valued
 from jennings.isa import RMW_MNEMONICS
+from jennings.machine import cap
 from jennings.opcodes import OPCODES
 
 #: The calls a certificate or closure may cover at most.
@@ -117,15 +118,22 @@ def certificate(
     max_cycles=MAX_CYCLES,
     inputs=IO,
     calls=None,
+    machine=None,
 ):
     """(certificate, verdict) of entry `pc` called again and again with ``A = 0`` from the
-    flat `image`, every load of `inputs` an input; :class:`Unproven` where there is no cover
-    point within `limit` calls or the verdict is not clean. `calls`, a
+    flat `image`, every load of `inputs` (and `machine`'s addresses) an input; :class:`Unproven`
+    where there is no cover point within `limit` calls or the verdict is not clean. `calls`, a
     :class:`~.components.Calls` of the entry, holds the census ``"classes"`` taints."""
     image = _flat(image)
     try:
         cert = V.certify(
-            image, pc, limit, max_cycles=max_cycles, exclude=exclude(volatile), inputs=inputs
+            image,
+            pc,
+            limit,
+            max_cycles=max_cycles,
+            exclude=exclude(volatile),
+            inputs=inputs,
+            machine=machine,
         )
     except RuntimeError as e:
         raise Unproven(f"play at ${pc:04X} is not certified: {e}") from e
@@ -154,23 +162,30 @@ class Closed:
     calls: int
     accesses: dict
     edges: tuple
+    reads: int = 0
 
 
-def closure(image, pc, volatile=(), *, limit=MEMO_LIMIT, max_cycles=MAX_CYCLES, inputs=IO):
+# pylint: disable-next=too-many-arguments
+def closure(
+    image, pc, volatile=(), *, limit=MEMO_LIMIT, max_cycles=MAX_CYCLES, inputs=IO, machine=None
+):
     """:class:`Closed` of entry `pc` called again and again with ``A = 0`` from the flat `image`
     by :func:`jennings.memo.orbit` over :func:`jennings.memo.state_cells`, `volatile` and
-    `inputs` volatile; None where it stays open within `limit` calls, a call loads a volatile
-    address or does not return."""
+    `inputs` volatile but where `machine` answers; None where it stays open within `limit`
+    calls, a call loads a volatile address or does not return."""
     spans = [range(lo, hi) for lo, hi in (*volatile, *inputs)]
-    cells = memo.state_cells(keep=(range(0x10000),), volatile=spans)
-    m = C.machine(_flat(image))
-    end, calls, acc, edges, _ = memo.orbit(m, pc, 0, max_cycles, limit, cells=cells, volatile=spans)
+    held = spans if machine is None else machine.volatile(spans)
+    cells = memo.state_cells(keep=(range(0x10000),), volatile=held)
+    m, more = C.machine(_flat(image)), {} if machine is None else {"machine": machine}
+    got = memo.orbit(m, pc, 0, max_cycles, limit, cells=cells, volatile=spans, **more)
+    end, calls, acc, edges, stats = got
     if end != "closed":
         return None
     out = {}
     for (q, kind), at in V._accesses(np.asarray(acc, np.int64)).items():
         out[(q, kind == C.STORE)] = frozenset(at)
-    return Closed(int(calls), out, V._edges(np.asarray(edges, np.int64)))
+    reads = stats["devices"]["reads"] if machine is not None else 0
+    return Closed(int(calls), out, V._edges(np.asarray(edges, np.int64)), reads)
 
 
 def accesses(cert):
@@ -195,13 +210,17 @@ def certify(
     assumed=ASSUMED,
     memo_limit=MEMO_LIMIT,
     workers=None,
+    machine=None,
 ):
     """The :class:`Facts` of entry `pc` from each of `states` (flat images, in order), each
     proven by its :func:`closure` within `memo_limit` calls, else by :func:`certificate`; with
     `values`, each state's record holds its cells, scratch and slots, and ``cells`` (None where
     a state leaves one open), ``scratch`` and :data:`SLOTS` join them. The distinct states are
-    proven on up to `workers` threads (None: one per CPU this process may run on)."""
+    proven on up to `workers` threads (None: one per CPU this process may run on). A `machine`
+    answers the closure's reads (docs/devices.md)."""
     run = {"limit": limit, "max_cycles": max_cycles, "inputs": inputs}
+    if machine is not None:
+        run["machine"] = machine
     todo = sorted({bytes(s) for s in states})
 
     def prove(state):
@@ -270,15 +289,28 @@ def each(prove, todo, workers=None):
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def _proved(state, pc, volatile, values, run, memo_limit):
     """``(accesses, edges, record)`` of one state, as :func:`certify` proves it."""
-    max_cycles, inputs = run["max_cycles"], run["inputs"]
-    shut = closure(state, pc, volatile, limit=memo_limit, max_cycles=max_cycles, inputs=inputs)
+    run = dict(run)
+    machine = run.pop("machine", None)
+    more = {} if machine is None else {"machine": machine}
+    shut = closure(
+        state,
+        pc,
+        volatile,
+        limit=memo_limit,
+        max_cycles=run["max_cycles"],
+        inputs=run["inputs"],
+        **more,
+    )
+    if machine is not None and values and shut is not None and _replayed_apart(machine, shut):
+        shut = None
+    bare = {**run, "max_cycles": cap(machine, run["max_cycles"])}
     if shut is not None:
         record = {"how": "closure", "calls": shut.calls, "ok": True, "reads": []}
         if values:
-            record.update(_closed_values(state, pc, shut, volatile, max_cycles))
+            record.update(_closed_values(state, pc, shut, volatile, bare["max_cycles"]))
         return shut.accesses, shut.edges, record
-    ran = C.Calls(_flat(state), pc, max_cycles=max_cycles)
-    cert, verdict = certificate(state, pc, volatile, TAINT, calls=ran, **run)
+    ran = C.Calls(_flat(state), pc, max_cycles=bare["max_cycles"])
+    cert, verdict = certificate(state, pc, volatile, TAINT, calls=ran, **run, **more)
     acc = accesses(cert)
     record = {
         "how": "certificate",
@@ -288,8 +320,15 @@ def _proved(state, pc, volatile, values, run, memo_limit):
         "reads": sorted({tuple(map(int, r)) for r in cert.reads}),
     }
     if values:
-        record.update(_valued(state, pc, cert, acc, volatile, run, ran))
+        record.update(_valued(state, pc, cert, acc, volatile, bare, ran))
     return acc, list(map(tuple, cert.edges)), record
+
+
+def _replayed_apart(machine, shut):
+    """Whether the values of `shut`, a closure on `machine`, cannot be had by replaying its
+    calls on flat RAM under the cap: a call read a device or stored to a control address."""
+    keys = [pc << 17 | store << 16 | a for (pc, store), at in shut.accesses.items() for a in at]
+    return bool(shut.reads) or machine.writes_controls(keys)
 
 
 def song_data(facts, image):

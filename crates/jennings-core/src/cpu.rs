@@ -102,7 +102,13 @@ impl Cpu {
     /// Execute one instruction; cycles taken, page-cross and branch extras included.
     #[inline]
     pub fn step<B: Bus>(&mut self, bus: &mut B) -> u32 {
-        let n = cpu_gen::execute(self, bus);
+        if B::DEVICES {
+            bus.begin(self);
+        }
+        let mut n = cpu_gen::execute(self, bus);
+        if B::DEVICES {
+            n += bus.settle(n);
+        }
         self.cycles += n as u64;
         self.steps += 1;
         n
