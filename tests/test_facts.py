@@ -685,6 +685,7 @@ def test_states_that_do_not_repeat_take_the_certificate_route(monkeypatch):
         return whole(image, *a, **k) if image == states[0] else None
 
     monkeypatch.setattr(F, "closure", first_only)
+    monkeypatch.setattr(F, "flowed", lambda *a, **k: None)
     got = F.certify(states, play, VOLATILE, values=True)
     assert got.proven == {play: "certificate+closure"}
     assert [r["how"] for r in got.certificates] == ["closure", "certificate"]

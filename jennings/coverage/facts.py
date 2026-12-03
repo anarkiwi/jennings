@@ -359,6 +359,32 @@ def each(prove, todo, workers=None):
     return out
 
 
+def _beside(first, second):
+    """``(first(), None)`` where that is not None, else ``(None, second())``: ``second`` runs
+    on a thread of its own meanwhile, its native drives stopped once ``first`` gives a result
+    (:class:`~jennings.devices.mpu6502.Cancel`)."""
+    scope = Cancel()
+
+    def scoped():
+        scope.enter()
+        try:
+            return second()
+        finally:
+            scope.leave()
+
+    with ThreadPoolExecutor(1) as pool:
+        later = pool.submit(scoped)
+        try:
+            found = first()
+        except BaseException:
+            scope.cancel()
+            raise
+        if found is not None:
+            scope.cancel()
+            return found, None
+        return None, later.result()
+
+
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def _proved(state, pc, volatile, values, run, memo_limit):
     """``(accesses, edges, record)`` of one state, as :func:`certify` proves it."""
@@ -369,10 +395,12 @@ def _proved(state, pc, volatile, values, run, memo_limit):
     staged = machine is None and memo_limit > QUICK
     shut = closure(state, pc, volatile, limit=QUICK if staged else memo_limit, **how)
     if staged and shut is None:
-        found = _flowed(state, pc, volatile, values, how)
+        found, shut = _beside(
+            lambda: _flowed(state, pc, volatile, values, how),
+            lambda: closure(state, pc, volatile, limit=memo_limit, **how),
+        )
         if found is not None:
             return found
-        shut = closure(state, pc, volatile, limit=memo_limit, **how)
     entry = None if shut is None or shut.entry is None else [list(e) for e in shut.entry]
     driver = None if entry is None else [[a, s] for a, s in shut.driver]
     if machine is not None and values and shut is not None and _replayed_apart(machine, shut):

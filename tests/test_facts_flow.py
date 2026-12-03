@@ -1,5 +1,7 @@
 """jennings.coverage.facts: run facts proven by the flow of an entry's calls."""
 
+import threading
+
 import numpy as np
 import pytest
 
@@ -196,3 +198,23 @@ def test_a_byte_is_dead_where_every_path_to_its_loads_stores_it_alone_first():
     assert dead == [syms["a"]] and live == [syms[n] for n in "bcd"]
     one = F.Facts(taken.accesses, taken.executed, taken.edges)
     assert F.stored_first(0x1000, one, cand)[0] == [syms["a"], syms["b"]]
+
+
+def test_the_later_route_is_stopped_once_the_first_gives_a_result():
+    began = threading.Event()
+
+    def later():
+        began.set()
+        return "later"
+
+    assert F._beside(lambda: began.wait(5) and None, later) == (None, "later")
+    ram, syms = _player(SWEEPS.replace("    rts\nsong", "-   jmp -\nsong"))
+    started = threading.Event()
+
+    def endless():
+        started.set()
+        return F.closure(ram, syms["play"], max_cycles=1 << 40)
+
+    assert F._beside(lambda: started.wait(5) and "first", endless) == ("first", None)
+    with pytest.raises(ZeroDivisionError):
+        F._beside(lambda: started.wait(5) and 1 // 0, endless)
