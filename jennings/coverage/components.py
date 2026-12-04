@@ -41,6 +41,7 @@ __all__ = [
     "explicit",
     "Graph",
     "closures",
+    "site_taints",
     "closure_order",
     "trajectory",
     "cycles",
@@ -90,6 +91,7 @@ class Components:
             store (:data:`STORE`) there, where control goes from it (:data:`CONTROL`), or the
             byte a data store there stores (:data:`VALUE`).
         calls: the calls learned from.
+        exits: the instructions that ended a call.
     """
 
     persistent: tuple
@@ -100,6 +102,7 @@ class Components:
     edges: frozenset = field(repr=False)
     sites: dict = field(repr=False)
     calls: int = 0
+    exits: tuple = field(default=(), repr=False)
 
 
 @dataclass(frozen=True)
@@ -285,9 +288,14 @@ def _feeding(cls, tainted):
     return tuple(i for i, c in enumerate(cls) if c & tainted)
 
 
+def site_taints(comps):
+    """``(pc, locations)`` of each load, store and control site of ``comps``: what taints its
+    address or where control goes from it."""
+    return [(pc, v) for (pc, kind), v in comps.sites.items() if kind != VALUE]
+
+
 def _tainted(comps):
-    sites = (v for (_pc, kind), v in comps.sites.items() if kind != VALUE)
-    return set().union(*sites) & set(comps.persistent)
+    return set().union(*(v for _pc, v in site_taints(comps))) & set(comps.persistent)
 
 
 def edge_pairs(keys):
@@ -497,6 +505,7 @@ def _components(got, calls, exclude):
         edges=frozenset(edge_pairs(got["edges"])),
         sites=_sites(got),
         calls=calls,
+        exits=tuple(np.frombuffer(got.get("exits", b""), np.uint16).tolist()),
     )
     tainted = _tainted(comps)
     return replace(comps, feed=g.ancestors(tainted), feeding=_feeding(cls, tainted))

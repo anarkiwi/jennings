@@ -103,8 +103,9 @@ a run instruction (it has no cells); a state with cells goes on to the later rou
 and pairs are those of the `calls` calls:
 
 - On the fed route every later call is one of those calls again, access for access.
-- On the kept route, a site's taint holds every cell its execution depends on, by data or by
-  control: whether it runs, and the base, index and address of each access it makes. Those
+- On the kept route, every cell a site's execution depends on is in its taint or in that of the
+  branches it is control dependent on (`kept.gates`), by data or by control: whether it runs,
+  and the base, index and address of each access it makes. Those
   cells are kept cells or cells of one unit, since units share no site, so what a site does
   in a call is a function of the kept cells and of its unit's situation there. The kept cells
   of every call are those of a stepped call, and no unit met a situation the stepped calls

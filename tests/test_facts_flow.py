@@ -2,11 +2,14 @@
 
 import threading
 import time
+import types
 
 import numpy as np
 import pytest
 
 import helpers as H
+from jennings import kept, memo
+from jennings.coverage import components as C
 from jennings.coverage import facts as F
 from jennings.memory import NATIVE
 
@@ -317,3 +320,67 @@ def test_a_certificate_without_segments_stops_where_it_would_search_them():
     with pytest.raises(F.Unproven) as got:
         F.certificate(ram, syms["play"], limit=64)
     assert not isinstance(got.value, F.Segmenting)
+
+
+#: A core counter of period 8 steps ``u`` (period 3) and ``w`` (period 4) at its wrap; ``w``
+#: decides whether a load indexed by ``u``, read before that branch, runs.
+GATED = """
+play:
+    inc k
+    lda k
+    and #7
+    sta k
+    bne +
+    ldx u
+    inx
+    cpx #3
+    bne ++
+    ldx #0
+++  stx u
+    ldx w
+    inx
+    cpx #4
+    bne ++
+    ldx #0
+++  stx w
++   ldy u
+    lda w
+    bne +
+    lda tab,y
+    sta out
++   rts
+k !byte 0
+u !byte 0
+w !byte 0
+tab !byte 1, 2, 3, 4
+out !byte 0
+"""
+
+
+@pytest.mark.parametrize("learn", [32, 40, 48, 64])
+def test_a_unit_deciding_whether_another_units_site_runs_is_joined_with_it(learn):
+    ram, syms = _player(GATED)
+    play, tab = syms["play"], syms["tab"]
+    m = C.machine(ram)
+    acc = m.orbit(play, 0, 100000, 100000)[2]
+    real = {int(a) & 0xFFFF for a in acc if tab <= int(a) & 0xFFFF < tab + 4}
+    assert real == {tab, tab + 1, tab + 2}
+    got = F.flowed(ram, play, learn=learn)
+    if got is not None:
+        load = next(q for (q, st), at in got.accesses.items() if not st and at & real)
+        assert got.accesses[(load, False)] == real
+    state, kw = C.machine(ram), {"acc": 0, "max_cycles": 100000}
+    comps = memo._learned(state, play, learn, [range(0xD000, 0xE000)], kw, {})[0]
+    units = kept.units(comps)[1]
+    assert [sorted(u.cells) for u in units] == [[syms["u"], syms["w"]]]
+
+
+def test_whether_a_site_runs_is_decided_with_the_calls_ending_at_the_exit():
+    ram, syms = _player(GATED.replace("+   rts\nk !byte", "+   jsr done\ndone rts\nk !byte"))
+    state, kw = C.machine(ram), {"acc": 0, "max_cycles": 100000}
+    comps = memo._learned(state, syms["play"], 32, [range(0xD000, 0xE000)], kw, {})[0]
+    assert comps.exits == (syms["done"],) and (syms["done"], syms["done"]) in comps.edges
+    gated = kept.gates(comps)
+    load = next(q for (q, kind), v in comps.sites.items() if kind == C.LOAD and syms["u"] in v)
+    assert syms["w"] in gated[load]
+    assert kept.gates(types.SimpleNamespace(edges=frozenset(), sites={})) == {}
