@@ -1,6 +1,7 @@
 """jennings.coverage.facts: run facts proven by the flow of an entry's calls."""
 
 import threading
+import time
 
 import numpy as np
 import pytest
@@ -200,6 +201,23 @@ def test_a_byte_is_dead_where_every_path_to_its_loads_stores_it_alone_first():
     assert F.stored_first(0x1000, one, cand)[0] == [syms["a"], syms["b"]]
 
 
+#: A count of five bytes: its whole state repeats at no call a test waits for.
+LONG = """
+play:
+    inc count
+    bne +
+    inc count+1
+    bne +
+    inc count+2
+    bne +
+    inc count+3
+    bne +
+    inc count+4
++   rts
+count !byte 0, 0, 0, 0, 0
+"""
+
+
 def test_the_later_route_is_stopped_once_the_first_gives_a_result():
     began = threading.Event()
 
@@ -208,13 +226,16 @@ def test_the_later_route_is_stopped_once_the_first_gives_a_result():
         return "later"
 
     assert F._beside(lambda: began.wait(5) and None, later) == (None, "later")
-    ram, syms = _player(SWEEPS.replace("    rts\nsong", "-   jmp -\nsong"))
+    ram, syms = _player(LONG)
     started = threading.Event()
 
     def endless():
         started.set()
-        return F.closure(ram, syms["play"], max_cycles=1 << 40)
+        return F.closure(ram, syms["play"], limit=1 << 40)
 
-    assert F._beside(lambda: started.wait(5) and "first", endless) == ("first", None)
+    assert F._beside(lambda: started.wait(5) and time.sleep(0.2) or "first", endless) == (
+        "first",
+        None,
+    )
     with pytest.raises(ZeroDivisionError):
-        F._beside(lambda: started.wait(5) and 1 // 0, endless)
+        F._beside(lambda: started.wait(5) and time.sleep(0.2) or 1 // 0, endless)

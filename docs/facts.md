@@ -80,7 +80,8 @@ its calls (`cells_by` and `slots_by` `closure`); the others are certified as bef
 `facts.QUICK` calls (`memo.QUICK`), its flow, its closure within `memo_limit` calls, its
 certificate. A `memo_limit` of `QUICK` calls or fewer, or a machine, leaves the flow out.
 The closure to `memo_limit` runs on a thread of its own while the flow is tried, and is
-stopped where the flow proves the state, so the order decides the route and not the timing.
+stopped where the flow proves the state, at the end of the call it is in (a call ends within
+`max_cycles`), so the order decides the route and not the timing.
 
 `flowed(image, pc, volatile=(), *, learn=None, max_cycles, inputs)` gives `Flowed(calls,
 accesses, edges, route)` by the fed or the kept route of
