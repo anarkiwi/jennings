@@ -79,7 +79,9 @@ its calls (`cells_by` and `slots_by` `closure`); the others are certified as bef
 `certify` takes each state by the first of these that proves it: its closure within
 `facts.QUICK` calls (`memo.QUICK`), its flow, its closure within `memo_limit` calls, its
 certificate, and where the certificate is refused for any reason but a dependence on input,
-its far flow (below). A `memo_limit` of `QUICK` calls or fewer, or a machine, leaves the flow out.
+its far flow (below). The far flow is tried at the point where the certificate would search
+segments (`certificate(..., segments=False)` raises `Segmenting` there), and the certificate
+goes on to segments only where the far flow fails. A `memo_limit` of `QUICK` calls or fewer, or a machine, leaves the flow out.
 The closure to `memo_limit` runs on a thread of its own while the flow is tried, and is
 stopped where the flow proves the state, at the end of the call it is in (a call ends within
 `max_cycles`), so the order decides the route and not the timing.

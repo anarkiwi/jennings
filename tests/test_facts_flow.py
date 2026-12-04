@@ -282,3 +282,38 @@ def test_a_state_depending_on_input_is_not_tried_by_its_far_flow(monkeypatch):
     monkeypatch.setattr(F, "certificate", refuse)
     with pytest.raises(F.Dependent):
         F.certify([ram], syms["play"], memo_limit=1024)
+
+
+def test_the_far_flow_is_tried_before_the_certificate_searches_segments(monkeypatch):
+    ram, syms = _player()
+    play = syms["play"]
+    want = F.certify([ram], play, memo_limit=0)
+    monkeypatch.setattr(F, "QUICK", 4)
+    asked, whole = [], F.certificate
+
+    def needs_segments(*a, segments=True, **k):
+        asked.append(segments)
+        if not segments:
+            raise F.Segmenting("needs segments")
+        return whole(*a, **k)
+
+    monkeypatch.setattr(F, "certificate", needs_segments)
+    got = F.certify([ram], play, memo_limit=1024)
+    assert got.proven == {play: "flow"} and asked == [False]
+    monkeypatch.setattr(F, "flowed", lambda *a, **k: None)
+    asked.clear()
+    got = F.certify([ram], play, memo_limit=1024)
+    assert got.proven == {play: "certificate"} and asked == [False, True]
+    assert (got.accesses, got.edges) == (want.accesses, want.edges)
+    asked.clear()
+    F.certify([ram], play, memo_limit=4)
+    assert asked == [True]
+
+
+def test_a_certificate_without_segments_stops_where_it_would_search_them():
+    ram, syms = _player()
+    with pytest.raises(F.Segmenting, match="needs segments"):
+        F.certificate(ram, syms["play"], limit=64, segments=False)
+    with pytest.raises(F.Unproven) as got:
+        F.certificate(ram, syms["play"], limit=64)
+    assert not isinstance(got.value, F.Segmenting)
