@@ -33,16 +33,45 @@ class Unit:
     steps: int = 0
 
 
+def gates(comps):
+    """``{pc: locations}``: for each instruction of ``comps``' edges (none where it has none),
+    each instruction that ended a call leading to the exit as in
+    :func:`~jennings.coverage.components.control`, the locations tainting the branches it is
+    control dependent on, directly or through other branches, so whether it runs at all
+    depends on nothing else."""
+    C = importlib.import_module("jennings.coverage.components")
+    edges = getattr(comps, "edges", ())
+    if not edges:
+        return {}
+    ends = [(x, -1) for x in getattr(comps, "exits", ())]
+    cd = importlib.import_module("jennings.coverage.cfg").control_dependence([*edges, *ends])
+    cond = {pc: set(v) for (pc, kind), v in comps.sites.items() if kind == C.CONTROL}
+    out = {}
+    for pc, first in cd.items():
+        seen, todo, locs = set(first), list(first), set()
+        while todo:
+            b = todo.pop()
+            locs |= cond.get(b, set())
+            for more in cd.get(b, ()):
+                if more not in seen:
+                    seen.add(more)
+                    todo.append(more)
+        out[pc] = locs
+    return out
+
+
 def units(comps):
     """``(kept, units, depth)`` of :class:`~jennings.coverage.components.Components` ``comps``:
     the fed cells less their sink groups, those groups joined where a site depends on two, and
-    the longest chain of groups among the fed cells."""
+    the longest chain of groups among the fed cells. A site depends on what taints its address
+    or condition and on what decides whether it runs (:func:`gates`)."""
     fed = set(comps.feed)
     C = importlib.import_module("jennings.coverage.components")
     g = C.Graph(comps.deps, fed)
     sinks = [set(g.members[n]) for n in g.sinks()]
     sinks.sort(key=C.closure_order)
-    sites = [set(v) & fed for (_pc, kind), v in comps.sites.items() if kind != "v"]
+    gated = gates(comps)
+    sites = [(set(v) | gated.get(pc, set())) & fed for pc, v in C.site_taints(comps)]
     joined = []
     for s in sinks:
         touching = [u for u in joined if any(site & s and site & u for site in sites)]

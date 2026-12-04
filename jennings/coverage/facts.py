@@ -16,6 +16,7 @@ from jennings.coverage import certificate as V
 from jennings.coverage import components as C
 from jennings.coverage.cfg import instruction_bytes, stored_first
 from jennings.coverage.entry import entered, stub
+from jennings.coverage.threads import _beside
 from jennings.decoding import LENGTH
 from jennings.devices.mpu6502 import Cancel, Valued
 from jennings.isa import RMW_MNEMONICS
@@ -79,6 +80,10 @@ class Unproven(RuntimeError):
     """A run fact asked for that no verified certificate proves."""
 
 
+class Segmenting(Unproven):
+    """A certificate asked for without segments where it would search them."""
+
+
 class Dependent(Unproven):
     """A certificate refused because a hardware read steers more than hardware writes:
     `sites` holds the verdict's ``Dependent`` of each read site."""
@@ -126,10 +131,12 @@ def certificate(
     inputs=IO,
     calls=None,
     machine=None,
+    segments=True,
 ):
     """(certificate, verdict) of entry `pc` called again and again with ``A = 0`` from the
     flat `image`, every load of `inputs` (and `machine`'s addresses) an input; :class:`Unproven`
-    where there is no cover point within `limit` calls or the verdict is not clean. `calls`, a
+    where there is no cover point within `limit` calls or the verdict is not clean, and
+    :class:`Segmenting` where `segments` is False and segments would be searched. `calls`, a
     :class:`~.components.Calls` of the entry, holds the census ``"classes"`` taints."""
     image = _flat(image)
     try:
@@ -141,7 +148,10 @@ def certificate(
             exclude=exclude(volatile),
             inputs=inputs,
             machine=machine,
+            segments=segments,
         )
+    except V.Segmenting as e:
+        raise Segmenting(f"play at ${pc:04X} needs segments: {e}") from e
     except RuntimeError as e:
         raise Unproven(f"play at ${pc:04X} is not certified: {e}") from e
     if isinstance(cert, V.Open):
@@ -407,32 +417,6 @@ def each(prove, todo, workers=None):
     return out
 
 
-def _beside(first, second):
-    """``(first(), None)`` where that is not None, else ``(None, second())``: ``second`` runs
-    on a thread of its own meanwhile, its native drives stopped once ``first`` gives a result
-    (:class:`~jennings.devices.mpu6502.Cancel`)."""
-    scope = Cancel()
-
-    def scoped():
-        scope.enter()
-        try:
-            return second()
-        finally:
-            scope.leave()
-
-    with ThreadPoolExecutor(1) as pool:
-        later = pool.submit(scoped)
-        try:
-            found = first()
-        except BaseException:
-            scope.cancel()
-            raise
-        if found is not None:
-            scope.cancel()
-            return found, None
-        return None, later.result()
-
-
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def _proved(state, pc, volatile, values, run, memo_limit):
     """``(accesses, edges, record)`` of one state, as :func:`certify` proves it."""
@@ -464,18 +448,23 @@ def _proved(state, pc, volatile, values, run, memo_limit):
             record.update(_closed_values(state, pc, shut, volatile, bare["max_cycles"]))
         return shut.accesses, shut.edges, record
     ran = C.Calls(_flat(state), pc, max_cycles=bare["max_cycles"])
+    far = machine is None and memo_limit > QUICK
     try:
-        cert, verdict = certificate(state, pc, volatile, TAINT, calls=ran, **run, **more)
+        cert, verdict = certificate(
+            state, pc, volatile, TAINT, calls=ran, segments=not far, **run, **more
+        )
     except Dependent:
         raise
-    except Unproven:
+    except Unproven as e:
         found = None
-        if machine is None and memo_limit > QUICK:
+        if far:
             wide = {"far": memo_limit, "beyond": 0 if values else None}
             found = _flowed(state, pc, volatile, values, how, **wide)
-        if found is None:
+        if found is not None:
+            return found
+        if not isinstance(e, Segmenting):
             raise
-        return found
+        cert, verdict = certificate(state, pc, volatile, TAINT, calls=ran, **run, **more)
     acc = accesses(cert)
     record = {
         "how": "certificate",

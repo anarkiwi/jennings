@@ -79,7 +79,9 @@ its calls (`cells_by` and `slots_by` `closure`); the others are certified as bef
 `certify` takes each state by the first of these that proves it: its closure within
 `facts.QUICK` calls (`memo.QUICK`), its flow, its closure within `memo_limit` calls, its
 certificate, and where the certificate is refused for any reason but a dependence on input,
-its far flow (below). A `memo_limit` of `QUICK` calls or fewer, or a machine, leaves the flow out.
+its far flow (below). The far flow is tried at the point where the certificate would search
+segments (`certificate(..., segments=False)` raises `Segmenting` there), and the certificate
+goes on to segments only where the far flow fails. A `memo_limit` of `QUICK` calls or fewer, or a machine, leaves the flow out.
 The closure to `memo_limit` runs on a thread of its own while the flow is tried, and is
 stopped where the flow proves the state, at the end of the call it is in (a call ends within
 `max_cycles`), so the order decides the route and not the timing.
@@ -101,8 +103,9 @@ a run instruction (it has no cells); a state with cells goes on to the later rou
 and pairs are those of the `calls` calls:
 
 - On the fed route every later call is one of those calls again, access for access.
-- On the kept route, a site's taint holds every cell its execution depends on, by data or by
-  control: whether it runs, and the base, index and address of each access it makes. Those
+- On the kept route, every cell a site's execution depends on is in its taint or in that of the
+  branches it is control dependent on (`kept.gates`), by data or by control: whether it runs,
+  and the base, index and address of each access it makes. Those
   cells are kept cells or cells of one unit, since units share no site, so what a site does
   in a call is a function of the kept cells and of its unit's situation there. The kept cells
   of every call are those of a stepped call, and no unit met a situation the stepped calls

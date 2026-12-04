@@ -401,7 +401,12 @@ The reference the survey (`tools/flow_survey.py`) compares against is over the w
 independent counters of coprime lengths make the joint period long. In the graph of the fed
 cells' dependences (an edge from each location to those whose next values it taints), the sink
 groups are the strongly connected parts that no other fed cell depends on. Groups sharing a
-site, a load, store or branch whose taint holds cells of both, are joined into one unit. The
+site are joined into one unit: a load, store or branch whose taint holds cells of both, where
+a site's taint also holds what taints the branches it is control dependent on, directly or
+through other branches (`kept.gates`, from `cfg.control_dependence` of the learned edges). A
+site's own taint is the data its address or condition comes from; whether it runs at all is
+decided by the branches above it, and a group deciding that for another group's site is
+coupled to it as surely as one feeding its address. The
 kept cells are the fed cells less the units; they are ancestor-closed, so their next values
 depend on kept cells alone.
 
@@ -415,8 +420,9 @@ set to the unit's state there. Following stops when the unit's state at phase `t
 Why the result is exact. The kept cells' state at every call is known from the cycle, and each
 unit's state at every call follows from its own previous state and its context, so the
 situations the following meets are the units' states at real calls, in order. Every situation
-run therefore occurs; none is supposed. A unit's sites depend only on it and its context, and
-units share no site, so a call's events are those of the situations its units are in. Once
+run therefore occurs; none is supposed. Whether a unit's site runs, and the address or
+condition it has, depend only on that unit and its context, and units share no site, so a
+call's events are those of the situations its units are in. Once
 each unit's state at phase `t0` repeats, every later call meets only situations already met.
 A run is checked against what the proof assumes: its edges must all be among the edges
 learned (taint seen only over learned code), the kept cells after it must be the cycle's,
