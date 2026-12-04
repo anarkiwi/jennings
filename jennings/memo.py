@@ -120,10 +120,11 @@ def _learned(state, pc, calls, volatile, kw, cache, cells=()):
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-def _fed(mpu, pc, acc, max_cycles, calls, volatile, cache=None, cells=()):
+def _fed(mpu, pc, acc, max_cycles, calls, volatile, cache=None, cells=(), runs=None):
     """``(accesses, edges, stats)`` of every call of ``pc`` from ``mpu``'s state, proven by a
     repeat within ``calls`` calls of the cells the calls' events depend on; else None. The
-    learning goes in ``cache`` (see :func:`_learned`), its census recording ``cells``."""
+    learning goes in ``cache`` (see :func:`_learned`), its census recording ``cells``; the kept
+    route may run ``runs`` situations at most (None: ``kept.RUNS``)."""
     C = importlib.import_module("jennings.coverage.components")
     np = importlib.import_module("numpy")
     state, kw = C.machine(mpu), {"acc": acc, "max_cycles": max_cycles}
@@ -139,7 +140,8 @@ def _fed(mpu, pc, acc, max_cycles, calls, volatile, cache=None, cells=()):
         found = _first_repeat(rows) if cells else (0, 1)
         if found is None:
             kept = importlib.import_module("jennings.kept")
-            got = kept.kept_orbit(comps, (pc, acc, max_cycles), state, volatile, rows, ran=seen)
+            entry = (pc, acc, max_cycles)
+            got = kept.kept_orbit(comps, entry, state, volatile, rows, ran=seen, runs=runs)
             return None if got is None else (got[0], got[1], {"route": "kept", **got[2]})
     except RuntimeError:
         return None

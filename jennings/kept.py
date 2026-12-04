@@ -165,11 +165,12 @@ class Events:
         return self.merged
 
 
-def follow(cycle, unit, col, events):
+def follow(cycle, unit, col, events, runs=None):
     """Follow ``unit`` from the stepped calls through ``cycle`` until its state at the cycle's
     start repeats, adding the events of each situation the stepped calls did not meet to
     :class:`Events` ``events``; False where a call leaves the kept cycle, reads volatile
-    memory or does not return, or the routine's situations run pass :data:`RUNS`."""
+    memory or does not return, or the routine's situations run pass ``runs`` (None:
+    :data:`RUNS`)."""
     rows, end = cycle.rows, cycle.tail + cycle.period
     unit.cols = [col[c] for c in unit.cells]
     ctx = [col[c] for c in unit.context]
@@ -187,7 +188,7 @@ def follow(cycle, unit, col, events):
             aligned[own] = t
         key = (own, ctxs[p])
         if key not in unit.table:
-            if events.runs >= RUNS:
+            if events.runs >= (RUNS if runs is None else runs):
                 return False
             events.runs += 1
             got = cycle.call(t, unit, own)
@@ -213,21 +214,24 @@ def _core():
         return None
 
 
-def python(cycle, found, state, entry, volatile):
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def python(cycle, found, state, entry, volatile, runs=None):
     """``((accesses, edges), runs, steps)`` of following each unit of ``found`` through
-    ``cycle`` (``rows, cells, kept, tail, period``) with :func:`follow`; None where one fails."""
+    ``cycle`` (``rows, cells, kept, tail, period``) with :func:`follow`, at most ``runs``
+    situations run (None: :data:`RUNS`); None where one fails."""
     rows, cells, kept, tail, period = cycle
     vol = np.zeros(0x10000, bool)
     for r in volatile:
         vol[r.start : r.stop] = True
     cyc = Cycle(rows, cells, kept, tail, period, Machine(state, cells), entry, vol)
     col, events = {c: i for i, c in enumerate(cells)}, Events()
-    if not all(follow(cyc, u, col, events) for u in found):
+    if not all(follow(cyc, u, col, events, runs) for u in found):
         return None
     return events.merge(), sum(u.runs for u in found), sum(u.steps for u in found)
 
 
-def native(cycle, found, state, entry, volatile):
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def native(cycle, found, state, entry, volatile, runs=None):
     """:func:`python` by the native core, the units on a thread each."""
     rows, cells, kept, tail, period = cycle
     col = {c: i for i, c in enumerate(cells)}
@@ -245,7 +249,7 @@ def native(cycle, found, state, entry, volatile):
         spec,
         [(r.start, r.stop) for r in volatile],
         CHAIN,
-        RUNS,
+        RUNS if runs is None else runs,
     )
     if not all(g[0] for g in got):
         return None
@@ -256,12 +260,13 @@ def native(cycle, found, state, entry, volatile):
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals
-def kept_orbit(comps, entry, state, volatile, fed, engine="native", ran=None):
+def kept_orbit(comps, entry, state, volatile, fed, engine="native", ran=None, runs=None):
     """``(accesses, edges, stats)`` of every call from ``state`` (``entry`` its ``pc``, ``acc``
     and ``max_cycles``) by a repeat of the kept cells of ``comps`` within ``fed``, the stepped
     calls' sorted fed cells, each unit followed by ``engine`` (:func:`native`, or
-    :func:`python`); None where that cannot be shown. ``ran``, ``Calls`` of at least the
-    stepped calls, gives their accesses and edges."""
+    :func:`python`) over at most ``runs`` situations run (None: :data:`RUNS`); None where that
+    cannot be shown. ``ran``, ``Calls`` of at least the stepped calls, gives their accesses
+    and edges."""
     kept, found, depth = units(comps)
     if not found:
         return None
@@ -276,7 +281,7 @@ def kept_orbit(comps, entry, state, volatile, fed, engine="native", ran=None):
         return None
     cycle = (rows, cells, len(kept), rep[0], rep[1] - rep[0])
     follower = native if engine == "native" and _core() else python
-    got = follower(cycle, found, state, entry, volatile)
+    got = follower(cycle, found, state, entry, volatile, runs)
     if got is None:
         return None
     more, runs, steps = got

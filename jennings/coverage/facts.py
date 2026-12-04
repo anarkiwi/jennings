@@ -25,6 +25,9 @@ from jennings.opcodes import OPCODES
 LIMIT = 2_000_000
 #: The calls the whole-state memo may run before a state takes the certificate route.
 MEMO_LIMIT = 1 << 22
+#: The calls the whole-state memo runs before a state's flow is tried, and those it is learned
+#: over (:func:`flowed`).
+QUICK = memo.QUICK
 #: The cycles one call may take.
 MAX_CYCLES = 10_000_000
 #: The I/O range as jennings takes ranges, every load of it an input.
@@ -199,6 +202,39 @@ def closure(
     return Closed(int(calls), out, V._edges(np.asarray(edges, np.int64)), reads, entry, driver)
 
 
+@dataclass(frozen=True)
+class Flowed:
+    """Every access and edge of an entry's calls by the flow of ``calls`` calls
+    (:func:`flowed`): ``route`` ``"fed"`` where the fed cells repeat within them, every later
+    call then one of them again, or ``"kept"`` where the kept cells do and each unit, followed
+    through their cycle, met no situation those calls had not."""
+
+    calls: int
+    accesses: dict
+    edges: tuple
+    route: str
+
+
+def flowed(image, pc, volatile=(), *, learn=None, max_cycles=MAX_CYCLES, inputs=IO):
+    """:class:`Flowed` of entry `pc` called with ``A = 0`` from the flat `image` by
+    :func:`jennings.memo.flow`'s fed or kept route over `learn` calls (None: :data:`QUICK`),
+    `volatile` and `inputs` volatile; None where neither completes with no situation run
+    beyond those calls, a call loads a volatile address or does not return (docs/facts.md)."""
+    spans = [range(lo, hi) for lo, hi in (*volatile, *inputs)]
+    learn = QUICK if learn is None else learn
+    found = memo._fed(C.machine(_flat(image)), pc, 0, max_cycles, learn, spans, runs=0)
+    if found is None:
+        return None
+    acc, edges, stats = found
+    out = {}
+    for (q, kind), at in V._accesses(np.asarray(acc, np.int64)).items():
+        out[(q, kind == C.STORE)] = frozenset(at)
+    fed = stats["route"] == "fed"
+    calls = stats["tail"] + stats["period"] if fed else stats["learned"]
+    edges = V._edges(np.asarray(edges, np.int64))
+    return Flowed(int(calls), out, edges, stats["route"])
+
+
 #: The entry registers :func:`entry_sets` gives, and each flag's bit in P.
 REGISTERS = ("a", "x", "y", "c", "z", "i", "d", "v", "n")
 _FLAG_BITS = {"c": 0, "z": 1, "i": 2, "d": 3, "v": 6, "n": 7}
@@ -242,7 +278,8 @@ def certify(
     machine=None,
 ):
     """The :class:`Facts` of entry `pc` from each of `states` (flat images, in order), each
-    proven by its :func:`closure` within `memo_limit` calls (0: none), else by
+    proven by its :func:`closure` within `memo_limit` calls (0: none), by its flow
+    (:func:`flowed`) where the closure stays open past :data:`QUICK` of them, else by
     :func:`certificate`; with `values`, each state's record holds its cells, scratch and slots,
     and ``cells`` (None where a state leaves one open), ``scratch`` and :data:`SLOTS` join
     them. The distinct states are proven on up to `workers` threads (None: one per CPU this
@@ -322,21 +359,48 @@ def each(prove, todo, workers=None):
     return out
 
 
+def _beside(first, second):
+    """``(first(), None)`` where that is not None, else ``(None, second())``: ``second`` runs
+    on a thread of its own meanwhile, its native drives stopped once ``first`` gives a result
+    (:class:`~jennings.devices.mpu6502.Cancel`)."""
+    scope = Cancel()
+
+    def scoped():
+        scope.enter()
+        try:
+            return second()
+        finally:
+            scope.leave()
+
+    with ThreadPoolExecutor(1) as pool:
+        later = pool.submit(scoped)
+        try:
+            found = first()
+        except BaseException:
+            scope.cancel()
+            raise
+        if found is not None:
+            scope.cancel()
+            return found, None
+        return None, later.result()
+
+
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def _proved(state, pc, volatile, values, run, memo_limit):
     """``(accesses, edges, record)`` of one state, as :func:`certify` proves it."""
     run = dict(run)
     machine = run.pop("machine", None)
     more = {} if machine is None else {"machine": machine}
-    shut = closure(
-        state,
-        pc,
-        volatile,
-        limit=memo_limit,
-        max_cycles=run["max_cycles"],
-        inputs=run["inputs"],
-        **more,
-    )
+    how = {"max_cycles": run["max_cycles"], "inputs": run["inputs"], **more}
+    staged = machine is None and memo_limit > QUICK
+    shut = closure(state, pc, volatile, limit=QUICK if staged else memo_limit, **how)
+    if staged and shut is None:
+        found, shut = _beside(
+            lambda: _flowed(state, pc, volatile, values, how),
+            lambda: closure(state, pc, volatile, limit=memo_limit, **how),
+        )
+        if found is not None:
+            return found
     entry = None if shut is None or shut.entry is None else [list(e) for e in shut.entry]
     driver = None if entry is None else [[a, s] for a, s in shut.driver]
     if machine is not None and values and shut is not None and _replayed_apart(machine, shut):
@@ -366,6 +430,79 @@ def _proved(state, pc, volatile, values, run, memo_limit):
     if values:
         record.update(_valued(state, pc, cert, acc, volatile, bare, ran))
     return acc, list(map(tuple, cert.edges)), record
+
+
+def _flowed(state, pc, volatile, values, how):
+    """``(accesses, edges, record)`` of one state by its flow (:func:`flowed`), None where it
+    has none or, with `values`, where its values are not had from it (:func:`_flow_values`)."""
+    flow = flowed(state, pc, volatile, **how)
+    if flow is None:
+        return None
+    record = {"how": "flow", "route": flow.route, "calls": flow.calls, "ok": True, "reads": []}
+    if values:
+        got = _flow_values(state, pc, flow, volatile, how["max_cycles"])
+        if got is None:
+            return None
+        record.update(got)
+    return flow.accesses, flow.edges, record
+
+
+def _flow_values(state, pc, flow, volatile, max_cycles):
+    """The record entries of a state's scratch bytes and slots from its :class:`Flowed`
+    `flow` (``how`` ``flow``), None where they are not had from it: a store may write a run
+    instruction, or a site's slots over the calls do not join to its accesses
+    (docs/facts.md)."""
+    mine = Facts(flow.accesses, _executed(pc, flow.edges), frozenset(flow.edges))
+    loaded, stored, code = footprint(mine, state)
+    if (code & stored).any():
+        return None
+    ran = C.Calls(_flat(state), pc, max_cycles=max_cycles)
+    none = np.zeros(0x10000, bool)
+    seen = valued(state, pc, flow.calls, none, max_cycles=max_cycles, ran=ran)
+    at, pairs, bad = slots(
+        state, pc, flow.calls, stored, max_cycles=max_cycles, ran=ran, pairs=seen
+    )
+    if differ(at, mine.accesses, bad):
+        return None
+    if flow.route == "fed":
+        dead, live = scratch(state, pc, flow, mine, volatile, max_cycles=max_cycles, calls=ran)
+    else:
+        cand = loaded & stored
+        for lo, hi in exclude(volatile):
+            cand[lo:hi] = False
+        dead, live = stored_first(pc, mine, cand)
+    return _record({}, "flow", [], dead, live, (at, pairs, "flow", sorted(bad)))
+
+
+def stored_first(pc, facts, cand):
+    """``(dead, live)`` ascending of the bytes of bool `cand`: those no path of the edges of
+    `facts` from entry `pc` brings to a load of them but through an instruction that stores
+    that byte and no other without loading it, and the rest. A path of a call is a path of
+    those edges, so no call loads a ``dead`` byte before storing it; a ``live`` one is not
+    shown to be."""
+    succ, sole, loads = {}, {}, {}
+    for a, b in facts.edges:
+        succ.setdefault(a, []).append(b)
+    for (q, store), at in facts.accesses.items():
+        if store and len(at) == 1:
+            sole.setdefault(next(iter(at)), set()).add(q)
+        if not store:
+            for a in at:
+                loads.setdefault(a, set()).add(q)
+    dead = []
+    for b in np.flatnonzero(cand).tolist():
+        at = loads.get(b, set())
+        shut = sole.get(b, set()) - at
+        seen, todo = {pc}, [pc]
+        while todo and not seen & at:
+            q = todo.pop()
+            if q not in shut:
+                new = [n for n in succ.get(q, ()) if n not in seen]
+                seen.update(new)
+                todo += new
+        if not seen & at:
+            dead.append(b)
+    return dead, sorted(set(np.flatnonzero(cand).tolist()) - set(dead))
 
 
 def _replayed_apart(machine, shut):
