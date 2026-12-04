@@ -49,7 +49,7 @@ it proves none.
 | `certificates` | per state, in order, its JSON-ready record ([records](#records)); with `values`, the entries below |
 | `states` | per state, in order, its own `accesses` |
 | `assumed` | what the facts rest on beside the check, `assumed` |
-| `entry` | with a machine, `{register: tuple of values}` the calls enter with, for `a`, `x`, `y` and the flags `c`, `z`, `i`, `d`, `v`, `n`, from the states' closures ([devices](devices.md#factscertify-and-certificatecertify)); None without one or where a state's orbit stays open |
+| `entry` | with a machine or `entry`, `{register: tuple of values}` the calls enter with, for `a`, `x`, `y` and the flags `c`, `z`, `i`, `d`, `v`, `n`, from the states' closures ([devices](devices.md#factscertify-and-certificatecertify)); None without one or where a state's orbit stays open |
 | `driver` | with a machine whose device runs the host's code between calls, the `(addr, store)` it read or wrote, joined over the states' closures ([devices](devices.md#the-hosts-code-between-calls)); None as `entry` is |
 | `cells` | `{addr: tuple of values}` joined over the states (`cell_sets`), None without `values` or where a state leaves a cell open |
 | `scratch` | the bytes dead at entry from every state (`scratch_set`), None without `values` |
@@ -78,7 +78,8 @@ its calls (`cells_by` and `slots_by` `closure`); the others are certified as bef
 
 `certify` takes each state by the first of these that proves it: its closure within
 `facts.QUICK` calls (`memo.QUICK`), its flow, its closure within `memo_limit` calls, its
-certificate. A `memo_limit` of `QUICK` calls or fewer, or a machine, leaves the flow out.
+certificate, and where the certificate is refused for any reason but a dependence on input,
+its far flow (below). A `memo_limit` of `QUICK` calls or fewer, or a machine, leaves the flow out.
 The closure to `memo_limit` runs on a thread of its own while the flow is tried, and is
 stopped where the flow proves the state, at the end of the call it is in (a call ends within
 `max_cycles`), so the order decides the route and not the timing.
@@ -108,15 +109,47 @@ and pairs are those of the `calls` calls:
   did not, so each access a site ever makes, with its place, base and index, it makes in a
   stepped call.
 
+A state whose certificate is refused is tried once more by `flowed(..., far=memo_limit)`,
+which adds `memo.flow`'s `fed-far` and `kept-far` routes: the memo over the fed cells alone,
+or over the kept cells alone, to their first repeat within `memo_limit` calls, and the fed or
+kept route over the calls to it. The arguments above hold of them unchanged, over more calls:
+a `fed-far` record's `calls` are calls learned from that reach past the fed cells' repeat, and
+a `kept-far` record's are the calls stepped. Without `values` the kept routes may also run
+situations their calls did not meet (`beyond=None`), which `memo.flow` proves exact for
+accesses and edges. With `values` they may not: a situation run is a call from a state put
+together from a stepped call and a unit's state, so the slots and pairs it would give are
+those of real calls site by site, but nothing observes them there; a state that needs such
+runs stays unproven with `values`.
+
 The record is given only where each instruction's slots over those calls join to its proven
-accesses (`differ`), as for a closure. Its scratch on the fed route is `scratch` over the
-calls. On the kept route it is `stored_first(pc, facts, cand)`: a byte is dead where no path
+accesses (`differ`), as for a closure. Its scratch on the fed routes is `scratch` over the
+calls. On the kept routes it is `stored_first(pc, facts, cand)`: a byte is dead where no path
 of the proven edges from the entry reaches an instruction that loads it except through one
 that stores that byte and no other without loading it. Every instruction a call runs follows
 the one before by a proven edge, and an instruction whose proven stores are one address
 stores it each time it runs, so no call loads such a byte before storing it. The rest are
 `live`: a byte only some paths store first, or one stored by an indexed store that reaches
 others, is not shown dead.
+
+### Entry registers
+
+Without a machine every call enters with `A = 0`, and with the X, Y and flags the call before
+left (the first with the core's reset values). A host that enters each call with registers of
+its own is given as `certify(..., entry=((A, X, Y, P), address))`. Each state's image then
+holds `stub(pc, regs)` at `address` (`entered`): `LDX #X`, `LDY #Y`, `LDA #P`, `PHA`,
+`LDA #A`, `PLP`, `JMP pc`. The facts are proven of the stub's calls, by whichever route
+proves them, and a call of the stub is a call of `pc` entered with those registers: the stub
+runs before `pc` in every call, writes nothing but one stack byte below the call's frame,
+and `pc` returns by its own `RTS` as before. No route is changed, so nothing is assumed
+beyond what the route already rests on.
+
+The stub's own instructions, edges and slots are left out of the facts, `proven` is keyed by
+`pc`, and `Facts.entry` holds the registers as it does with a machine. The stub must lie in
+bytes the calls neither load nor store: where a proven access of another instruction reaches
+one, `certify` raises `Unproven`. The registers are the same for every call of a state; a
+host whose registers change from call to call needs a
+[hosted machine](devices.md#factscertify-and-certificatecertify). A `machine` and `entry`
+together are refused.
 
 ### Records
 
@@ -126,7 +159,7 @@ Each state's record in `certificates` is a dict with `how` and the fields of its
 |---|---|
 | `"certificate"` | `calls` (the certified calls), `feed` (the feed's size), `ok` (the verdict, always true), `reads` (`[pc, address]` of each input load, ascending) |
 | `"closure"` | `calls` (the calls to the whole state's repeat), `ok` (true), `reads` (`[]`: a state loading an input is certified instead) |
-| `"flow"` | `calls` (the calls its `Flowed` took), `route` (`"fed"` or `"kept"`), `ok` (true), `reads` (`[]`) |
+| `"flow"` | `calls` (the calls its `Flowed` took), `route` (`"fed"`, `"kept"`, `"fed-far"` or `"kept-far"`), `ok` (true), `reads` (`[]`) |
 
 With `values`, every kind also holds `slots`, `pairs`, `slots_by`, `slots_open`, `cells`,
 `cells_by`, `cells_open`, `scratch` and `live`, as below.

@@ -19,6 +19,7 @@ __all__ = [
     "is_jump",
     "one_way",
     "return_edges",
+    "stored_first",
     "successors",
 ]
 
@@ -145,3 +146,35 @@ def one_way(cov, mem):
     return {
         (int(pc), t) for pc in pcs for flag, t in successors(mem, int(pc))[0] if not bt[pc] & flag
     }
+
+
+def stored_first(pc, facts, cand, patched=()):
+    """``(dead, live)`` ascending of the bytes of bool `cand`: those no path of the edges of
+    `facts` from entry `pc` brings to a load of them but through an instruction that stores
+    that byte and no other without loading it, and the rest. A path of a call is a path of
+    those edges, so no call loads a ``dead`` byte before storing it; a ``live`` one is not
+    shown to be. An instruction whose opcode is among the addresses `patched` (bool [65536])
+    is not taken to store: it may not be the same instruction each time it runs."""
+    succ, sole, loads = {}, {}, {}
+    for a, b in facts.edges:
+        succ.setdefault(a, []).append(b)
+    for (q, store), at in facts.accesses.items():
+        if store and len(at) == 1 and not (len(patched) and patched[q]):
+            sole.setdefault(next(iter(at)), set()).add(q)
+        if not store:
+            for a in at:
+                loads.setdefault(a, set()).add(q)
+    dead = []
+    for b in np.flatnonzero(cand).tolist():
+        at = loads.get(b, set())
+        shut = sole.get(b, set()) - at
+        seen, todo = {pc}, [pc]
+        while todo and not seen & at:
+            q = todo.pop()
+            if q not in shut:
+                new = [n for n in succ.get(q, ()) if n not in seen]
+                seen.update(new)
+                todo += new
+        if not seen & at:
+            dead.append(b)
+    return dead, sorted(set(np.flatnonzero(cand).tolist()) - set(dead))
