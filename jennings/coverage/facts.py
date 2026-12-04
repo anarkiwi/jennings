@@ -14,7 +14,8 @@ from tqdm import tqdm
 from jennings import memo
 from jennings.coverage import certificate as V
 from jennings.coverage import components as C
-from jennings.coverage.cfg import instruction_bytes
+from jennings.coverage.cfg import instruction_bytes, stored_first
+from jennings.coverage.entry import entered, stub
 from jennings.decoding import LENGTH
 from jennings.devices.mpu6502 import Cancel, Valued
 from jennings.isa import RMW_MNEMONICS
@@ -207,32 +208,43 @@ class Flowed:
     """Every access and edge of an entry's calls by the flow of ``calls`` calls
     (:func:`flowed`): ``route`` ``"fed"`` where the fed cells repeat within them, every later
     call then one of them again, or ``"kept"`` where the kept cells do and each unit, followed
-    through their cycle, met no situation those calls had not."""
+    through their cycle, met no situation those calls had not; ``feed`` the fed cells."""
 
     calls: int
     accesses: dict
     edges: tuple
     route: str
+    feed: tuple = ()
 
 
-def flowed(image, pc, volatile=(), *, learn=None, max_cycles=MAX_CYCLES, inputs=IO):
+# pylint: disable-next=too-many-arguments,too-many-locals
+def flowed(
+    image, pc, volatile=(), *, learn=None, max_cycles=MAX_CYCLES, inputs=IO, far=0, beyond=0
+):
     """:class:`Flowed` of entry `pc` called with ``A = 0`` from the flat `image` by
     :func:`jennings.memo.flow`'s fed or kept route over `learn` calls (None: :data:`QUICK`),
-    `volatile` and `inputs` volatile; None where neither completes with no situation run
-    beyond those calls, a call loads a volatile address or does not return (docs/facts.md)."""
+    `volatile` and `inputs` volatile, and with `far` by its ``fed-far`` or ``kept-far`` route
+    within `far` calls; a kept route may run `beyond` situations beyond its calls (None:
+    ``kept.RUNS``). None where no route completes, a call loads a volatile address or does
+    not return (docs/facts.md)."""
     spans = [range(lo, hi) for lo, hi in (*volatile, *inputs)]
     learn = QUICK if learn is None else learn
-    found = memo._fed(C.machine(_flat(image)), pc, 0, max_cycles, learn, spans, runs=0)
+    mpu, cache = C.machine(_flat(image)), {}
+    found = memo._fed(mpu, pc, 0, max_cycles, learn, spans, cache, runs=beyond)
+    if found is None and far:
+        found = memo._far(mpu, pc, 0, max_cycles, far, learn, spans, cache, beyond)
     if found is None:
         return None
     acc, edges, stats = found
     out = {}
     for (q, kind), at in V._accesses(np.asarray(acc, np.int64)).items():
         out[(q, kind == C.STORE)] = frozenset(at)
-    fed = stats["route"] == "fed"
-    calls = stats["tail"] + stats["period"] if fed else stats["learned"]
+    calls = stats["tail"] + stats["period"] if "tail" in stats else stats["learned"]
+    if stats["route"].startswith("kept"):
+        calls = stats["learned"]
     edges = V._edges(np.asarray(edges, np.int64))
-    return Flowed(int(calls), out, edges, stats["route"])
+    feed = tuple(sorted(next(reversed(cache.values()))[0].feed))
+    return Flowed(int(calls), out, edges, stats["route"], feed)
 
 
 #: The entry registers :func:`entry_sets` gives, and each flag's bit in P.
@@ -276,24 +288,38 @@ def certify(
     memo_limit=MEMO_LIMIT,
     workers=None,
     machine=None,
+    entry=None,
 ):
     """The :class:`Facts` of entry `pc` from each of `states` (flat images, in order), each
     proven by its :func:`closure` within `memo_limit` calls (0: none), by its flow
     (:func:`flowed`) where the closure stays open past :data:`QUICK` of them, else by
-    :func:`certificate`; with `values`, each state's record holds its cells, scratch and slots,
-    and ``cells`` (None where a state leaves one open), ``scratch`` and :data:`SLOTS` join
-    them. The distinct states are proven on up to `workers` threads (None: one per CPU this
-    process may run on). A `machine` answers the closure's reads (docs/devices.md)."""
+    :func:`certificate`, or by its far flow where that is refused; with `values`, each state's
+    record holds its cells, scratch and slots, and ``cells`` (None where a state leaves one
+    open), ``scratch`` and :data:`SLOTS` join them. The distinct states are proven on up to
+    `workers` threads (None: one per CPU this process may run on). A `machine` answers the
+    closure's reads (docs/devices.md). With `entry`, ``((A, X, Y, P), address)``, every call
+    enters `pc` with those registers by the :func:`stub` at ``address`` of each state, which no
+    call may load or store (docs/facts.md#entry-registers); not with a `machine`, which gives
+    its own."""
     run = {"limit": limit, "max_cycles": max_cycles, "inputs": inputs}
     if machine is not None:
         run["machine"] = machine
+    start, code = pc, b""
+    if entry is not None:
+        if machine is not None:
+            raise ValueError("a machine gives the entry registers itself")
+        regs, start = tuple(map(int, entry[0])), int(entry[1])
+        code = stub(pc, regs)
+        states = [entered(s, start, code) for s in states]
     todo = sorted({bytes(s) for s in states})
 
     def prove(state):
-        return _proved(state, pc, volatile, values, run, memo_limit)
+        return _proved(state, start, volatile, values, run, memo_limit)
 
     own, edges, records = {}, set(), {}
     for state, (acc, more, rec) in zip(todo, each(prove, todo, workers)):
+        if code:
+            acc, more, rec = _unstubbed(pc, range(start, start + len(code)), (acc, more, rec))
         own[state], records[state] = acc, rec
         edges.update(more)
     per = tuple(own[bytes(s)] for s in states)
@@ -307,6 +333,8 @@ def certify(
         per,
         tuple(assumed),
     )
+    if code:
+        facts = dataclasses.replace(facts, entry=entry_sets([regs]))
     if machine is not None:
         got = [records[bytes(s)].get("entry") for s in states]
         if all(e is not None for e in got):
@@ -323,6 +351,26 @@ def certify(
         scratch=scratch_set(facts),
         **dict(zip(SLOTS, slot_sets(facts))),
     )
+
+
+def _unstubbed(pc, span, proved):
+    """``(accesses, edges, record)`` of `proved`, a state's as :func:`_proved` gives them from
+    the :func:`stub` in `span`, without the stub's own instructions; raises :class:`Unproven`
+    where another instruction loads or stores a byte of it."""
+    acc, edges, record = proved
+    acc = {k: at for k, at in acc.items() if k[0] not in span}
+    hit = sorted({a for at in acc.values() for a in at if a in span})
+    if hit:
+        raise Unproven(f"play at ${pc:04X} accesses its entry stub at ${hit[0]:04X}")
+    edges = tuple(e for e in edges if e[0] not in span)
+    record = dict(record)
+    for name in ("slots", "pairs"):
+        if name in record:
+            kept = {k: v for k, v in record[name].items() if _unslot(k)[0] not in span}
+            record[name] = kept
+    if "slots_open" in record:
+        record["slots_open"] = [q for q in record["slots_open"] if int(q, 16) not in span]
+    return acc, edges, record
 
 
 def each(prove, todo, workers=None):
@@ -416,7 +464,18 @@ def _proved(state, pc, volatile, values, run, memo_limit):
             record.update(_closed_values(state, pc, shut, volatile, bare["max_cycles"]))
         return shut.accesses, shut.edges, record
     ran = C.Calls(_flat(state), pc, max_cycles=bare["max_cycles"])
-    cert, verdict = certificate(state, pc, volatile, TAINT, calls=ran, **run, **more)
+    try:
+        cert, verdict = certificate(state, pc, volatile, TAINT, calls=ran, **run, **more)
+    except Dependent:
+        raise
+    except Unproven:
+        found = None
+        if machine is None and memo_limit > QUICK:
+            wide = {"far": memo_limit, "beyond": 0 if values else None}
+            found = _flowed(state, pc, volatile, values, how, **wide)
+        if found is None:
+            raise
+        return found
     acc = accesses(cert)
     record = {
         "how": "certificate",
@@ -432,77 +491,49 @@ def _proved(state, pc, volatile, values, run, memo_limit):
     return acc, list(map(tuple, cert.edges)), record
 
 
-def _flowed(state, pc, volatile, values, how):
-    """``(accesses, edges, record)`` of one state by its flow (:func:`flowed`), None where it
-    has none or, with `values`, where its values are not had from it (:func:`_flow_values`)."""
-    flow = flowed(state, pc, volatile, **how)
+def _flowed(state, pc, volatile, values, how, **more):
+    """``(accesses, edges, record)`` of one state by its flow (:func:`flowed`, `more` its
+    ``far`` and ``beyond``), None where it has none or, with `values`, where its values are not
+    had from it (:func:`_flow_values`)."""
+    flow = flowed(state, pc, volatile, **how, **more)
     if flow is None:
         return None
     record = {"how": "flow", "route": flow.route, "calls": flow.calls, "ok": True, "reads": []}
     if values:
-        got = _flow_values(state, pc, flow, volatile, how["max_cycles"])
+        got = _flow_values(state, pc, flow, volatile, how["max_cycles"], bool(more.get("far")))
         if got is None:
             return None
         record.update(got)
     return flow.accesses, flow.edges, record
 
 
-def _flow_values(state, pc, flow, volatile, max_cycles):
-    """The record entries of a state's scratch bytes and slots from its :class:`Flowed`
-    `flow` (``how`` ``flow``), None where they are not had from it: a store may write a run
-    instruction, or a site's slots over the calls do not join to its accesses
-    (docs/facts.md)."""
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals
+def _flow_values(state, pc, flow, volatile, max_cycles, open_=False):
+    """The record entries of a state's cell values, scratch bytes and slots from its
+    :class:`Flowed` `flow` (``how`` ``flow``), None where they are not had from it: a site's
+    slots over the calls do not join to its accesses, or, unless `open_`, a cell is neither
+    fed nor fetched only as an address and so is left open (docs/facts.md)."""
     mine = Facts(flow.accesses, _executed(pc, flow.edges), frozenset(flow.edges))
     loaded, stored, code = footprint(mine, state)
-    if (code & stored).any():
-        return None
+    mask = code & stored
     ran = C.Calls(_flat(state), pc, max_cycles=max_cycles)
-    none = np.zeros(0x10000, bool)
-    seen = valued(state, pc, flow.calls, none, max_cycles=max_cycles, ran=ran)
+    seen = valued(state, pc, flow.calls, mask, max_cycles=max_cycles, ran=ran)
+    cells, left = _cells(seen, state, mask, flow.feed)
+    if left and not open_:
+        return None
     at, pairs, bad = slots(
         state, pc, flow.calls, stored, max_cycles=max_cycles, ran=ran, pairs=seen
     )
     if differ(at, mine.accesses, bad):
         return None
-    if flow.route == "fed":
+    if flow.route.startswith("fed"):
         dead, live = scratch(state, pc, flow, mine, volatile, max_cycles=max_cycles, calls=ran)
     else:
         cand = loaded & stored
         for lo, hi in exclude(volatile):
             cand[lo:hi] = False
-        dead, live = stored_first(pc, mine, cand)
-    return _record({}, "flow", [], dead, live, (at, pairs, "flow", sorted(bad)))
-
-
-def stored_first(pc, facts, cand):
-    """``(dead, live)`` ascending of the bytes of bool `cand`: those no path of the edges of
-    `facts` from entry `pc` brings to a load of them but through an instruction that stores
-    that byte and no other without loading it, and the rest. A path of a call is a path of
-    those edges, so no call loads a ``dead`` byte before storing it; a ``live`` one is not
-    shown to be."""
-    succ, sole, loads = {}, {}, {}
-    for a, b in facts.edges:
-        succ.setdefault(a, []).append(b)
-    for (q, store), at in facts.accesses.items():
-        if store and len(at) == 1:
-            sole.setdefault(next(iter(at)), set()).add(q)
-        if not store:
-            for a in at:
-                loads.setdefault(a, set()).add(q)
-    dead = []
-    for b in np.flatnonzero(cand).tolist():
-        at = loads.get(b, set())
-        shut = sole.get(b, set()) - at
-        seen, todo = {pc}, [pc]
-        while todo and not seen & at:
-            q = todo.pop()
-            if q not in shut:
-                new = [n for n in succ.get(q, ()) if n not in seen]
-                seen.update(new)
-                todo += new
-        if not seen & at:
-            dead.append(b)
-    return dead, sorted(set(np.flatnonzero(cand).tolist()) - set(dead))
+        dead, live = stored_first(pc, mine, cand, stored)
+    return _record(cells, "flow", left, dead, live, (at, pairs, "flow", sorted(bad)))
 
 
 def _replayed_apart(machine, shut):

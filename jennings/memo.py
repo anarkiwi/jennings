@@ -179,11 +179,11 @@ def _events(state, pc, kw, volatile, found, ran=None):
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-def _far(mpu, pc, acc, max_cycles, limit, learned, volatile, cache=None):
+def _far(mpu, pc, acc, max_cycles, limit, learned, volatile, cache=None, runs=None):
     """:func:`_fed` past the calls learned: the memo over the fed cells alone to their first
     repeat within ``limit`` calls, learned again over the calls to it until no call before
-    the repeat adds a fed cell; None where they do not repeat. ``cache`` as :func:`_fed`
-    takes it."""
+    the repeat adds a fed cell; None where they do not repeat. ``cache`` and ``runs`` as
+    :func:`_fed` takes them."""
     C = importlib.import_module("jennings.coverage.components")
     state, kw = C.machine(mpu), {"acc": acc, "max_cycles": max_cycles}
     cache = {} if cache is None else cache
@@ -194,7 +194,7 @@ def _far(mpu, pc, acc, max_cycles, limit, learned, volatile, cache=None):
             got = orbit(C.machine(mpu), pc, acc, max_cycles, limit, cells=cells, volatile=volatile)
             if got[0] != "closed":
                 run = acc, max_cycles, limit, learned, tried
-                return _kept_far(mpu, pc, run, comps, volatile, cache)
+                return _kept_far(mpu, pc, run, comps, volatile, cache, runs)
             if got[1] <= learned:
                 stats = {"route": "fed-far", "learned": learned, "memo": got[4]["calls"]}
                 return _events(state, pc, kw, volatile, (got[1], stats, comps, None), ran)
@@ -205,11 +205,12 @@ def _far(mpu, pc, acc, max_cycles, limit, learned, volatile, cache=None):
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-def _kept_far(mpu, pc, run, comps, volatile, cache=None):
+def _kept_far(mpu, pc, run, comps, volatile, cache=None, runs=None):
     """:func:`_fed` over the calls to the first repeat within ``limit`` of the kept cells of
     ``comps``, learned over ``learned`` calls, by the memo over them alone, where that route has
     not been taken over those calls (``tried``); None where it fails (``run``: ``acc``,
-    ``max_cycles``, ``limit``, ``learned``, ``tried``; ``cache`` as :func:`_fed` takes it)."""
+    ``max_cycles``, ``limit``, ``learned``, ``tried``; ``cache`` and ``runs`` as :func:`_fed`
+    takes them)."""
     acc, max_cycles, limit, learned, tried = run
     taken = learned == tried
     keep = importlib.import_module("jennings.kept").units(comps)[0]
@@ -220,7 +221,7 @@ def _kept_far(mpu, pc, run, comps, volatile, cache=None):
     if got[0] != "closed" or (taken and got[1] <= learned):
         return None
     calls, cells = max(got[1], learned), sorted(comps.feed)
-    fed = _fed(mpu, pc, acc, max_cycles, calls, volatile, cache, cells)
+    fed = _fed(mpu, pc, acc, max_cycles, calls, volatile, cache, cells, runs)
     if fed is None:
         return None
     return fed[0], fed[1], {**fed[2], "route": fed[2]["route"] + "-far"}

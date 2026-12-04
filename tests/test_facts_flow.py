@@ -108,8 +108,9 @@ def test_no_flow_is_tried_past_a_memo_limit_within_the_quick_calls(monkeypatch):
         assert got.proven == {syms["play"]: how}
 
 
-#: :data:`SWEEPS` with the first sweep's table read through an operand a store patches.
-PATCHED = SWEEPS.replace("+   ldx swa\n    lda wave,x", "+   lda swa\n    sta at+1\nat  lda wave")
+#: :data:`SWEEPS` with the first sweep's value an immediate operand a store patches with the
+#: count, which nothing reads as an address.
+PATCHED = SWEEPS.replace("+   ldx swa\n    lda wave,x", "+   lda count\n    sta at+1\nat  lda #0")
 
 
 def test_values_a_flow_does_not_give_are_taken_by_the_routes_after_it(monkeypatch):
@@ -239,3 +240,45 @@ def test_the_later_route_is_stopped_once_the_first_gives_a_result():
     )
     with pytest.raises(ZeroDivisionError):
         F._beside(lambda: started.wait(5) and time.sleep(0.2) or 1 // 0, endless)
+
+
+def test_a_flow_takes_the_far_route_within_the_calls_given():
+    ram, syms = _player()
+    play = syms["play"]
+    assert F.flowed(ram, play, learn=4) is None and F.flowed(ram, play, learn=4, far=64) is None
+    far, want = F.flowed(ram, play, learn=4, far=1024), F.flowed(ram, play, learn=1024)
+    assert far.route == "fed-far" and far.calls >= JOINT
+    assert (far.accesses, set(far.edges)) == (want.accesses, set(want.edges))
+
+
+@pytest.mark.parametrize("values", [False, True])
+def test_a_state_its_certificate_refuses_is_proven_by_its_far_flow(monkeypatch, values):
+    ram, syms = _player()
+    play = syms["play"]
+    want = F.certify([ram], play, values=values, memo_limit=0)
+    monkeypatch.setattr(F, "QUICK", 4)
+
+    def refuse(*_a, **_k):
+        raise F.Unproven("no cover point")
+
+    monkeypatch.setattr(F, "certificate", refuse)
+    with pytest.raises(F.Unproven):
+        F.certify([ram], play, values=values, memo_limit=4)
+    got = F.certify([ram], play, values=values, memo_limit=1024)
+    rec = got.certificates[0]
+    assert got.proven == {play: "flow"} and (rec["how"], rec["route"]) == ("flow", "fed-far")
+    for name in SAME:
+        assert getattr(got, name) == getattr(want, name), name
+
+
+def test_a_state_depending_on_input_is_not_tried_by_its_far_flow(monkeypatch):
+    ram, syms = _player()
+    monkeypatch.setattr(F, "QUICK", 4)
+    monkeypatch.setattr(F, "flowed", lambda *a, **k: 1 // 0 if k.get("far") else None)
+
+    def refuse(*_a, **_k):
+        raise F.Dependent(syms["play"], ())
+
+    monkeypatch.setattr(F, "certificate", refuse)
+    with pytest.raises(F.Dependent):
+        F.certify([ram], syms["play"], memo_limit=1024)
