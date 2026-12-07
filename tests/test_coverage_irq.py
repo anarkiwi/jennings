@@ -6,6 +6,7 @@ from jennings.coverage import CoverageMap, CoverageMPU, READ
 from jennings.coverage.report import held
 from jennings.coverage.smc import analyze, check, obligation_rows, obligations, write_obligations
 from jennings.devices.mpu6502 import MPU
+from helpers import assemble_block, poke
 
 
 class _Refs(dict):
@@ -26,17 +27,8 @@ def _asm(blocks, **image):
         refs.update({k + "_hi": "$%02X" % (v >> 8) for k, v in labels.items()})
         mem = np.zeros(0x10000, np.uint8)
         for org, statements in blocks.items():
-            pc = org
-            for st in statements:
-                if st.endswith(":"):
-                    labels[st[:-1]] = pc
-                    continue
-                code = asm.assemble(st.format_map(refs), pc)
-                assert code is not None, st
-                mem[pc : pc + len(code)] = code
-                pc += len(code)
-    for k, v in image.items():
-        mem[int(k[1:], 16)] = v
+            assemble_block(asm, mem, statements, org, labels, refs)
+    poke(mem, image)
     return mem, labels
 
 

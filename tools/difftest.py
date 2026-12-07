@@ -27,6 +27,11 @@ REENTER = 1 / 300
 WATCHED = frozenset(READ_PAGES + WRITE_PAGES + (0xD0,))
 
 
+def registers(mpu):
+    """``(cycles, pc, a, x, y, sp, p)`` of ``mpu``."""
+    return (mpu.processorCycles, mpu.pc, mpu.a, mpu.x, mpu.y, mpu.sp, mpu.p)
+
+
 class _Paged:
     """Reference subject: RAM with 4 KiB read-only overlays; writes always reach RAM."""
 
@@ -113,8 +118,7 @@ class _Side:
         self.writes.append((addr, value))
 
     def state(self):
-        m = self.mpu
-        return (m.processorCycles, m.pc, m.a, m.x, m.y, m.sp, m.p)
+        return registers(self.mpu)
 
 
 def _safe(pc):

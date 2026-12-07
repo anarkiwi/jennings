@@ -2,7 +2,6 @@ import re
 import shutil
 from pathlib import Path
 
-import coverage
 import numpy as np
 import pytest
 
@@ -11,6 +10,7 @@ from jennings.coverage.elf import line_starts, load_elf, sidecars, write_sidecar
 from jennings.coverage.plugin import load_sidecar
 from jennings.coverage.report import write_data
 from jennings.devices.mpu6502 import MPU
+from coverage_data import load_coverage
 
 FIX = Path(__file__).parent / "fixtures" / "sidplayer"
 ELF = FIX / "sidplayer.prg.elf"
@@ -157,14 +157,6 @@ def _play(song, frames=FRAMES):
     return mpu, syms
 
 
-def _report(work, data):
-    rc = work / "rc"
-    rc.write_text("[run]\nplugins = jennings.coverage.plugin\nbranch = True\n")
-    c = coverage.Coverage(data_file=str(data), config_file=str(rc))
-    c.load()
-    return c
-
-
 def test_sid_registers_follow_song():
     mpu, _ = _play(1, 40)
     sid = mpu.memory[0xD400:0xD419]
@@ -185,15 +177,15 @@ def test_end_to_end_two_songs(work):
         write_data(mpu.cov, srcs, data_file=str(data), context="song%d" % song, suffix=True)
         if song == 0:
             write_data(mpu.cov, srcs, data_file=str(work / "song0"))
-            c = _report(work, work / "song0")
+            c = load_coverage(work, work / "song0")
             _, _, _, missing, _ = c.analysis2(asm)
             assert slide_only <= set(missing)
             assert {line(h) for h in ("fx_off", "fx_vibrato")}.isdisjoint(missing)
             assert c._analyze(asm).missing_branch_arcs()[feature] == [line("glide")]
-    c = _report(work, data)
+    c = load_coverage(work, data)
     c.combine([str(work)])
     c.save()
-    c = _report(work, data)
+    c = load_coverage(work, data)
     _, statements, _, missing, _ = c.analysis2(asm)
     assert slide_only.isdisjoint(missing) and set(missing) < set(statements)
     assert {line(h) for h in HANDLERS}.isdisjoint(missing)
