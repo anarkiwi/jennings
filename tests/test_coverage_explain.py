@@ -1,9 +1,7 @@
 from pathlib import Path
 
-import numpy as np
 import pytest
 
-from jennings.assembler import Assembler
 from jennings.coverage import FALLTHRU, TAKEN, CoverageMPU, call
 from jennings.coverage.cfg import LEN
 from jennings.coverage.elf import load_elf
@@ -16,7 +14,7 @@ from jennings.coverage.explain import (
 )
 from jennings.coverage.smc import analyze
 from jennings.dataflow import flow
-from jennings.devices.mpu6502 import MPU
+from helpers import assemble_image
 
 ELF = Path(__file__).parent / "fixtures" / "sidplayer" / "sidplayer.prg.elf"
 HANDLERS = ("fx_off", "fx_vibrato", "fx_slide", "fx_pulse")
@@ -89,23 +87,6 @@ def test_vibrato_depth_slice_ends_in_song0_data(song0):
     assert writers[syms["pat_rd"] + 1] == {syms["fetch"] + 3}
 
 
-def _assemble(statements, **image):
-    asm, labels, mem = Assembler(MPU()), {}, np.zeros(0x10000, np.uint8)
-    pc = ORG
-    for st in statements:
-        if st.endswith(":"):
-            labels[st[:-1]] = pc
-            continue
-        code = asm.assemble(st, pc)
-        assert code is not None, st
-        mem[pc : pc + len(code)] = code
-        pc += len(code)
-    for k, v in image.items():
-        mem[int(k[1:], 16)] = v
-    labels["end"] = pc
-    return mem, labels
-
-
 def _trace(mem, end, hook=None, mpu=None):
     mpu = mpu or TraceMPU(memory=mem.tolist(), pc=ORG)
     for _ in range(64):
@@ -122,7 +103,7 @@ def _last(mpu, pc):
 
 
 def test_slice_registers_and_flags():
-    mem, lb = _assemble(["LDX #$03", "DEX", "TXA", "CMP #$02", "br:", "BEQ $0808"])
+    mem, lb = assemble_image(["LDX #$03", "DEX", "TXA", "CMP #$02", "br:", "BEQ $0808"])
     mpu = _trace(mem, lb["end"])
     inputs, consts, pcs, writers = slice_of(mpu.trace, _last(mpu, lb["br"]))
     assert not inputs and not writers
@@ -130,7 +111,7 @@ def test_slice_registers_and_flags():
 
 
 def test_slice_memory_inputs_and_writers():
-    mem, lb = _assemble(
+    mem, lb = assemble_image(
         ["CLC", "LDA $10", "ADC $11", "st:", "STA $20", "LDA $20", "br:", "BNE $080B"],
         _10=3,
         _11=4,
@@ -142,7 +123,7 @@ def test_slice_memory_inputs_and_writers():
 
 
 def test_slice_follows_written_operands_only():
-    mem, lb = _assemble(
+    mem, lb = assemble_image(
         ["LDA #$34", "w:", "STA $0806", "ld:", "LDA $1200", "br:", "BEQ $080A"], _1234=0
     )
     mpu = _trace(mem, lb["end"])
@@ -152,7 +133,7 @@ def test_slice_follows_written_operands_only():
 
 
 def test_slice_driver_and_initial_registers():
-    mem, lb = _assemble(["NOP", "TXA", "STY $30", "LDA $30", "br:", "BEQ $0808"])
+    mem, lb = assemble_image(["NOP", "TXA", "STY $30", "LDA $30", "br:", "BEQ $0808"])
 
     def poke(mpu):
         if mpu.pc == ORG + 1:
@@ -168,7 +149,7 @@ def test_slice_driver_and_initial_registers():
 
 
 def test_slice_through_interrupt_restores_flags():
-    mem, lb = _assemble(
+    mem, lb = assemble_image(
         ["LDA #$00", "main:", "NOP", "br:", "BEQ $0805"],
         _0900=0xA9,
         _0901=0x01,
@@ -186,7 +167,7 @@ def test_slice_through_interrupt_restores_flags():
 
 
 def test_explain_hand_program_text():
-    mem, lb = _assemble(["LDA $10", "br:", "BEQ $0805", "NOP"], _10=5)
+    mem, lb = assemble_image(["LDA $10", "br:", "BEQ $0805", "NOP"], _10=5)
 
     def run(mpu):
         mpu.memory = mem.tolist()

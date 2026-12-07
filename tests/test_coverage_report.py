@@ -4,7 +4,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import coverage
 import numpy as np
 import pytest
 
@@ -15,6 +14,7 @@ from jennings.coverage.plugin import PLUGIN_NAME, FileReporter6502, Plugin6502, 
 from jennings.coverage.report import executed_arcs, write_data
 from jennings.devices.mpu6502 import MPU
 from helpers import build_mpu, run_to
+from coverage_data import load_coverage
 
 ORG = 0x0800
 BRANCH = ["LDA $10", "BEQ $0806", "LDX #$01", "NOP"]
@@ -36,16 +36,8 @@ def _write(tmp_path, mpu, cov, entries=(ORG,), name="prog.s", **kw):
     return listing, str(src)
 
 
-def _cov(tmp_path, data_file):
-    rc = tmp_path / "rc"
-    rc.write_text("[run]\nplugins = jennings.coverage.plugin\nbranch = True\n")
-    c = coverage.Coverage(data_file=str(data_file), config_file=str(rc))
-    c.load()
-    return c
-
-
 def _analysis(tmp_path, data_file, src):
-    c = _cov(tmp_path, data_file)
+    c = load_coverage(tmp_path, data_file)
     _, statements, _, missing, _ = c.analysis2(src)
     return c, statements, missing, c.branch_stats(src)
 
@@ -77,7 +69,7 @@ def test_combine_union_and_contexts(tmp_path):
         _, src = _write(tmp_path, mpu, cov)
         write_data(cov, [src], data_file=str(data), context="m10=%d" % value, suffix=True)
     assert len(list(tmp_path.glob("d.*"))) == 2
-    c = _cov(tmp_path, data)
+    c = load_coverage(tmp_path, data)
     c.combine([str(tmp_path)])
     c.save()
     c, _, missing, branches = _analysis(tmp_path, data, src)
@@ -208,7 +200,7 @@ def test_html_xml_lcov(tmp_path):
     mpu, cov = _branch_run(0)
     _, src = _write(tmp_path, mpu, cov)
     write_data(cov, src, data_file=str(tmp_path / "d"))
-    c = _cov(tmp_path, tmp_path / "d")
+    c = load_coverage(tmp_path, tmp_path / "d")
     assert c.html_report(directory=str(tmp_path / "html")) == pytest.approx(400 / 7)
     page = next((tmp_path / "html").glob("*prog_s.html")).read_text()
     assert "line 2 ($0802) didn't jump to line 3 ($0804)" in page

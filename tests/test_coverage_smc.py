@@ -1,4 +1,5 @@
 import io
+import sys
 from collections import defaultdict
 from pathlib import Path
 
@@ -7,7 +8,6 @@ import numpy as np
 import pytest
 from deity_informant import PcodeVM, lift
 
-from jennings.assembler import Assembler
 from jennings.coverage import (
     EXEC,
     FALLTHRU,
@@ -29,7 +29,10 @@ from jennings.coverage.smc import (
     obligations,
     write_obligations,
 )
-from jennings.devices.mpu6502 import MPU
+from helpers import assemble_image
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+from sid_songs import play_songs  # pylint: disable=wrong-import-position
 
 ELF = Path(__file__).parent / "fixtures" / "sidplayer" / "sidplayer.prg.elf"
 ORG = 0x0800
@@ -110,26 +113,8 @@ def test_set_ops():
         vsa.apply("INT_MULT", 1, [1, 1], [1, 1])
 
 
-def _prog(statements, org=ORG, **extra):
-    mem = np.zeros(0x10000, np.uint8)
-    asm = Assembler(MPU())
-    pc = org
-    labels = {}
-    for st in statements:
-        if st.endswith(":"):
-            labels[st[:-1]] = pc
-            continue
-        code = asm.assemble(st, pc)
-        assert code is not None, st
-        mem[pc : pc + len(code)] = code
-        pc += len(code)
-    for addr, val in extra.items():
-        mem[int(addr[1:], 16)] = val
-    return mem, labels
-
-
 def test_jmp_operand_toggle():
-    mem, _ = _prog(
+    mem, _ = assemble_image(
         [
             "CMP #$00",
             "BEQ $080B",
@@ -154,7 +139,7 @@ def test_jmp_operand_toggle():
 
 
 def test_bit_jmp_opcode_toggle():
-    mem, _ = _prog(
+    mem, _ = assemble_image(
         [
             "AND #$01",
             "BEQ $080B",
@@ -177,7 +162,7 @@ def test_bit_jmp_opcode_toggle():
 
 
 def test_inc_immediate_counter():
-    mem, _ = _prog(["INC $0804", "LDA #$00", "RTS"])
+    mem, _ = assemble_image(["INC $0804", "LDA #$00", "RTS"])
     smc = analyze(mem, [ORG])
     cell = smc.cells[0x0804]
     assert cell.classes == {"imm"} and cell.values == set(range(256)) and cell.data_dependent
@@ -187,57 +172,57 @@ def test_inc_immediate_counter():
 
 
 def test_data_dependent_code_not_followed():
-    mem, _ = _prog(["STA $0807", "STA $0808", "JMP $0900"])
+    mem, _ = assemble_image(["STA $0807", "STA $0808", "JMP $0900"])
     smc = analyze(mem, [ORG])
     assert smc.unresolved_transfers[0x0806] == set(range(0x10000))
     assert not any(a == 0x0806 for a, _ in smc.edges)
-    mem, _ = _prog(["STA $0803", "NOP"])
+    mem, _ = assemble_image(["STA $0803", "NOP"])
     smc = analyze(mem, [ORG])
     assert smc.unresolved_opcodes[0x0803] == set(range(256))
     assert 0x0804 not in smc.starts and smc.cells[0x0803].data_dependent
 
 
 def test_indexed_load_reads_overlay():
-    mem, _ = _prog(["LDA #$07", "STA $0901", "LDY $0900,X", "RTS"])
+    mem, _ = assemble_image(["LDA #$07", "STA $0901", "LDY $0900,X", "RTS"])
     mem[0x0902] = 9
     smc = analyze(mem, {ORG: {"x": {0, 1, 2}}}, progress=True)
     assert smc.regs[0x0808]["y"] == {0, 7, 9}
 
 
 def test_unknown_pointer_store_unresolved():
-    mem, _ = _prog(["STA $FB", "STX $FC", "STA ($FB),Y", "RTS"])
+    mem, _ = assemble_image(["STA $FB", "STX $FC", "STA ($FB),Y", "RTS"])
     smc = analyze(mem, [ORG])
     assert smc.unresolved_stores == [0x0804]
     assert 0x0804 not in smc.writers and not smc.cells
-    mem, _ = _prog(["STA $FB", "STX $FC", "JMP ($00FB)"])
+    mem, _ = assemble_image(["STA $FB", "STX $FC", "JMP ($00FB)"])
     smc = analyze(mem, [ORG])
     assert smc.unresolved_transfers[0x0804] == set(range(0x10000))
 
 
 def test_singleton_flag_branch():
-    mem, _ = _prog(["CLC", "BCC $0805", "SEC", "BCC $0805", "RTS"])
+    mem, _ = assemble_image(["CLC", "BCC $0805", "SEC", "BCC $0805", "RTS"])
     smc = analyze(mem, {ORG: {"a": {1}, "x": {2}, "y": {3}}})
     assert smc.branches == {0x0801: TAKEN}
     assert 0x0803 not in smc.starts and (0x0801, 0x0805) in smc.edges
-    mem, _ = _prog(["SEC", "BCC $0805", "NOP", "NOP", "RTS"])
+    mem, _ = assemble_image(["SEC", "BCC $0805", "NOP", "NOP", "RTS"])
     assert analyze(mem, [ORG]).branches == {0x0801: FALLTHRU}
 
 
 def test_brk_rti_and_indirect():
-    mem, _ = _prog(["BRK", "NOP", "JMP ($0900)"], **{"_FFFE": 0x00, "_FFFF": 0x0A})
+    mem, _ = assemble_image(["BRK", "NOP", "JMP ($0900)"], **{"_FFFE": 0x00, "_FFFF": 0x0A})
     mem[0x0A00] = 0x40
     mem[0x0900:0x0902] = [0x10, 0x08]
     mem[0x0810] = 0x60
     smc = analyze(mem, [ORG])
     assert {(ORG, 0x0A00), (0x0A00, 0x0802), (0x0802, 0x0810), (0x0810, RETURN)} <= smc.edges
     assert smc.writers[ORG].targets == {0x01FD, 0x01FC, 0x01FB}
-    irq, _ = _prog(["INC $10", "RTI"])
+    irq, _ = assemble_image(["INC $10", "RTI"])
     smc = analyze(irq, {ORG: {"irq": True}})
     assert (0x0802, RETURN) in smc.edges and smc.regs[ORG]["i"] == {1}
 
 
 def test_return_dispatch_unresolved_and_seeded():
-    mem, _ = _prog(["LDA #$08", "PHA", "LDA #$0F", "PHA", "RTS", "JSR $0820", "RTS"])
+    mem, _ = assemble_image(["LDA #$08", "PHA", "LDA #$0F", "PHA", "RTS", "JSR $0820", "RTS"])
     mem[0x0810] = 0x60
     mem[0x0820:0x0823] = [0x48, 0x68, 0x60]
     smc = analyze(mem, [ORG, 0x0807])
@@ -257,9 +242,9 @@ def test_return_dispatch_unresolved_and_seeded():
 
 def test_observed_transfers_iterate():
     push = ["LDA #$08", "PHA", "LDA #$%02X", "PHA", "RTS"]
-    mem, _ = _prog(["LDX #$02"] + [st.replace("%02X", "0F") for st in push])
-    second, _ = _prog(["INX"] + [st.replace("%02X", "1F") for st in push], org=0x0810)
-    third, _ = _prog(["STA $0900,X", "RTS"], org=0x0820)
+    mem, _ = assemble_image(["LDX #$02"] + [st.replace("%02X", "0F") for st in push])
+    second, _ = assemble_image(["INX"] + [st.replace("%02X", "1F") for st in push], org=0x0810)
+    third, _ = assemble_image(["STA $0900,X", "RTS"], org=0x0820)
     mem |= second | third
     cov = CoverageMap()
     cov.edges |= {(0x0808, 0x0810), (0x0817, 0x0820)}
@@ -270,26 +255,30 @@ def test_observed_transfers_iterate():
 
 
 def test_branch_refines_origin_register():
-    mem, _ = _prog(["LDX #$00", "INX", "CPX #$03", "BNE $0802", "LDY #$02", "DEY", "BPL $0809"])
+    mem, _ = assemble_image(
+        ["LDX #$00", "INX", "CPX #$03", "BNE $0802", "LDY #$02", "DEY", "BPL $0809"]
+    )
     mem[0x080C] = 0x60
     smc = analyze(mem, [ORG])
     assert smc.regs[0x0802]["x"] == {0, 1, 2} and smc.regs[0x0807]["x"] == {3}
     assert smc.regs[0x0809]["y"] == {0, 1, 2} and smc.regs[0x080C]["y"] == {0xFF}
-    mem, _ = _prog(["LDX #$00", "INX", "CPX #$03", "STA $10", "BNE $0802", "RTS"])
+    mem, _ = assemble_image(["LDX #$00", "INX", "CPX #$03", "STA $10", "BNE $0802", "RTS"])
     assert analyze(mem, [ORG]).regs[0x0802]["x"] == {0, 1, 2}
-    mem, _ = _prog(["LDX #$00", "INX", "CPX #$03", "TXA", "BNE $0802", "RTS"])
+    mem, _ = assemble_image(["LDX #$00", "INX", "CPX #$03", "TXA", "BNE $0802", "RTS"])
     assert analyze(mem, [ORG]).regs[0x0802]["x"] == set(range(256))
 
 
 def test_flag_origin_needs_scalar_operands():
-    mem, _ = _prog(["STA $10", "LDX #$00", "INX", "CPX $10", "BNE $0804", "RTS"])
+    mem, _ = assemble_image(["STA $10", "LDX #$00", "INX", "CPX $10", "BNE $0804", "RTS"])
     assert analyze(mem, [ORG]).regs[0x0804]["x"] == set(range(256))
-    mem, _ = _prog(["LDX #$00", "INX", "CPX $10", "BNE $0802", "RTS"], _0010=2)
+    mem, _ = assemble_image(["LDX #$00", "INX", "CPX $10", "BNE $0802", "RTS"], _0010=2)
     assert analyze(mem, [ORG]).regs[0x0802]["x"] == {0, 1}
 
 
 def test_return_to_matching_call_site():
-    mem, _ = _prog(["LDX #$01", "JSR $0820", "STX $10", "LDX #$02", "JSR $0820", "STX $11", "RTS"])
+    mem, _ = assemble_image(
+        ["LDX #$01", "JSR $0820", "STX $10", "LDX #$02", "JSR $0820", "STX $11", "RTS"]
+    )
     mem[0x0820] = 0x60
     smc = analyze(mem, [ORG])
     assert smc.regs[0x0805]["x"] == {1} and smc.regs[0x080C]["x"] == {2}
@@ -340,16 +329,9 @@ class _RecMPU(CoverageMPU):
 @pytest.fixture(scope="module", name="fixture")
 def _fixture():
     mem, syms = load_elf(ELF)
-    runs, cov = [], CoverageMap()
-    for song in (0, 1):
-        mpu = _RecMPU(memory=mem.tolist())
-        call(mpu, syms["init"], a=song)
-        for _ in range(300):
-            call(mpu, syms["play"])
-        runs.append(mpu._vm)
-        cov |= mpu.cov
+    mpus, cov = play_songs(mem, syms, mpu_class=_RecMPU)
     smc = analyze(mem, {syms["init"]: {"a": {0, 1}}, syms["play"]: {}}, cov=cov)
-    return mem, syms, smc, runs, cov
+    return mem, syms, smc, [mpu._vm for mpu in mpus], cov
 
 
 def test_fixture_dynamic_within_static(fixture):
@@ -422,7 +404,7 @@ def test_fixture_unseeded(fixture):
 
 
 def test_jsr_push_overwrites_stack_code():
-    mem, lb = _prog(["LDX #$81", "TXS", "jsr:", "JSR $0900", "JMP $0180"])
+    mem, lb = assemble_image(["LDX #$81", "TXS", "jsr:", "JSR $0900", "JMP $0180"])
     mem[0x0900] = 0x60
     mem[0x0182:0x0185] = [0x4C, 0x85, 0x01]
     mem[0x0185:0x0188] = [0x4C, 0x85, 0x01]
@@ -495,7 +477,7 @@ def test_fixture_check_and_roundtrip(fixture, tmp_path):
 
 
 def _toggle():
-    mem, _ = _prog(
+    mem, _ = assemble_image(
         [
             "CMP #$00",
             "BEQ $080B",
@@ -533,7 +515,7 @@ def test_toggle_variant_obligations(tmp_path):
 
 
 def test_image_variant_obligation():
-    mem, _ = _prog(["LDA #$40", "STA $0807", "RTS", "LDA #$07", "RTS"])
+    mem, _ = assemble_image(["LDA #$40", "STA $0807", "RTS", "LDA #$07", "RTS"])
     smc = analyze(mem, [ORG, 0x0806])
     assert smc.cells[0x0807].variants == {0x07, 0x40}
     mpu = CoverageMPU(memory=mem.tolist())

@@ -1,5 +1,6 @@
 """Test helpers shared by several test modules."""
 
+import numpy as np
 from deity_informant import PcodeVM
 
 from jennings.acme import assemble
@@ -65,15 +66,42 @@ def step_observed(mem, state, pc):
     return mpu, vm
 
 
-def load_program(mpu, statements, org):
-    """Assemble ``statements`` into ``mpu``'s memory at ``org``: the address after them."""
-    asm, pc = Assembler(mpu), org
+def assemble_block(asm, mem, statements, org, labels, refs=None):
+    """Assemble ``statements`` with ``asm`` into ``mem`` from ``org``: the address after them.
+    A ``name:`` statement sets ``labels[name]`` to the next address; with ``refs``, each other
+    statement is first formatted by ``str.format_map(refs)``."""
+    pc = org
     for st in statements:
-        code = asm.assemble(st, pc)
+        if st.endswith(":"):
+            labels[st[:-1]] = pc
+            continue
+        code = asm.assemble(st if refs is None else st.format_map(refs), pc)
         assert code is not None, st
-        mpu.memory[pc : pc + len(code)] = code
+        mem[pc : pc + len(code)] = code
         pc += len(code)
     return pc
+
+
+def poke(mem, values):
+    """Set ``mem[addr]`` for each ``{"m<hex addr>": value}`` of ``values`` (any one-character
+    prefix)."""
+    for addr, val in values.items():
+        mem[int(addr[1:], 16)] = val
+
+
+def load_program(mpu, statements, org):
+    """Assemble ``statements`` into ``mpu``'s memory at ``org``: the address after them."""
+    return assemble_block(Assembler(mpu), mpu.memory, statements, org, {})
+
+
+def assemble_image(statements, org=0x0800, **mem):
+    """64 KiB ``uint8`` memory with ``statements`` assembled from ``org`` and ``m<addr>=value``
+    bytes poked: ``(mem, labels)``. A ``name:`` statement labels the next address, and
+    ``labels["end"]`` is the address after the code."""
+    labels, out = {}, np.zeros(0x10000, np.uint8)
+    labels["end"] = assemble_block(Assembler(MPU()), out, statements, org, labels)
+    poke(out, mem)
+    return out, labels
 
 
 def build_mpu(statements, org, mpu_class, **mem):
@@ -81,8 +109,7 @@ def build_mpu(statements, org, mpu_class, **mem):
     bytes poked: ``(mpu, address after the code)``."""
     mpu = mpu_class(pc=org)
     end = load_program(mpu, statements, org)
-    for addr, val in mem.items():
-        mpu.memory[int(addr[1:], 16)] = val
+    poke(mpu.memory, mem)
     return mpu, end
 
 

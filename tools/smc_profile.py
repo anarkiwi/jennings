@@ -12,23 +12,13 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from jennings.coverage import CoverageMap, CoverageMPU, call
+from sid_songs import play_songs
+
 from jennings.coverage import smc as smc_mod
 from jennings.coverage.elf import load_elf
 
 ELF = Path(__file__).parents[1] / "tests" / "fixtures" / "sidplayer" / "sidplayer.prg.elf"
 HANDLERS = ("fx_off", "fx_vibrato", "fx_slide", "fx_pulse")
-
-
-def _songs(mem, syms):
-    cov = CoverageMap()
-    for song in (0, 1):
-        mpu = CoverageMPU(memory=mem.tolist())
-        call(mpu, syms["init"], a=song)
-        for _ in range(300):
-            call(mpu, syms["play"])
-        cov |= mpu.cov
-    return cov
 
 
 def _visits(top, syms, run):
@@ -63,7 +53,7 @@ def main():
     entries = {syms["init"]: {"a": {0, 1}}, syms["play"]: {}}
     if args.handlers:
         entries |= {syms[h]: {} for h in HANDLERS}
-    cov = _songs(mem, syms) if args.seeded else None
+    cov = play_songs(mem, syms)[1] if args.seeded else None
     out = {}
 
     def run():

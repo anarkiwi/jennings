@@ -7,8 +7,10 @@ import dataclasses
 import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from functools import reduce
 
 import numpy as np
+from deity_informant.cgen.facts import union
 from tqdm import tqdm
 
 from jennings import memo
@@ -335,7 +337,7 @@ def certify(
     per = tuple(own[bytes(s)] for s in states)
     hows = sorted({records[bytes(s)]["how"] for s in states})
     facts = Facts(
-        _joined(per),
+        reduce(union, per, {}),
         _executed(pc, edges),
         frozenset(edges),
         {pc: "+".join(hows)},
@@ -823,16 +825,7 @@ def slot_sets(facts):
 
     at = tuple(kept(r, "slots", int) for r in recs)
     per = tuple(kept(r, "pairs", tuple) for r in recs)
-    return _joined(at), _joined(per), at, per
-
-
-def _joined(dicts):
-    """``{key: frozenset}`` of `dicts` joined key by key."""
-    out = {}
-    for d in dicts:
-        for q, v in d.items():
-            out[q] = out.get(q, frozenset()) | v
-    return out
+    return reduce(union, at, {}), reduce(union, per, {}), at, per
 
 
 def scratch_set(facts):

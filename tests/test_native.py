@@ -43,7 +43,7 @@ def _pair(data):
 
 
 def _state(mpu):
-    return (mpu.processorCycles, mpu.pc, mpu.a, mpu.x, mpu.y, mpu.sp, mpu.p, mpu.jammed)
+    return difftest.registers(mpu) + (mpu.jammed,)
 
 
 def test_backend_selection():
