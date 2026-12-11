@@ -276,7 +276,9 @@ def _observed_python(data, steps):
             events.extend(("w", (addr + k) & 0xFFFF, (val >> 8 * k) & 0xFF) for k in range(sz))
 
     vm = Observed(b"")
-    vm.mem, vm.volatile, vm.dummies = mpu._vm.mem, False, False
+    vm.mem, vm.dummies = mpu._vm.mem, False
+    if hasattr(vm, "volatile"):
+        vm.volatile = False
     mpu._vm = vm
     mpu.pc = 0x0800
     out = []

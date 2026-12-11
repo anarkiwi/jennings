@@ -72,7 +72,9 @@ def test_singletons_match_pcode_vm(op):
         for i in (8, 9, 10, 11, 13, 14):
             reg[i] = int(rng.integers(0, 2))
         vm = PcodeVM(mem)
-        vm.volatile, vm.reg = False, list(reg)
+        vm.reg = list(reg)
+        if hasattr(vm, "volatile"):
+            vm.volatile = False
         try:
             nxt = vm.step(pc, {}, lift)
         except RuntimeError:

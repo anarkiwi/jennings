@@ -58,8 +58,11 @@ def step_observed(mem, state, pc):
     mpu = MPU(memory=bytearray(mem), pc=pc)
     vm = Observed(b"")
     for attr in ("mem", "reg", "uniq", "cycles", "volatile", "vicirq", "ciaicr", "wlog"):
-        setattr(vm, attr, getattr(mpu._vm, attr))
-    vm.volatile, vm.dummies = False, False
+        if hasattr(mpu._vm, attr):
+            setattr(vm, attr, getattr(mpu._vm, attr))
+    if hasattr(vm, "volatile"):
+        vm.volatile = False
+    vm.dummies = False
     mpu._vm = vm
     mpu.a, mpu.x, mpu.y, mpu.p, mpu.sp = state
     mpu.step()
