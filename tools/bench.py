@@ -115,7 +115,8 @@ def drive_run_until(mpu, total: int, period: int) -> None:
 
 def python_list():
     mpu = MPU(memory=list(image()), pc=ORG)
-    mpu._vm.volatile = True  # PcodeVM's own raster model on a flat list
+    if hasattr(mpu._vm, "volatile"):
+        mpu._vm.volatile = True  # PcodeVM's own raster model on a flat list
     return mpu, drive_step
 
 
