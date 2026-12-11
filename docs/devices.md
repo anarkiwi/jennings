@@ -20,8 +20,8 @@ the closure holds only the state play can see. Each part has:
 | `inputs` | the addresses of `ranges` that are external inputs (keyboard, joystick, paddles, light pen): what they read is not a function of the device's state. They stay volatile ([below](#inputs)). |
 | `canon_len` | how many bytes the part's canonical state takes. |
 | `deps` | a bitmask of the device's other parts whose state this part's reads, stalls or state may depend on. |
-| `steals` | whether the part can hold the CPU's RDY line low (bad lines, sprite DMA). |
-| `controls` | for a stealing part, the addresses whose writes may change when it steals (`$D011`, `$D015`, `$D017`, the sprite Y registers). |
+| `steals` | whether the part can hold the CPU's RDY line low (DMA a video chip makes, say). |
+| `controls` | for a stealing part, the addresses whose writes may change when it steals (a video chip's mode and DMA-enable registers, say). |
 | `schedules` | whether the device's `next_entry` or `entry_regs` may depend on the part. Only a device with one of them may set it. |
 | `banks` | a bit per effective value `b = (mem[1] \| ~mem[0]) & 7` of the 6510 port in which the part answers its ranges (`JN_ALL_BANKS`, `0xFF`, for every value). |
 
@@ -44,7 +44,7 @@ device instance, the `t` of successive calls never decreases.
 | `busy(t) -> u64` | the first cycle `>= t` on which RDY may be low, or `u64::MAX` if it never is with the device's state as it stands. Called only for devices with a stealing part. |
 | `steal_bound(n) -> u64` | an upper bound on the cycles the device can steal while the CPU runs `n` cycles of its own, over any run from this instance's state in which the CPU writes none of its stealing parts' `controls` (what `enter` does included). It must not decrease as `n` grows. 0 for a device that never steals. |
 | `enter(t)` | a call starts on cycle `t`. The device advances to `t` and applies what the host does around the call (an interrupt acknowledged, for example). |
-| `leave(t, mem)` | a call returns, `t` the cycle just after its final `RTS`. The device advances to `t` and applies what the host does after the call returns (`$D019` and `$DC0D` acknowledged a fixed number of cycles after play's `RTS`, say). `mem` is the proof's memory ([below](#the-hosts-code-between-calls)): a device that runs the host's code from play's `RTS` to the next `JSR play` (the `RTI`, the idle loop, the IRQ sequence, the KERNAL's `$FF48` and the handler) reads and writes memory through it, and sets `JN_WRITES_MEMORY` in its `flags` if it writes. Not called for a call that ends by a jam, the cycle limit or a stop. |
+| `leave(t, mem)` | a call returns, `t` the cycle just after its final `RTS`. The device advances to `t` and applies what the host does after the call returns (interrupt flags acknowledged a fixed number of cycles after play's `RTS`, say). `mem` is the proof's memory ([below](#the-hosts-code-between-calls)): a device that runs the host's code from play's `RTS` to the next `JSR play` (the `RTI`, the idle loop, the IRQ sequence, the OS's interrupt entry and the handler) reads and writes memory through it, and sets `JN_WRITES_MEMORY` in its `flags` if it writes. Not called for a call that ends by a jam, the cycle limit or a stop. |
 | `next_entry(t) -> u64` | optional (null where the machine's `period` schedules calls). The cycle the next call enters on, given `t`, the cycle just after the previous call's final `RTS`, after `leave(t)`. The device knows the host's interrupt source and idle loop, so it gives the IRQ latency of the instruction in progress when the interrupt asserts. A value below `t` is taken as `t`. At most one device of a machine has it. |
 | `entry_regs(t, regs)` | optional (null where each call takes X, Y and the flags the previous call left, and A from the caller). Writes A, X, Y and P that the call entering on cycle `t` starts with, after `enter(t)`: what the host's handler leaves at its `JSR play`, the P the IRQ pushed from the idle loop included. B and the unused bit of P are not stored. At most one device of a machine has it. |
 | `canon(part, t, out)` | write the part's canonical state as of cycle `t` (`canon_len` bytes). The device advances to `t` first. |
@@ -183,7 +183,7 @@ Each call enters with `A = acc` and the X, Y and flags the previous call left, a
 loop leaves them, unless a device has `entry_regs`: then A, X, Y and P are what it gives at
 the entry cycle, as an IRQ host's handler leaves them.
 
-This is the host's interrupt schedule: a PSID player's CIA timer or raster interrupt, for
+This is the host's interrupt schedule: a driver's timer or video interrupt, for
 example. Under a real driver the gap between entries jitters by a few cycles from call to
 call, because the IRQ asserts on the device's schedule and the 6510 first finishes the
 instruction of the idle loop in progress. A fixed `period` is exact for such a host only
@@ -200,9 +200,9 @@ theirs rests on a device's state.
 ### The host's code between calls
 
 Between play's `RTS` and the next `JSR play`, a real host runs its own code: the `RTI`, the
-idle loop, the IRQ sequence, the KERNAL's `$FF48` and the handler. That code uses memory
-play can reach: the stack (the return address, the IRQ's pushes), `$0314/5`, `$FFFE/F`,
-`$00/$01` and the driver itself. A device that models the host runs it in `leave` through
+idle loop, the IRQ sequence, the OS's interrupt entry and the handler. That code uses memory
+play can reach: the stack (the return address, the IRQ's pushes), RAM interrupt vectors,
+`$FFFE/F`, `$00/$01` and the driver itself. A device that models the host runs it in `leave` through
 `mem`, the proof's memory, so its reads see what play left and its writes land where play
 will read them. The view is RAM as the proof holds it, never a device: the device routes the
 host's own I/O accesses by the port, which it reads through the view. jennings applies the
@@ -321,8 +321,8 @@ in its starting state (`Machine.cap`). The bound holds only for runs that write 
 address. A result such a route gives is therefore kept only if none of its stores (all the
 calls' stores, which is what it proves) reaches a control address
 (`Machine.writes_controls`). Otherwise the route hands the result on, as it does when a call
-fails. A per-instance bound is far tighter than one from any state. A VIC from any state
-would have to allow a forced bad line and all eight sprites on every line.
+fails. A per-instance bound is far tighter than one from any state. A video chip from any
+state would have to allow the most DMA it can make on every line.
 
 ### `memo.flow`
 

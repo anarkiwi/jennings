@@ -9,10 +9,11 @@ import pytest
 
 from helpers import COUNTERS, image
 from jennings.memory import NATIVE
-from test_flow_survey import PLAY
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import learn_bench  # noqa: E402  pylint: disable=wrong-import-position
+
+PLAY = 0x1000
 
 pytestmark = pytest.mark.skipif(not NATIVE, reason="native core not built")
 

@@ -1,4 +1,4 @@
-"""Coverage sidecars for original sources from ELF/DWARF (e.g. llvm-mos ``.prg.elf``): every
+"""Coverage sidecars for original sources from ELF/DWARF (e.g. an llvm-mos ``.elf``): every
 instruction start in a DWARF line-table row maps to that row's line, and static flow between
 instruction starts becomes coverage.py arcs (see ``jennings.coverage.plugin``)."""
 

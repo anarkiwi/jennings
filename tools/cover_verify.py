@@ -13,7 +13,7 @@ import sys
 import time
 
 from jennings.coverage import certificate as V
-from jennings.coverage.components import IO, STACK
+from jennings.coverage.components import STACK
 
 
 def _span(text):
@@ -30,8 +30,8 @@ def _timed(fn, *args, **kw):
 def _row(path, args):
     with open(path, "rb") as f:
         state = f.read()
-    exclude = args.exclude or (STACK, IO)
-    inputs = V.VOICE3 if args.inputs else ()
+    exclude = args.exclude or (STACK,)
+    inputs = tuple(args.inputs or ())
     if args.segments:
         kw = {"exclude": exclude, "inputs": inputs}
         (cert, _), took = _timed(V.by_segments, state, args.pc, args.limit, **kw)
@@ -67,14 +67,20 @@ def main(argv=None):
     ap.add_argument("--pc", type=lambda v: int(v, 16), required=True, help="the entry, hex")
     ap.add_argument("--limit", type=int, default=2_000_000, help="calls to look for a cover in")
     ap.add_argument(
-        "--exclude", type=_span, action="append", metavar="LO:HI", help="hex, default stack and I/O"
+        "--exclude",
+        type=_span,
+        action="append",
+        metavar="LO:HI",
+        help="hex, default the stack page",
     )
     ap.add_argument("--taint", action="append", choices=V.TAINTS, help="default calls")
     ap.add_argument("--closure", type=int, metavar="LIMIT", help="also run to state closure")
     ap.add_argument("--save", action="store_true", help="write STATE.cert.json")
     ap.add_argument("--segments", action="store_true", help="certify by segments only")
     ap.add_argument("--driven", action="store_true", help="certify with driven groups too")
-    ap.add_argument("--inputs", action="store_true", help="the SID's voice 3 readback as inputs")
+    ap.add_argument(
+        "--inputs", type=_span, action="append", metavar="LO:HI", help="hex, input addresses"
+    )
     args = ap.parse_args(argv)
     args.taint = args.taint or ["calls"]
     head = ["state", "calls", "certify s"]

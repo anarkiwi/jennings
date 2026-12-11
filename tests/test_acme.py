@@ -101,13 +101,13 @@ def test_passes():
 def test_cli(tmp_path, monkeypatch, capsys):
     src = tmp_path / "p.asm"
     src.write_text(SOURCES["player"], encoding="latin-1")
-    out, labels = tmp_path / "p.sid", tmp_path / "p.lbl"
+    out, labels = tmp_path / "p.bin", tmp_path / "p.lbl"
     assert main(["-l", str(labels), "-o", str(out), str(src)]) == 0
     assert out.read_bytes() == EXPECTED["player"]["out"]
     assert labels.read_text(encoding="latin-1") == EXPECTED["player"]["labels"]
     monkeypatch.chdir(tmp_path)
     assert main(["--symbollist", "q.lbl", str(src)]) == 0
-    assert (tmp_path / "player.sid").read_bytes() == EXPECTED["player"]["player.sid"]
+    assert (tmp_path / "player.bin").read_bytes() == EXPECTED["player"]["player.bin"]
     src.write_text("x = 1\n", encoding="latin-1")
     assert main([str(src)]) == 0
     assert "No output file specified" in capsys.readouterr().err
@@ -123,9 +123,9 @@ def test_module_entry(tmp_path):
     src.write_text("*=$1000\nrts\n", encoding="ascii")
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path))
     subprocess.run(
-        [sys.executable, "-m", "jennings.acme", "-f", "cbm", "-o", "p.prg", "p.asm"],
+        [sys.executable, "-m", "jennings.acme", "-f", "cbm", "-o", "p.out", "p.asm"],
         cwd=tmp_path,
         check=True,
         env=env,
     )
-    assert (tmp_path / "p.prg").read_bytes() == b"\x00\x10\x60"
+    assert (tmp_path / "p.out").read_bytes() == b"\x00\x10\x60"

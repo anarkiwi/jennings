@@ -1,10 +1,10 @@
 # Run facts
 
 `jennings.coverage.facts` gives the facts a lifter takes about a routine called again and again
-(a music player's play) from each of its start states: every instruction's data accesses, the
+(a periodic driver's play) from each of its start states: every instruction's data accesses, the
 instructions run and the edges between them, each proven by a verified
-[certificate](coverage.md#certificates-and-their-verification) with every load of I/O an
-[input](coverage.md#inputs); and, asked for, the values its self-modified instruction bytes
+[certificate](coverage.md#certificates-and-their-verification) with every load of an input
+range an [input](coverage.md#inputs); and, asked for, the values its self-modified instruction bytes
 hold, the bytes dead at entry, and each access by its place in its instruction with the base
 and index of indexed and indirect ones. The result is plain data: a frozen `Facts` of dicts,
 frozensets and tuples, which a consumer copies field by field into its own type.
@@ -12,7 +12,8 @@ frozensets and tuples, which a consumer copies field by field into its own type.
 ```python
 from jennings.coverage import facts as F
 
-facts = F.certify([state0, state1], play, volatile=((0xD000, 0xE000),), values=True)
+io = ((0xB000, 0xC000),)   # the machine's I/O block
+facts = F.certify([state0, state1], play, volatile=io, inputs=io, values=True)
 facts.accesses             # {(pc, store): frozenset of addresses}, over every state
 facts.states               # per state, in order, its own accesses
 facts.cells                # {addr: tuple of values} of the self-modified bytes, or None
@@ -25,14 +26,14 @@ F.runs(F.song_data(facts, state0))   # [[lo, hi]] of the bytes read, never writt
 
 `certificate(image, pc, volatile=(), taint=None, *, limit, max_cycles, inputs)` certifies
 entry `pc` called with `A = 0` from the flat 64 KiB `image` (`certificate.certify` within
-`limit` calls, the stack page and `volatile` excluded, `inputs` (default `IO`, `$D000-$DFFF`)
-loads of any byte) and verifies it. It gives `(certificate, verdict)`, or raises `Unproven`
+`limit` calls, the stack page and `volatile` excluded, `inputs` (default none, the
+caller's I/O ranges) loads of any byte) and verifies it. It gives `(certificate, verdict)`, or raises `Unproven`
 where there is no cover point within `limit` calls, the certificate fails, or the verdict takes
 an excluded location to hold what flat RAM holds; `Dependent` (an `Unproven`) where an input
 steers more than hardware writes, with each read site's verdict entry in `sites`.
 
 `certify(states, pc, volatile=(), values=False, *, limit=LIMIT, max_cycles=MAX_CYCLES,
-inputs=IO, assumed=ASSUMED, memo_limit=MEMO_LIMIT, workers=None)` proves each distinct state
+inputs=(), assumed=ASSUMED, memo_limit=MEMO_LIMIT, workers=None)` proves each distinct state
 once, on up to `workers` threads ([Parallel states](#parallel-states)), by its
 [closure](#closure) where the whole state repeats within `memo_limit` calls, by its
 [flow](#flow) where that closure is still open past `QUICK` of them, else by
@@ -313,131 +314,4 @@ That observes the same calls as the separate replays, event for event:
 
 `tests/facts_reference.py` keeps the separate replays (`fetches`, the pairs pass of `slots`,
 and the stages over them) as the reference the tests compare `Valued` with.
-
-## Measurements
-
-`tools/facts_compare.py` on the same native core with the module of jennings 0.28.2 (one pass
-over every write per fetch), then with the numpy path that batched calls' fetches, as
-references against the native replays; two runs of 20 inputs at a time side by side on a
-shared 72-CPU host (wall seconds of `certify` with values, native from the first run; every
-input's facts equal in both):
-
-| input | states | 0.28.2 s | numpy s | native s |
-|---|---|---|---|---|
-| GI emomyst `big_fx` variant | 1 | 2013.2 | 707.1 | 258.0 |
-| GI eventlog `test_fuzz[13-smc-shadow_next]` | 1 | 1480.0 | 324.0 | 101.3 |
-| GI commando `test_relocated[all]`, three calls | 1 each | 207, 262, 261 | 194, 213, 213 | 83, 88, 90 |
-| GI Ghouls'n Ghosts, every song | 32 | 73.3 | 62.0 | 25.2 |
-| Cybernoid (Tel) | 2 | 944.3 | 317.9 | 144.8 |
-| Automatas | 1 | 240.8 | 79.9 | 31.7 |
-| Emomyst | 1 | 20.8 | 10.6 | 2.8 |
-| Commando (Hubbard) | 4 | 228.1 | 208.6 | 88.5 |
-| Monty on the Run | 4 | 313.1 | 302.3 | 340.2 |
-| Wizball | 4 | 247.8 | 233.9 | 84.8 |
-| Ghouls'n Ghosts, first four songs | 4 | 12.0 | 11.7 | 2.8 |
-| 41 other HVSC tunes, median | 1-4 | 6.4 | 6.0 | 2.2 |
-
-Maenner, the 58th input, was unverified then: its certificate alone had not finished after more
-than three hours of one CPU, in each of three runs. Its closures tied on size and smallest cell,
-so `widen` reordered them each round and never returned its input. With closures in
-`closure_order` its certificate takes 0.9 s and `certify` with values 2.0 s more (64,159 calls,
-verified); the other 57 inputs' facts, certificates included, are equal to those of 0.28.3,
-each input run in a container of its own on two CPUs.
-
-Monty on the Run was refused, with no cover point within the limit: its time is that search, on
-every side. Its closure now proves it (below).
-
-### Once per class
-
-`certify` with values on 0.28.3 and with the class stages, each input in a container of its own
-on two CPUs of a shared 72-CPU host, wall seconds of the stage functions (`stage_times.py` of
-the performance review; inclusive; `certificate` holds `verify`):
-
-| input | total | `verify` | `scratch` | `slots` | `cell_values` |
-|---|---|---|---|---|---|
-| Holding Her | 1.7 → 1.2 | 0.3 → 0.2 | 0.5 → 0.0 | 0.2 → 0.2 | 0.2 → 0.2 |
-| Automatas | 20.8 → 15.8 | 3.1 → 2.6 | 5.9 → 0.6 | 1.4 → 1.6 | 3.7 → 3.7 |
-| Commando (Hubbard) | 77.0 → 26.6 | 20.7 → 3.4 | 33.9 → 0.2 | 9.5 → 7.7 | 3.4 → 3.4 |
-| GI commando `test_relocated[all]` | 69.5 → 24.9 | 15.9 → 3.2 | 32.2 → 0.2 | 9.2 → 7.4 | 3.3 → 3.3 |
-| GI eventlog `test_fuzz[13-smc-shadow_next]` | 83.8 → 42.7 | 22.9 → 3.5 | 23.5 → 0.0 | 8.1 → 6.7 | 21.4 → 22.1 |
-| GI emomyst `big_fx` variant | 269.0 → 112.2 | 73.2 → 11.0 | 93.3 → 0.1 | 36.1 → 28.6 | 36.7 → 36.9 |
-
-The shared census costs 0.0 to 6.8 s of that. `tools/facts_compare.py` gave facts equal to
-those of 0.28.4 on all 58 inputs (`--against`), and `tools/verify_compare.py` equal verdicts under
-both taints for every one of the 103 certificates they make (the rest refused before verifying).
-
-### Closure first
-
-`certify` with values on 0.28.4 with the class stages (#98), against the same with the closure
-tried first, the whole call timed with its own certificates (`facts_compare.py --whole`), each
-input in a container of its own on two CPUs of a shared 72-CPU host:
-
-| input | states | proven by | before s | after s |
-|---|---|---|---|---|
-| Monty on the Run | 4 | closure ×4 | 342.7, refused | 71.4 |
-| GI emomyst `big_fx` variant | 1 | closure | 113.3 | 57.3 |
-| GI emomyst, without values | 1 | closure | 49.4 | 4.6 |
-| Cybernoid (Tel) | 2 | closure ×2 | 74.2 | 30.2 |
-| GI eventlog `test_fuzz[13-smc-shadow_next]` | 1 | closure | 42.5 | 35.3 |
-| Wizball | 4 | closure ×4 | 34.4 | 14.9 |
-| Automatas | 1 | closure | 16.1 | 5.1 |
-| Commando (Hubbard) | 4 | certificate, closure ×3 | 26.6 | 43.8 |
-| GI commando `test_relocated[all]`, three calls | 1 each | certificate | 25.6, 24.6, 25.5 | 59.9, 31.5, 33.6 |
-| GI Ghouls'n Ghosts, every song | 32 | closure ×32 | 8.0 | 3.4 |
-| all 58 inputs | | | 878.8 | 435.9 |
-
-Every state of 55 of the 58 inputs is proven by its closure; the three GI commando calls and
-Commando's first song stay open at `MEMO_LIMIT` and take the certificate route, paying the memo's
-calls first. Arkanoid is refused as before (its calls jam or run out of cycles). Every field but `certificates`
-and `proven` equals 0.28.4's on the 57 inputs certified before, and each certificate route's
-record is 0.28.4's with `how` added; Monty on the Run, refused before, is now proven.
-
-### Parallel states
-
-`certify` with values, the distinct states one after another (each `_proved` alone, then
-summed) and on threads (`each`), in one process per input on a shared 72-CPU host, wall
-seconds; the facts of all 58 inputs equal those of 0.29.0 (`facts_compare.py --whole
---against`, each input on two CPUs), Arkanoid refused as before in the same time:
-
-| input | distinct states | CPUs | states alone, summed | on threads | largest state |
-|---|---|---|---|---|---|
-| GI Ghouls'n Ghosts, every song | 32 | 2 | 2.6 | 2.4 | 0.5 |
-| GI Ghouls'n Ghosts, every song | 32 | 8 | 2.5 | 0.9 | 0.5 |
-| GI Ghouls'n Ghosts, every song | 32 | 16 | 2.6 | 1.2 | 0.5 |
-| Ghouls'n Ghosts, first four songs | 4 | 2 | 0.4 | 0.3 | 0.3 |
-| Retro Active | 2 | 4 | 1.4 | 0.8 | 0.8 |
-| Wizball | 4 | 8 | 14.1 | 12.4 | 12.7 |
-| Commando (Hubbard) | 4 | 8 | 41.9 | 32.6 | 33.1 |
-| Monty on the Run | 4 | 8 | 69.3 | 61.6 | 62.1 |
-
-On the HVSC tunes one song takes most of the time, and the threads end with it. Ghouls'
-states are small and mostly Python, which holds the interpreter lock: each state takes longer
-on threads than alone, more so on 16 than on 8.
-
-### One pass
-
-Profiled on 0.29.0 (`tools/stage_times.py`, py-spy), the value stages of a closure-proven
-state replayed its calls three times after the memo: the census (for `scratch` and `slots`), the
-fetches and the pairs; on GI emomyst `big_fx` the pairs' replay was 56 % of CPU, the fetches'
-19 % and the census 10 %. `certify` with values on the module of 0.29.0 against the one pass,
-back to back in one process per input on the same native core and the same certificates
-(`facts_compare.py REF --side both`), each input in a container of its own on two CPUs of a
-shared 72-CPU host, wall seconds:
-
-| input | states | closure first: 0.29.0 s | one pass s | certificate route: 0.29.0 s | one pass s |
-|---|---|---|---|---|---|
-| Monty on the Run | 4 | 67.6 | 53.5 | refused | refused |
-| GI emomyst `big_fx` variant | 1 | 59.3 | 47.0 | 75.2 | 56.9 |
-| GI eventlog `test_fuzz[13-smc-shadow_next]` | 1 | 33.4 | 25.0 | 30.4 | 25.4 |
-| Cybernoid (Tel) | 2 | 28.1 | 24.3 | 34.0 | 23.7 |
-| Commando (Hubbard) | 4 | 28.5 | 24.1 | 13.0 | 10.1 |
-| GI commando `test_relocated[all]`, three calls (alone) | 1 each | 18.5, 17.7, 19.0 | 16.0, 14.9, 15.9 | 19.5, 12.3, 11.6 | 15.8, 9.7, 9.2 |
-| Wizball | 4 | 13.4 | 11.1 | 12.0 | 9.5 |
-| Automatas | 1 | 4.9 | 3.6 | 6.2 | 4.1 |
-| all 58 inputs | | 351.3 | 307.8 | 250.6 | 196.4 |
-
-The certificate route is every state taken by its certificate (`--memo-limit 0`); the
-certificate itself is found beforehand and not timed. The facts of all 58 inputs are equal on
-both routes, and to those of 0.29.0 with their own certificates (`--whole --against`). The
-pairs' observer is most of what is left: each data access is still logged and placed per call.
 

@@ -45,7 +45,7 @@ STEERED = """
 init:
     rts
 play:
-    lda $d012
+    lda $b012
     beq +
     inc cell
 +   rts
@@ -109,14 +109,14 @@ init:
 play:
     ldx pos
     lda rec,x
-    sta $d400
+    sta $b400
     lda rec+1,x
-    sta $d401
+    sta $b401
     lda rec+2,x
-    sta $d402
+    sta $b402
     ldy half
     lda ($fb),y
-    sta $d403
+    sta $b403
     inc half
     lda half
     and #1
@@ -136,7 +136,7 @@ half !byte 0
 """
 
 #: The ranges no state is carried in: all of I/O.
-VOLATILE = ((0xD000, 0xE000),)
+VOLATILE = ((0xB000, 0xC000),)
 
 
 def _states(src, songs=(0,)):
@@ -186,7 +186,7 @@ def test_dependent_input_is_unproven():
     """A raster read steering a RAM store is refused, naming the input."""
     (state,), play, _ = _states(STEERED)
     with pytest.raises(F.Dependent, match="depends on input") as got:
-        F.certify([state], play, VOLATILE)
+        F.certify([state], play, VOLATILE, inputs=VOLATILE)
     assert got.value.sites and isinstance(got.value, F.Unproven)
 
 

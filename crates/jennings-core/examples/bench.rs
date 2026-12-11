@@ -5,7 +5,7 @@
 
 use std::time::Instant;
 
-use jennings_core::{run_until, Cpu, FlatMemory, NoHooks, Periodic, Until};
+use jennings_core::{run_until, Cpu, FlatMemory, NoHooks, Periodic, Raster, Until};
 
 fn arg<T: std::str::FromStr>(args: &[String], i: usize, default: T) -> T {
     args.get(i)
@@ -32,8 +32,15 @@ fn main() {
     for (a, &b) in image.iter().enumerate() {
         mem.set_ram(a as u16, b);
     }
-    mem.set_io(true);
-    mem.set_raster(Some((63, 312)));
+    // The I/O block and beam `tools/bench.py` builds its image for.
+    mem.set_io(1 << 0xB);
+    mem.set_raster(Some(Raster {
+        counter: 0xB012,
+        control: 0xB011,
+        high_bit: 7,
+        cycles_per_line: 63,
+        lines: 312,
+    }));
     let mut cpu = Cpu::new();
     cpu.pc = pc;
     let mut hooks = NoHooks;

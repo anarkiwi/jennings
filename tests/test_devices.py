@@ -23,14 +23,14 @@ import gen_timing  # pylint: disable=wrong-import-position
 pytestmark = pytest.mark.skipif(not NATIVE, reason="native core not built")
 
 MAX_CYCLES = 20_000
-IO = [range(0xD000, 0xE000)]
+IO = [range(0xB000, 0xC000)]
 
 #: The latch read, bumped and written back each call, beside a byte counter.
 LATCHED = """
-    lda $d020
+    lda $b020
     and #$0f
     adc #1
-    sta $d020
+    sta $b020
     sta $11
     ldx $10
     inx
@@ -42,18 +42,18 @@ LATE = """
     lda $10
     cmp #$40
     bcc +
-    lda $d020
+    lda $b020
 +   inc $10
     rts
 """
 #: The counter read, a loop as long as its low bits, and read again.
 COUNTED = """
-    lda $d012
+    lda $b012
     and #7
     tax
 -   dex
     bpl -
-    lda $d012
+    lda $b012
     sta $12
     inc $10
     rts
@@ -64,20 +64,20 @@ STALLED = """
 -   lda $2000,x
     dex
     bne -
-    lda $d012
+    lda $b012
     sta $12
     inc $10
     rts
 """
 #: The latch read under I/O and, with $01 switched to RAM, the byte beneath it.
 BANKED = """
-    lda $d020
+    lda $b020
     sta $12
     lda #$34
     sta $01
-    lda $d020
+    lda $b020
     sta $13
-    inc $d020
+    inc $b020
     lda #$37
     sta $01
     inc $10
@@ -86,15 +86,15 @@ BANKED = """
 
 
 def latch():
-    return M.Latch(0xD020)
+    return M.Latch(0xB020)
 
 
 def counter(period=1000):
-    return M.Counter(0xD012, period)
+    return M.Counter(0xB012, period)
 
 
 def stealer():
-    return M.Stealer(0xD011, 1000, 300, 40)
+    return M.Stealer(0xB011, 1000, 300, 40)
 
 
 def orbits(src, devices, period, limit, ram=None):
@@ -128,23 +128,23 @@ def test_a_counter_repeats_where_calls_are_frame_locked():
 
 
 def test_an_input_stays_volatile():
-    assert orbits("lda $d013\nrts", [counter()], 1000, 10)[:2] == ("volatile", 1)
+    assert orbits("lda $b013\nrts", [counter()], 1000, 10)[:2] == ("volatile", 1)
 
 
 def test_a_device_schedules_calls_that_jitter_with_their_returns():
-    got = orbits(COUNTED, [counter(), M.Irq(0xDC04, 1000)], (), 3000)
+    got = orbits(COUNTED, [counter(), M.Irq(0xBC04, 1000)], (), 3000)
     assert got[0] == "closed"
-    read = "lda $dc04\nand #3\nsta $12\n" + COUNTED
-    assert orbits(read, [counter(), M.Irq(0xDC04, 1000)], (), 3000)[0] == "closed"
+    read = "lda $bc04\nand #3\nsta $12\n" + COUNTED
+    assert orbits(read, [counter(), M.Irq(0xBC04, 1000)], (), 3000)[0] == "closed"
     with pytest.raises(ValueError):
-        M.Machine([M.Irq(0xDC04, 1000), M.Irq(0xDC05, 1000)]).native()
+        M.Machine([M.Irq(0xBC04, 1000), M.Irq(0xBC05, 1000)]).native()
     with pytest.raises(ValueError):
         M.Machine([latch()]).native()
 
 
 def test_a_device_gives_the_entry_registers():
     src = "adc #0\nsta $13\nstx $14\nlda $02\nsta $15\n" + COUNTED
-    devices = [counter(), M.Irq(0xDC04, 1000)]
+    devices = [counter(), M.Irq(0xBC04, 1000)]
     assert orbits(src, devices, (), 3000)[0] == "closed"
     ram, mach, seen = image(src)[0], M.Machine(devices), set()
     M.reference_orbit(ram, PLAY, 0, MAX_CYCLES, 3000, mach, IO, seen)
@@ -167,14 +167,14 @@ def test_a_device_writes_memory_as_calls_leave_only_where_it_says_so():
 
     ram = image("lda $02\nsta $15\nrts")[0]
     mpu = machine(ram)
-    mpu.orbit(PLAY, 0, MAX_CYCLES, 5, volatile=IO, machine=M.Machine([M.Irq(0xDC04, 1000)]))
+    mpu.orbit(PLAY, 0, MAX_CYCLES, 5, volatile=IO, machine=M.Machine([M.Irq(0xBC04, 1000)]))
     assert mpu.memory[0x02] == 5 and mpu.memory[0x15] == 4
     with pytest.raises(ValueError):
-        machine(ram).orbit(PLAY, 0, MAX_CYCLES, 3, machine=M.Machine([Unsaid(0xDC04, 1000)]))
+        machine(ram).orbit(PLAY, 0, MAX_CYCLES, 3, machine=M.Machine([Unsaid(0xBC04, 1000)]))
 
 
 def test_entry_registers_from_a_device_refuse_the_runs_without_it():
-    regs = M.Machine([M.Irq(0xDC04, 1000)])
+    regs = M.Machine([M.Irq(0xBC04, 1000)])
     assert regs.hosted() and not M.Machine([latch()], 1000).hosted()
     ram = image(LONG)[0]
     got = by_fallback(LONG, regs, 1 << 17, quick=10)
@@ -194,9 +194,9 @@ def test_an_input_is_volatile_only_in_its_parts_banks():
     ram[0], ram[1] = 0x2F, 0x37
     cnt = counter()
     cnt.parts[0].banks = 0xE0
-    out = "lda #$34\nsta $01\nlda $d013\nlda #$37\nsta $01\ninc $10\nrts"
+    out = "lda #$34\nsta $01\nlda $b013\nlda #$37\nsta $01\ninc $10\nrts"
     assert orbits(out, [cnt], 1000, 600, ram)[:2] == ("closed", 257)
-    assert orbits("lda $d013\nrts", [cnt], 1000, 10, ram)[:2] == ("volatile", 1)
+    assert orbits("lda $b013\nrts", [cnt], 1000, 10, ram)[:2] == ("volatile", 1)
 
 
 def test_stolen_cycles_move_later_reads():
@@ -206,15 +206,15 @@ def test_stolen_cycles_move_later_reads():
 
 def test_a_part_answers_only_in_its_banks():
     ram = bytearray(0x10000)
-    ram[0], ram[1], ram[0xD020] = 0x2F, 0x37, 0x09
-    lat = M.Latch(0xD020)
+    ram[0], ram[1], ram[0xB020] = 0x2F, 0x37, 0x09
+    lat = M.Latch(0xB020)
     lat.parts[0].banks = 0xE0
     got = orbits(BANKED, [lat], 1000, 600, ram)
     assert got[:2] == ("closed", 257)
     mach = M.Machine([lat], 1000)
     mpu = machine(image(BANKED, ram)[0])
     mpu.orbit(PLAY, 0, MAX_CYCLES, 1, volatile=IO, machine=mach)
-    assert (mpu.memory[0x12], mpu.memory[0x13], mpu.memory[0xD020]) == (0xF0, 0x09, 0x0A)
+    assert (mpu.memory[0x12], mpu.memory[0x13], mpu.memory[0xB020]) == (0xF0, 0x09, 0x0A)
 
 
 def test_dummy_accesses_reach_the_device():
@@ -235,37 +235,37 @@ def test_dummy_accesses_reach_the_device():
         def clone(self):
             return self
 
-    mach = M.Machine([Logged(0xD020)], 1000, entry=500)
-    ram = image("inc $d020\nldx #1\nsta $d01f,x\nrts")[0]
+    mach = M.Machine([Logged(0xB020)], 1000, entry=500)
+    ram = image("inc $b020\nldx #1\nsta $b01f,x\nrts")[0]
     machine(ram).run_to_rts_accesses(PLAY, 0, MAX_CYCLES, machine=mach)
     assert log == [
-        ("r", 0xD020, 503, 0),
-        ("w", 0xD020, 0xF0, 504, M.DUMMY),
-        ("w", 0xD020, 0xF1, 505, 0),
-        ("r", 0xD020, 511, M.DUMMY),
-        ("w", 0xD020, 0, 512, 0),
+        ("r", 0xB020, 503, 0),
+        ("w", 0xB020, 0xF0, 504, M.DUMMY),
+        ("w", 0xB020, 0xF1, 505, 0),
+        ("r", 0xB020, 511, M.DUMMY),
+        ("w", 0xB020, 0, 512, 0),
         ("leave", 519),
     ]
 
 
 def test_the_machine_says_what_it_answers():
     mach = M.Machine([counter(), stealer(), latch()], 1000)
-    assert mach.answered() == [(0xD011, 0xD014), (0xD020, 0xD021)]
-    assert mach.inputs() == [(0xD013, 0xD014)] and mach.controls() == [(0xD011, 0xD012)]
+    assert mach.answered() == [(0xB011, 0xB014), (0xB020, 0xB021)]
+    assert mach.inputs() == [(0xB013, 0xB014)] and mach.controls() == [(0xB011, 0xB012)]
     assert mach.volatile(IO) == [
-        range(0xD000, 0xD011),
-        range(0xD014, 0xD020),
-        range(0xD021, 0xE000),
+        range(0xB000, 0xB011),
+        range(0xB014, 0xB020),
+        range(0xB021, 0xC000),
     ]
     assert mach.volatile(IO, inputs=True) == [
-        range(0xD000, 0xD011),
-        range(0xD013, 0xD020),
-        range(0xD021, 0xE000),
+        range(0xB000, 0xB011),
+        range(0xB013, 0xB020),
+        range(0xB021, 0xC000),
     ]
     c = mach.cap(20_000)
     assert c + stealer().steal_bound(c) <= 20_000 < c + 1 + stealer().steal_bound(c + 1)
-    assert mach.writes_controls([PLAY << 17 | 1 << 16 | 0xD011])
-    assert not mach.writes_controls([PLAY << 17 | 0xD011, PLAY << 17 | 1 << 16 | 0xD012])
+    assert mach.writes_controls([PLAY << 17 | 1 << 16 | 0xB011])
+    assert not mach.writes_controls([PLAY << 17 | 0xB011, PLAY << 17 | 1 << 16 | 0xB012])
     assert M.Machine([latch()], 1000).cap(77) == 77
     with pytest.raises(ValueError):
         M.Machine([latch()], 0)
@@ -283,7 +283,7 @@ def test_errors_and_refusals():
 
     ram = image(LATCHED)[0]
     with pytest.raises(KeyError):
-        machine(ram).orbit(PLAY, 0, MAX_CYCLES, 3, machine=M.Machine([Broken(0xD020)], 1000))
+        machine(ram).orbit(PLAY, 0, MAX_CYCLES, 3, machine=M.Machine([Broken(0xB020)], 1000))
     with pytest.raises(ValueError):
         memo.orbit(
             machine(ram), PLAY, 0, MAX_CYCLES, 3, fibre=[0x10], machine=M.Machine([latch()], 9)
@@ -319,7 +319,7 @@ def by_fallback(src, mach, limit, quick=1000):
 
 
 def test_flow_refuses_a_result_that_writes_a_control():
-    by_fallback("lda #1\nsta $d011\n" + LONG, M.Machine([stealer()], 1000), 70_000)
+    by_fallback("lda #1\nsta $b011\n" + LONG, M.Machine([stealer()], 1000), 70_000)
 
 
 def test_flow_closes_by_the_memo_on_the_machine():
@@ -338,31 +338,31 @@ def test_flow_closes_by_the_memo_on_the_machine():
 
 def test_facts_closure_on_the_machine():
     ram = bytes(image(LATCHED)[0])
-    facts = F.certify([ram], PLAY, ((0xD000, 0xE000),), machine=M.Machine([latch()], 1000))
+    facts = F.certify([ram], PLAY, ((0xB000, 0xC000),), machine=M.Machine([latch()], 1000))
     assert facts.proven == {PLAY: "closure"} and facts.certificates[0]["calls"] == 257
-    assert facts.accesses[(PLAY, False)] == {0xD020}
+    assert facts.accesses[(PLAY, False)] == {0xB020}
 
 
 def test_facts_values_on_the_machine_take_the_certificate_where_a_device_is_read():
-    ram = bytes(image("lda $d020\nsta $d400\n" + LONG)[0])
+    ram = bytes(image("lda $b020\nsta $b400\n" + LONG)[0])
     mach = M.Machine([latch()], 1000)
     facts = F.certify(
-        [ram], PLAY, ((0xD000, 0xE000),), True, memo_limit=1 << 17, machine=mach, workers=1
+        [ram], PLAY, ((0xB000, 0xC000),), True, memo_limit=1 << 17, machine=mach, workers=1
     )
     assert facts.proven == {PLAY: "certificate"}
     quiet = bytes(image(LONG)[0])
     facts = F.certify(
-        [quiet], PLAY, ((0xD000, 0xE000),), True, memo_limit=1 << 17, machine=mach, workers=1
+        [quiet], PLAY, ((0xB000, 0xC000),), True, memo_limit=1 << 17, machine=mach, workers=1
     )
     assert facts.proven == {PLAY: "closure"}
 
 
 def test_certificate_on_the_machine_takes_its_addresses_as_inputs_and_its_cap():
-    ram = bytes(image("lda $d020\nsta $d400\n" + LONG)[0])
+    ram = bytes(image("lda $b020\nsta $b400\n" + LONG)[0])
     cert = V.certify(ram, PLAY, 1 << 17, exclude=(V.C.STACK,), machine=M.Machine([latch()], 1000))
     assert cert.max_cycles == V.C.MAX_CYCLES
-    assert [tuple(map(int, r)) for r in cert.reads] == [(PLAY, 0xD020)]
-    writes = bytes(image("lda #0\nsta $d011\n" + LONG)[0])
+    assert [tuple(map(int, r)) for r in cert.reads] == [(PLAY, 0xB020)]
+    writes = bytes(image("lda #0\nsta $b011\n" + LONG)[0])
     with pytest.raises(RuntimeError):
         V.certify(writes, PLAY, 1 << 17, exclude=(V.C.STACK,), machine=M.Machine([stealer()], 1000))
 
@@ -501,9 +501,9 @@ def test_check_flags_a_stale_file(monkeypatch):
 def test_test_devices_keep_their_contracts():
     s = stealer()
     assert (s.ready(310), s.busy(310), s.busy(100), s.ready(100)) == (340, 310, 300, 100)
-    s.write(0xD011, 0, 0, 0)
-    assert s.busy(310) == M.NEVER and s.read(0xD011, 0, 0) == 0
+    s.write(0xB011, 0, 0, 0)
+    assert s.busy(310) == M.NEVER and s.read(0xB011, 0, 0) == 0
     c = counter()
-    c.write(0xD012, 0, 7, 0)
-    assert c.read(0xD012, 10, 0) == 3 and c.read(0xD013, 10, 0) == 0
+    c.write(0xB012, 0, 7, 0)
+    assert c.read(0xB012, 10, 0) == 3 and c.read(0xB013, 10, 0) == 0
     assert np.array_equal(np.frombuffer(c.canon(0, 1007), np.uint8), [0, 0])

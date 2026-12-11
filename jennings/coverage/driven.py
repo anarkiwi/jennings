@@ -22,7 +22,7 @@ _ROUNDS = 64
 Way = namedtuple("Way", "cut driven tuples")
 
 
-def units(comps, exclude=(C.STACK, C.IO)):
+def units(comps, exclude=(C.STACK,)):
     """The sinks of ``comps.deps`` over its persistent locations that are memory outside
     ``exclude``: sets of addresses, ascending, each depending on every other of its set, that
     no other persistent location depends on."""
@@ -275,7 +275,7 @@ def propose(state, pc, limit, comps, **opts):
         jennings.coverage.segments.Refused: no such groups are found.
     """
     kw = {k: opts.get(k, d) for k, d in (("acc", 0), ("max_cycles", C.MAX_CYCLES), ("remap", None))}
-    exclude, learn = opts.get("exclude", (C.STACK, C.IO)), opts.get("learn", C.CHUNK)
+    exclude, learn = opts.get("exclude", (C.STACK,)), opts.get("learn", C.CHUNK)
     cells = [c for c in comps.persistent if c < REG]
     cells = [
         c for c, x in zip(cells, C.excluded(np.array(cells, np.int64), C.spans(exclude))) if not x

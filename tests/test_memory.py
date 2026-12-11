@@ -12,9 +12,9 @@ def test_read_write_and_slice(new_observable):
 def test_write_observer_can_override(new_observable):
     mem = new_observable()
     seen = []
-    mem.subscribe_to_write([0xD400], lambda a, v: seen.append((a, v)))
-    mem[0xD400] = 0x7F
-    assert seen == [(0xD400, 0x7F)] and mem[0xD400] == 0x7F
+    mem.subscribe_to_write([0xB400], lambda a, v: seen.append((a, v)))
+    mem[0xB400] = 0x7F
+    assert seen == [(0xB400, 0x7F)] and mem[0xB400] == 0x7F
     mem.subscribe_to_write([0x50], lambda a, v: 0xAA)
     mem[0x50] = 0x01
     assert mem[0x50] == 0xAA
@@ -22,8 +22,8 @@ def test_write_observer_can_override(new_observable):
 
 def test_read_observer(new_observable):
     mem = new_observable()
-    mem.subscribe_to_read([0xD012], lambda a: 0x33)
-    assert mem[0xD012] == 0x33
+    mem.subscribe_to_read([0xB012], lambda a: 0x33)
+    assert mem[0xB012] == 0x33
 
 
 def test_write_helper_and_delegation(new_observable):

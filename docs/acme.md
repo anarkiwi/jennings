@@ -9,9 +9,9 @@ list as `acme`, byte for byte. It needs no subprocess and no ACME install.
 ```python
 from jennings.acme import Acme, assemble, read_symbol_list
 
-data, symbols = assemble(open("tune.asm").read())   # output file bytes, {name: value}
+data, symbols = assemble(open("prog.asm").read())   # output file bytes, {name: value}
 
-acme = Acme([("tune.asm", text)], outname="tune.sid").run()
+acme = Acme([("prog.asm", text)], outname="prog.bin").run()
 acme.output()        # file bytes in the selected format
 acme.image()         # (start address, bytes) without a format header
 acme.symbol_list()   # the -l / --symbollist text

@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 import test_components as T
+from helpers import IO
 from jennings.coverage import certificate as V
 from jennings.coverage.elf import load_elf
 from jennings.coverage import components as C
@@ -190,30 +191,30 @@ def test_a_feed_location_depending_on_state_outside_the_feed_set_is_not_autonomo
 
 
 IO_STATE = """
-    ldx $d400
+    ldx $b400
     lda tab,x
     sta $0400
     inx
     txa
     and #3
-    sta $d400
+    sta $b400
     rts
 tab !byte 1, 2, 3, 4
 """
 
 
 def test_excluded_state_that_taints_an_address_is_reported_as_assumed():
-    ram, _, cert = certified(IO_STATE)
+    ram, _, cert = certified(IO_STATE, exclude=(C.STACK, IO))
     assert (
-        cert.feed == () and cert.calls == 1 and cert.exclude == ((0x100, 0x200), (0xD000, 0xE000))
+        cert.feed == () and cert.calls == 1 and cert.exclude == ((0x100, 0x200), (0xB000, 0xC000))
     )
     got = V.verify(ram, cert)
-    assert got.ok and got.assumed == (0xD400,)
+    assert got.ok and got.assumed == (0xB400,)
     closed = V.closure(ram, cert, 1000)
     assert not closed.ok and closed.end == "closed" and closed.calls == 5
     assert [len(v) for v in closed.accesses.values()] == [3], "the table bytes the claim missed"
     ram, _, cert = certified(IO_STATE, exclude=[(0x100, 0x200)])
-    assert cert.feed == (0xD400,) and cert.calls == 4
+    assert cert.feed == (0xB400,) and cert.calls == 4
     assert V.verify(ram, cert) == V.Verdict(True, calls=4)
     assert V.closure(ram, cert, 1000).ok
     with pytest.raises(ValueError, match="step 1"):
@@ -443,7 +444,7 @@ def test_a_register_read_in_one_run_and_written_in_another_is_state(reg, reads_f
         pc=PLAY,
         acc=0,
         max_cycles=C.MAX_CYCLES,
-        exclude=V._spans((C.STACK, C.IO)),
+        exclude=V._spans((C.STACK, IO)),
         remap=None,
         feed=(s["lo"], s["hi"]),
         preperiod=0,
@@ -459,8 +460,8 @@ def test_a_register_read_in_one_run_and_written_in_another_is_state(reg, reads_f
 
 
 LATE_IO = """
-    inc $d400
-    lda $d400
+    inc $b400
+    lda $b400
     cmp #20
     bne +
     lda #1
@@ -487,7 +488,7 @@ def test_a_conflict_relearning_does_not_explain_raises_at_the_limit(monkeypatch)
     learned, learn = [], C.learn
     monkeypatch.setattr(C, "learn", lambda *a, **k: learned.append(a[2]) or learn(*a, **k))
     with pytest.raises(RuntimeError, match="conflicts no persistent cell explains"):
-        V.certify(ram, PLAY, 1000, learn=16)
+        V.certify(ram, PLAY, 1000, learn=16, exclude=(C.STACK, IO))
     assert learned == [16, 128, 1000]
 
 
@@ -523,12 +524,12 @@ def test_closure_through_the_memo_is_the_brute_force_closure(name, monkeypatch):
                 assert V.closure(ram, c, limit) == got, (c.period, limit)
 
 
-SIDPLAYER = Path(__file__).parent / "fixtures" / "sidplayer" / "sidplayer.prg.elf"
+SEQUENCER = Path(__file__).parent / "fixtures" / "sequencer" / "sequencer.bin.elf"
 
 
 @pytest.mark.parametrize("song", [0, 1])
 def test_a_play_routine_closes_alike_through_the_memo_and_by_brute_force(song, monkeypatch):
-    mem, syms = load_elf(SIDPLAYER)
+    mem, syms = load_elf(SEQUENCER)
     m = C.machine(bytes(mem.tolist()))
     assert m.trajectory(syms["init"], song, C.MAX_CYCLES, 1, [0], None)[0] == "sp"
     cert = V.certify(m, syms["play"], 100_000)

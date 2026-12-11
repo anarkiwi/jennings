@@ -32,7 +32,7 @@ play:
     lda song,x
     sta tmp
     lda tmp
-    sta $d400
+    sta $b400
     inc swa
     lda swa
     cmp #7
@@ -41,7 +41,7 @@ play:
     sta swa
 +   ldx swa
     lda wave,x
-    sta $d401
+    sta $b401
     inc swb
     lda swb
     cmp #11
@@ -50,7 +50,7 @@ play:
     sta swb
 +   ldx swb
     lda wave,x
-    sta $d402
+    sta $b402
     rts
 song !byte 1, 2, 3, 4, 5
 wave !byte 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11
@@ -152,8 +152,8 @@ def test_a_flow_whose_slots_do_not_join_gives_no_values(monkeypatch):
 
 def test_a_play_that_loads_an_input_or_does_not_return_has_no_flow(monkeypatch):
     monkeypatch.setattr(F, "QUICK", 64)
-    ram, syms = _player(SWEEPS.replace("    inc count\n", "    inc count\n    lda $d012\n"))
-    assert F.flowed(ram, syms["play"]) is None
+    ram, syms = _player(SWEEPS.replace("    inc count\n", "    inc count\n    lda $b012\n"))
+    assert F.flowed(ram, syms["play"], inputs=((H.IO.start, H.IO.stop),)) is None
     ram, syms = _player(SWEEPS.replace("    rts\nsong", "-   jmp -\nsong"))
     assert F.flowed(ram, syms["play"], max_cycles=5000) is None
 
@@ -370,7 +370,7 @@ def test_a_unit_deciding_whether_another_units_site_runs_is_joined_with_it(learn
         load = next(q for (q, st), at in got.accesses.items() if not st and at & real)
         assert got.accesses[(load, False)] == real
     state, kw = C.machine(ram), {"acc": 0, "max_cycles": 100000}
-    comps = memo._learned(state, play, learn, [range(0xD000, 0xE000)], kw, {})[0]
+    comps = memo._learned(state, play, learn, [range(0xB000, 0xC000)], kw, {})[0]
     units = kept.units(comps)[1]
     assert [sorted(u.cells) for u in units] == [[syms["u"], syms["w"]]]
 
@@ -378,7 +378,7 @@ def test_a_unit_deciding_whether_another_units_site_runs_is_joined_with_it(learn
 def test_whether_a_site_runs_is_decided_with_the_calls_ending_at_the_exit():
     ram, syms = _player(GATED.replace("+   rts\nk !byte", "+   jsr done\ndone rts\nk !byte"))
     state, kw = C.machine(ram), {"acc": 0, "max_cycles": 100000}
-    comps = memo._learned(state, syms["play"], 32, [range(0xD000, 0xE000)], kw, {})[0]
+    comps = memo._learned(state, syms["play"], 32, [range(0xB000, 0xC000)], kw, {})[0]
     assert comps.exits == (syms["done"],) and (syms["done"], syms["done"]) in comps.edges
     gated = kept.gates(comps)
     load = next(q for (q, kind), v in comps.sites.items() if kind == C.LOAD and syms["u"] in v)

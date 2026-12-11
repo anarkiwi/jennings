@@ -8,10 +8,9 @@ from jennings.acme import canonical
 from jennings.assembler import Assembler
 from jennings.devices.mpu6502 import MPU
 from jennings.disassembler import Disassembler
-from jennings.image import FORMATS, Image, parse_address, read_labels
+from jennings.image import Image, parse_address, read_labels
 from jennings.isa import is_read, is_rmw, is_store, length, s8
 from jennings.memory import NATIVE, NativeMemory
-from jennings.symbols import SETS, symbols
 from jennings.utils.addressing import AddressParser
 
 __all__ = ["main"]
@@ -24,18 +23,6 @@ _JSR, _JMP = 0x20, 0x4C
 _IDENT = re.compile(r"(?![AaXxYy]\Z)[A-Za-z_]\w*\Z")
 _DATA_ROW, _TEXT_ROW = 8, 32
 _PRINTABLE = "".join(chr(b) if 0x20 <= b < 0x7F else "." for b in range(256))
-_PETSCII = "".join(
-    (
-        chr(b + 0x20)
-        if 0x41 <= b <= 0x5A
-        else chr(b - 0x20) if 0x61 <= b <= 0x7A else chr(b - 0x80) if 0xC1 <= b <= 0xDA else c
-    )
-    for b, c in enumerate(_PRINTABLE[:0x60] + "." * 0xA0)
-)
-_SCREEN = "".join(
-    _PETSCII[(s + 0x40, s, s + 0x80, 0)[s >> 5]] if s < 0x60 else "." for s in range(128)
-)
-_CHARSETS = {"ascii": _PRINTABLE, "petscii": _PETSCII, "screen": _SCREEN * 2}
 
 
 class CliError(Exception):
@@ -100,10 +87,10 @@ def _ranges(args, img, labels, count):
 def _load(args):
     img = Image()
     try:
-        img.load(args.image, args.format, None if args.base is None else parse_address(args.base))
+        img.load(args.image, None if args.base is None else parse_address(args.base))
         for spec in args.overlay:
-            img.load(spec, "auto")
-        sources = [img.labels] + [symbols(s) for s in args.symbols]
+            img.load(spec)
+        sources = []
         for path in args.labels:
             with open(path, encoding="latin-1") as f:
                 sources.append(read_labels(f.read()))
@@ -231,10 +218,7 @@ def _follow(img, args, ranges, labels, names):
         from jennings.coverage.listing import Listing  # pylint: disable=import-outside-toplevel
     except ImportError as e:
         raise CliError("--follow needs numpy: pip install jennings[coverage] (%s)" % e)
-    entries = [_num(e, labels) for e in args.entry] or [
-        img.labels[k] for k in ("INIT", "PLAY") if k in img.labels
-    ]
-    entries = entries or [lo for lo, _, _ in ranges]
+    entries = [_num(e, labels) for e in args.entry] or [lo for lo, _, _ in ranges]
     bounded = [(lo, hi - 1) for lo, hi, n in ranges if n is None and hi > lo]
     inside = [(lo, hi - 1) for lo, hi in img.merged()]
     names = dict(names)
@@ -305,7 +289,7 @@ def cmd_dis(img, args, labels, names):
 
 
 def cmd_hex(img, args, labels, names):
-    chars = _CHARSETS[args.charset]
+    chars = _PRINTABLE
     w = args.width
     for i, (lo, hi, n) in enumerate(_ranges(args, img, labels, args.count)):
         if i:
@@ -366,9 +350,8 @@ def cmd_asm(args):
     for name, a in found.items():
         print("%s = $%04X" % (name, a))
     if args.output:
-        head = org.to_bytes(2, "little") if args.output.lower().endswith(".prg") else b""
         with open(args.output, "wb") as f:
-            f.write(head + code)
+            f.write(code)
 
 
 def _call(mpu, pc, regs, budget, dis):
@@ -400,8 +383,7 @@ def cmd_run(img, args, labels, names):
 
     calls = []
     if args.init is not None:
-        song = (img.sid["startSong"] - 1) & 0xFF if img.sid else 0
-        a = _num(args.init, labels) & 0xFF if args.init else song
+        a = _num(args.init, labels) & 0xFF if args.init else 0
         calls.append(("INIT", _num("INIT", labels), (a, 0, 0)))
     for spec in args.call:
         addr, *regs = spec.split(":")
@@ -459,13 +441,8 @@ def cmd_run(img, args, labels, names):
 
 
 def cmd_info(img, args, labels, names):
-    print("format  %s" % img.format)
     for lo, hi in img.spans:
         print("span    %04X:%04X  (%d bytes)" % (lo, hi, hi - lo))
-    if img.sid:
-        for k, v in img.sid.items():
-            if k != "data":
-                print("%-8s%s" % (k, "$%04X" % v if k in ("load", "init", "play") else v))
     if any(lo <= 0xFFFA and hi >= 0x10000 for lo, hi in img.spans):
         for name, at in (("NMI", 0xFFFA), ("RESET", 0xFFFC), ("IRQ", 0xFFFE)):
             print("%-8s$%04X" % (name, img.mem[at] | img.mem[at + 1] << 8))
@@ -503,8 +480,6 @@ _COMMANDS = {
             _RANGES,
             _arg("-n", "--count", type=int, default=256, help="bytes for a bare LO"),
             _arg("-w", "--width", type=int, default=16),
-            _arg("--petscii", dest="charset", action="store_const", const="petscii"),
-            _arg("--screen", dest="charset", action="store_const", const="screen"),
         ],
     ),
     "find": (
@@ -531,7 +506,7 @@ _COMMANDS = {
         "call routines to their RTS and report registers and changed memory",
         [
             _arg("--call", action="append", default=[], metavar="ADDR[:A[:X[:Y]]]"),
-            _arg("--init", nargs="?", const="", metavar="SUBTUNE", help="call INIT"),
+            _arg("--init", nargs="?", const="", metavar="A", help="call INIT with A (default 0)"),
             _arg("--play", type=int, default=0, metavar="N", help="call PLAY N times"),
             _arg("--max-cycles", type=int, default=1_000_000, help="per call"),
             _arg("--engine", choices=("native", "python"), default=_ENGINE),
@@ -539,30 +514,28 @@ _COMMANDS = {
             _arg("--dump", action="append", default=[], metavar="RANGE"),
         ],
     ),
-    "info": (cmd_info, "image format, spans, SID header and vectors", []),
+    "info": (cmd_info, "image spans and vectors", []),
 }
 
 
 def _parser():
     image = argparse.ArgumentParser(add_help=False)
-    image.add_argument("image", metavar="IMAGE", help="PATH[@ADDR]: .prg, .sid or raw")
-    image.add_argument("--format", choices=FORMATS, default="auto")
-    image.add_argument("--base", metavar="ADDR", help="load address of a raw IMAGE")
+    image.add_argument("image", metavar="IMAGE", help="PATH[@ADDR]: raw bytes loaded at ADDR")
+    image.add_argument("--base", metavar="ADDR", help="load address of IMAGE without @ADDR")
     image.add_argument("--overlay", action="append", default=[], metavar="PATH[@ADDR]")
     image.add_argument("--labels", action="append", default=[], metavar="FILE")
     image.add_argument("-D", dest="define", action="append", default=[], metavar="NAME=ADDR")
-    image.add_argument("--symbols", action="append", default=[], choices=sorted(SETS))
     ap = argparse.ArgumentParser(prog="jennings", description=__doc__.split("\n", maxsplit=1)[0])
     sub = ap.add_subparsers(dest="command", required=True)
     for name, (fn, text, spec) in _COMMANDS.items():
         p = sub.add_parser(name, parents=[image], help=text, description=text)
         for flags, kw in spec:
             p.add_argument(*flags, **kw)
-        p.set_defaults(fn=fn, charset="ascii", resolve=False)
+        p.set_defaults(fn=fn, resolve=False)
     p = sub.add_parser("asm", help="assemble statements (full sources: jennings-acme)")
-    p.add_argument("source", help='e.g. "LDA #$01; STA $D020"')
+    p.add_argument("source", help='e.g. "LDA #$01; STA $0300"')
     p.add_argument("--org", default="0")
-    p.add_argument("-o", "--output", help="OUT.prg (with load address) or raw")
+    p.add_argument("-o", "--output", help="write the raw bytes to OUT")
     p.set_defaults(fn=None)
     return ap
 

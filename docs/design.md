@@ -12,7 +12,7 @@ jennings is a py65-compatible façade over the deity-informant execution engine.
   (`0-3` = A/X/Y/SP; `8-14` = C/Z/I/D/B/V/N); `p` packs/unpacks those flags.
 - **`jennings.memory.ObservableMemory`** — original reimplementation of py65's
   observer memory. The MPU points the engine's memory (`vm.mem`) directly at the
-  caller's object, so read/write observers (e.g. SID `$D400` traps) fire on
+  caller's object, so read/write observers (e.g. traps on a device's registers) fire on
   engine accesses. `vm.volatile` is forced off, so reads are plain RAM.
 - **`jennings.disassembler` / `jennings.assembler`** — original reimplementations
   that consume the MPU `disassemble` table. Because that table is populated from

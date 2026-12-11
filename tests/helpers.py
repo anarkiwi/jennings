@@ -7,6 +7,9 @@ from jennings.acme import assemble
 from jennings.assembler import Assembler
 from jennings.devices.mpu6502 import MPU
 
+#: The test programs' I/O block: their device registers and inputs live here.
+IO = range(0xB000, 0xC000)
+
 
 def flags(p):
     """The C, Z, I, D, V, N bits of status ``p``."""
@@ -57,7 +60,7 @@ def step_observed(mem, state, pc):
     :class:`Observed` VM: ``(mpu, vm)``."""
     mpu = MPU(memory=bytearray(mem), pc=pc)
     vm = Observed(b"")
-    for attr in ("mem", "reg", "uniq", "cycles", "volatile", "vicirq", "ciaicr", "wlog"):
+    for attr in ("mem", "reg", "uniq", "cycles", "volatile", "wlog"):
         if hasattr(mpu._vm, attr):
             setattr(vm, attr, getattr(mpu._vm, attr))
     if hasattr(vm, "volatile"):
@@ -165,3 +168,23 @@ COUNTERS = """
 c3 !byte 0
 c5 !byte 4
 """
+
+
+def play_songs(mem, syms, songs=(0, 1), frames=300, mpu_class=None):
+    """Each of ``songs`` run on a fresh ``mpu_class`` over ``mem``: ``syms["init"]`` with the
+    song in A, then ``frames`` calls of ``syms["play"]``. ``(mpus, union of their coverage)``."""
+    from jennings.coverage import (  # pylint: disable=import-outside-toplevel
+        CoverageMap,
+        CoverageMPU,
+        call,
+    )
+
+    mpus, cov = [], CoverageMap()
+    for song in songs:
+        mpu = (mpu_class or CoverageMPU)(memory=mem.tolist())
+        call(mpu, syms["init"], a=song)
+        for _ in range(frames):
+            call(mpu, syms["play"])
+        mpus.append(mpu)
+        cov |= mpu.cov
+    return mpus, cov

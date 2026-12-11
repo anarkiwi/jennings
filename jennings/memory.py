@@ -1,8 +1,8 @@
 """Observable memory: a 64 KiB store with per-address read/write callbacks.
 
 py65-compatible ``ObservableMemory``: wrap a subject (list/bytearray/MPU memory)
-and register callbacks fired on access to specific addresses, e.g. to trap SID
-register writes or synthesise VIC/CIA reads. ``NativeMemory`` is the native
+and register callbacks fired on access to specific addresses, e.g. to trap
+writes to a device's registers or synthesise its reads. ``NativeMemory`` is the native
 core's banked equivalent; an ``MPU`` over one runs the native core.
 """
 

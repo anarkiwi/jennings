@@ -1,5 +1,5 @@
 """Run facts of a repeatedly called entry from each start state, proven by the whole state's
-repeat or by a verified certificate with every load of I/O an input: accesses, edges,
+repeat or by a verified certificate with every load of an input range an input: accesses, edges,
 self-modified cell values, scratch bytes and access slots (docs/facts.md).
 """
 
@@ -34,15 +34,13 @@ MEMO_LIMIT = 1 << 22
 QUICK = memo.QUICK
 #: The cycles one call may take.
 MAX_CYCLES = 10_000_000
-#: The I/O range as jennings takes ranges, every load of it an input.
-IO = ((C.IO.start, C.IO.stop),)
 #: How :func:`certify` has ``verify`` taint the calls: each class's first call, restored, the
 #: classes checked against the replay.
 TAINT = "classes"
 #: What a certified fact rests on, beside the check itself.
 ASSUMED = (
     "the native 6502 core is the machine and its flow tables name every input of each output",
-    "every load of I/O is an input whose value steers only hardware writes",
+    "every load of an input range is an input whose value steers only hardware writes",
     "no excluded location (the stack page, the volatile ranges) carries state",
     "the host calls the entry with A = 0 only",
 )
@@ -130,7 +128,7 @@ def certificate(
     *,
     limit=LIMIT,
     max_cycles=MAX_CYCLES,
-    inputs=IO,
+    inputs=(),
     calls=None,
     machine=None,
     segments=True,
@@ -188,7 +186,7 @@ class Closed:
 
 # pylint: disable-next=too-many-arguments
 def closure(
-    image, pc, volatile=(), *, limit=MEMO_LIMIT, max_cycles=MAX_CYCLES, inputs=IO, machine=None
+    image, pc, volatile=(), *, limit=MEMO_LIMIT, max_cycles=MAX_CYCLES, inputs=(), machine=None
 ):
     """:class:`Closed` of entry `pc` called again and again with ``A = 0`` from the flat `image`
     by :func:`jennings.memo.orbit` over :func:`jennings.memo.state_cells`, `volatile` and
@@ -231,7 +229,7 @@ class Flowed:
 
 # pylint: disable-next=too-many-arguments,too-many-locals
 def flowed(
-    image, pc, volatile=(), *, learn=None, max_cycles=MAX_CYCLES, inputs=IO, far=0, beyond=0
+    image, pc, volatile=(), *, learn=None, max_cycles=MAX_CYCLES, inputs=(), far=0, beyond=0
 ):
     """:class:`Flowed` of entry `pc` called with ``A = 0`` from the flat `image` by
     :func:`jennings.memo.flow`'s fed or kept route over `learn` calls (None: :data:`QUICK`),
@@ -295,7 +293,7 @@ def certify(
     *,
     limit=LIMIT,
     max_cycles=MAX_CYCLES,
-    inputs=IO,
+    inputs=(),
     assumed=ASSUMED,
     memo_limit=MEMO_LIMIT,
     workers=None,
@@ -621,7 +619,7 @@ class Passes:
     calls (:func:`_closed`), each run when first asked."""
 
     # pylint: disable-next=too-many-arguments
-    def __init__(self, image, pc, cert, facts, *, limit=LIMIT, max_cycles=MAX_CYCLES, inputs=IO):
+    def __init__(self, image, pc, cert, facts, *, limit=LIMIT, max_cycles=MAX_CYCLES, inputs=()):
         _, stored, code = footprint(facts, image)
         self.image, self.pc, self.cert, self.mask = image, pc, cert, code & stored
         self.run = {"limit": limit, "max_cycles": max_cycles, "inputs": inputs}
@@ -760,7 +758,7 @@ def slot_values(
     *,
     limit=LIMIT,
     max_cycles=MAX_CYCLES,
-    inputs=IO,
+    inputs=(),
     calls=None,
     passes=None,
 ):
@@ -911,7 +909,7 @@ FETCH_TABLES = (LENGTH.astype(np.uint8).tobytes(), ADDRESSING.astype(np.uint8).t
 
 # pylint: disable-next=too-many-arguments
 def cell_values(
-    image, pc, cert, facts, *, limit=LIMIT, max_cycles=MAX_CYCLES, inputs=IO, passes=None
+    image, pc, cert, facts, *, limit=LIMIT, max_cycles=MAX_CYCLES, inputs=(), passes=None
 ):
     """``(values, how, unproven)`` of the cells of `facts` in `image`, its run instructions'
     bytes its stores may write: ``{addr: sorted values}`` held when fetched, start value

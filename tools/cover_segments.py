@@ -26,7 +26,7 @@ def _names(locs, most=8):
 
 def _found(state, args):
     """``(cuts, found)`` for ``state``: the cuts given, or those proposed (None if none)."""
-    volatile = C.spans(args.volatile or (C.IO,))
+    volatile = C.spans(args.volatile or ())
     if args.cut is not None:
         cuts = tuple(sorted(args.cut))
         found = S.examine(state, args.pc, args.calls, cuts, lead=args.lead, volatile=volatile)
@@ -82,7 +82,7 @@ def main(argv=None):
         type=lambda v: tuple(int(x, 16) for x in v.split(":")),
         action="append",
         metavar="LO:HI",
-        help="hex, default I/O",
+        help="hex, a volatile range (repeatable)",
     )
     args = ap.parse_args(argv)
     return 0 if all([report(path, args) for path in args.states]) else 1

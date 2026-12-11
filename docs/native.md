@@ -85,10 +85,14 @@ and a core its memory, so an owner subscribing its own bound methods is freed wi
   `numpy.frombuffer(mem, numpy.uint8)`), zero-copy.
 - `set_page(n, image)` maps 4 KiB page `n` to a read-only 4096-byte image;
   `set_page(n)` maps it back to RAM. Writes always reach RAM (ROM under RAM).
-- `mem.io` marks `$D000-$DFFF` as the banked-in I/O page; `raster_model(ntsc)` makes
-  `$D011`/`$D012` follow the beam (`cycles // cycles_per_line % lines`, PAL 63×312, NTSC
-  65×263) at the cycle count of the instruction's start while `io` is set, as
-  `vagrant_moses.cpu.flat_mpu` does; `raster_model(None)` disables it.
+- `mem.io = (lo, hi)` maps a 4 KiB-aligned address range as I/O (reads and writes there go
+  to the subscriptions, the raster model answers there); `mem.io = None` unmaps it. There is
+  no default range.
+- `raster_model(counter, control, high_bit, cycles_per_line, lines)` makes `counter` read
+  the beam line `cycles // cycles_per_line % lines` (low byte) and bit `high_bit` of `control`
+  its bit 8, the rest of `control` its RAM, at the cycle count of the instruction's start
+  while their block is mapped I/O; `raster_model()` disables it and `mem.raster` gives the
+  model or None. Every value is the caller's: the machine's beam registers and geometry.
 - Python is called only for a subscribed or observed address.
 
 ## Drivers
@@ -206,10 +210,8 @@ result. The feed set is the tainted cells' components and their ancestors, found
 traversal from all of them rather than one search per cell.
 `python tools/graph_bench.py STATES.pkl` learns a state's components as `memo.flow` does and
 finds the closures and the feed set both natively and by networkx's condensation with one
-search per tainted cell (as before the native graph), checking that they are equal. On Crank
-Crank Revolution's (816 persistent cells, 54,261 edges, 811 tainted) the native way took
-0.059 s against 4.70 s, on two CPUs of an otherwise busy host; on Hallax 2 Niobia test and
-Xonox end (66 and 51 persistent cells) both take under 4 ms.
+search per tainted cell (as before the native graph), checking that they are equal;
+`--exclude LO:HI` (hex, repeatable) names the ranges, such as I/O, left out of the state.
 
 The core's `cut_calls(pc, acc, max_cycles, calls, cuts, remap=None, lead=0, free=None,
 values=None)` runs
@@ -240,21 +242,20 @@ current instruction (with no further callbacks) and is raised from the driver or
 
 ## Adopting NativeMemory
 
-`vagrant_moses.cpu.flat_mpu`: build a `NativeMemory(ram)`, `set_page` the BASIC, KERNAL
-and CHARGEN images per `banking($01)` and set `mem.io`, re-banking from one write
-subscription on `$00`/`$01` (and a read subscription for `port_read`), and replace the
-raster subscription with `mem.raster_model(ntsc)`. `run_to_rts` becomes
-`mpu.run_to_rts(...)` when `mpu.native`.
+A machine emulator over `NativeMemory(ram)` `set_page`s its ROM images per its banking and
+sets `mem.io` to its I/O range, re-banking from a write subscription on its banking
+register, and replaces a beam subscription with `mem.raster_model(...)` given its own
+registers and geometry. `run_to_rts` becomes `mpu.run_to_rts(...)` when `mpu.native`.
 
-`pysidtracker.emu`: drop the `mpu._vm` swap in `observe_data_access` for
-`mem.observe_data_access(on_read, on_write, reads=..., writes=...)`; `SidWriteLog` can
-observe only the SID writes and read `mem.last_load` instead of observing every load.
-Its VM hook also reports `PHA`/`PLA`/`PHP`/`PLP` page-1 accesses (they are P-Code
+An observer of data accesses drops an `mpu._vm` swap for
+`mem.observe_data_access(on_read, on_write, reads=..., writes=...)`, observing only the
+addresses it needs and reading `mem.last_load` instead of observing every load.
+A VM hook also reports `PHA`/`PLA`/`PHP`/`PLP` page-1 accesses (they are P-Code
 `LOAD`/`STORE`); the native observer, per the hook's documented contract, does not.
 The native core's bus sees data accesses only. The Python engine also makes the NMOS dummy
 accesses (the throw-away reads of indexed accesses, a read-modify-write's dummy write, the byte
 after a one-byte opcode) unless `mpu.bus_dummies = False`; set it when the memory is a machine
 that places them on its own cycles (vagrant-moses does) or to observe data accesses as the
 native observer does.
-`wire_mpu`'s SID subscriptions carry over unchanged. `run_to_rts_until` becomes
+Read and write subscriptions carry over unchanged. `run_to_rts_until` becomes
 `mpu.run_to_rts_until(...)`.

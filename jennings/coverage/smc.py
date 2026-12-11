@@ -37,7 +37,8 @@ _MN = tuple(OPCODES[op][0] for op in range(256))
 _MODE = tuple(OPCODES[op][1] for op in range(256))
 _LEN = tuple(MODE_LEN[m] for m in _MODE)
 _PUSH = {"PHA": 1, "PHP": 1, "PLA": -1, "PLP": -1}
-VECTORS = (0xFFFE, 0xFFFA, 0x0314, 0x0316, 0x0318)
+#: The 6502's own IRQ/BRK and NMI vectors; RAM vectors an OS jumps through are the caller's.
+VECTORS = (0xFFFE, 0xFFFA)
 
 
 class Writer(NamedTuple):

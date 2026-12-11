@@ -1231,11 +1231,11 @@ mod tests {
     const POS: u16 = 0x2000;
     const TMP: u16 = 0x00FB;
 
-    /// `ldx #2 / loop: inc POS,x / lda POS,x / sta $D400,x / stx TMP / dex / bpl loop / rts`.
+    /// `ldx #2 / loop: inc POS,x / lda POS,x / sta $B400,x / stx TMP / dex / bpl loop / rts`.
     fn voices() -> Box<[u8; 0x10000]> {
         let mut ram = Box::new([0u8; 0x10000]);
         let code = [
-            0xA2, 0x02, 0xFE, 0x00, 0x20, 0xBD, 0x00, 0x20, 0x9D, 0x00, 0xD4, 0x86, 0xFB, 0xCA,
+            0xA2, 0x02, 0xFE, 0x00, 0x20, 0xBD, 0x00, 0x20, 0x9D, 0x00, 0xB4, 0x86, 0xFB, 0xCA,
             0x10, 0xF2, 0x60,
         ];
         ram[PLAY as usize..][..code.len()].copy_from_slice(&code);
@@ -1344,7 +1344,7 @@ mod tests {
                 })
             );
             assert_eq!(fed(s, TMP as u32), None, "written, never read");
-            assert_eq!(fed(s, 0xD402 - n as u32), None);
+            assert_eq!(fed(s, 0xB402 - n as u32), None);
             assert_eq!(fed(s, LOOP as u32).unwrap().value, Some(0xFE));
         }
         assert_eq!(fed(&cut.segments[3], 0x01FE).unwrap().value, Some(0x01));
@@ -1376,7 +1376,7 @@ mod tests {
         assert_eq!(left(first, POS as u32), None);
         for (n, s) in cut.segments[1..].iter().enumerate() {
             stored(s, POS as u32 + 2 - n as u32, None);
-            stored(s, 0xD402 - n as u32, None);
+            stored(s, 0xB402 - n as u32, None);
             stored(s, TMP as u32, Some(2 - n as u8));
             stored(s, x, Some((1 - n as i8) as u8));
             assert_eq!(left(s, BASE), None);
@@ -1498,13 +1498,13 @@ mod tests {
         let mut remap = Remap::default();
         remap.insert(0x1005, &table);
         let mut dry = vec![crate::AS_IS; 0x10000];
-        dry[0xD401] = ZERO;
+        dry[0xB401] = ZERO;
         remap.insert(0x1008, &dry);
         let (cut, _) = with(&mut ram, &[LOOP], (0, 3, 1000), (&[], &[]), Some(&remap));
         assert_eq!(fed(&cut.segments[1], 0x3000).unwrap().value, Some(7));
-        assert_eq!(left(&cut.segments[1], 0xD402).unwrap().value, Some(7));
-        assert_eq!(left(&cut.segments[2], 0xD401), None);
-        assert!(cut.accesses.contains(&access_key(0x1008, true, 0xD401)));
+        assert_eq!(left(&cut.segments[1], 0xB402).unwrap().value, Some(7));
+        assert_eq!(left(&cut.segments[2], 0xB401), None);
+        assert!(cut.accesses.contains(&access_key(0x1008, true, 0xB401)));
         assert!(cut.accesses.contains(&access_key(0x1005, false, POS + 2)));
     }
 

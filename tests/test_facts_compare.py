@@ -21,7 +21,13 @@ pytestmark = pytest.mark.skipif(not NATIVE, reason="native core not built")
 def _saved(tmp_path, src, name):
     """An input file of `src`'s start state certified with values."""
     (state,), play, _ = _states(src)
-    doc = {"states": [state], "pc": play, "volatile": VOLATILE, "values": True, "kwargs": {}}
+    doc = {
+        "states": [state],
+        "pc": play,
+        "volatile": VOLATILE,
+        "values": True,
+        "kwargs": {"inputs": VOLATILE},
+    }
     path = tmp_path / f"{name}.pkl"
     path.write_bytes(pickle.dumps(doc))
     return path

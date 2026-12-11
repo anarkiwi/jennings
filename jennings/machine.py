@@ -202,7 +202,7 @@ class _Device:
 
 class Latch(_Device):
     """A test device: one register at ``addr`` reading ``$F0`` with its last written low
-    nibble, as a VIC colour register does."""
+    nibble, as a 4-bit colour register does."""
 
     def __init__(self, addr, value=0):
         self.addr, self.value = addr, value & 0x0F

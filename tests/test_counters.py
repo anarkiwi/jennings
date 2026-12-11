@@ -42,7 +42,7 @@ STEPPED = """
     inc twice
     inc twice
     lda up
-    sta $d400
+    sta $b400
     rts
 up    !byte 0
 down  !byte 0
@@ -87,7 +87,7 @@ USED = """
 +   inc i
     ldx i
     lda tab,x
-    sta $d400
+    sta $b400
     lda gate
     and #1
     beq +
@@ -152,12 +152,12 @@ def test_a_progression_is_of_equal_steps():
 SLOW = """
     inc slow
     lda slow
-    sta $d400
+    sta $b400
     inc slower
     bne +
     inc slowest
 +   lda slowest
-    sta $d401
+    sta $b401
     ldx pos
     lda tab,x
     inx
@@ -187,8 +187,8 @@ def test_state_nothing_follows_is_set_apart_and_the_orbit_is_the_plain_one():
     assert s["slower"] in C.learn(ram, PLAY, 64).feed, "a branch follows it"
     cells = [s[n] for n in ("slow", "slower", "slowest", "pos")]
     ram_state = {
-        "keep": [range(0xD000), range(0xE000, 0x10000)],
-        "volatile": [range(0xD000, 0xE000)],
+        "keep": [range(0xB000), range(0xC000, 0x10000)],
+        "volatile": [range(0xB000, 0xC000)],
     }
     for state in ({"cells": cells}, ram_state):
         for limit in (50_000, 250_000):
@@ -218,7 +218,7 @@ def test_the_tool_takes_the_fibre_it_is_not_given(tmp_path, capsys):
     ram, _ = T.image(SLOW)
     path = tmp_path / "slow.bin"
     path.write_bytes(bytes(ram))
-    args = [str(path), "--pc", "0x1000", "--limit", "250000", "--volatile", "0xd000:0xe000"]
+    args = [str(path), "--pc", "0x1000", "--limit", "250000", "--volatile", "0xb000:0xc000"]
     assert memo_orbit.main(args + ["--fibre", "auto", "--brute"]) == 0
     rows = capsys.readouterr().out.splitlines()
     auto = next(r for r in rows if "fibre auto" in r)

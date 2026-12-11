@@ -1,4 +1,4 @@
-//! A flat 64 KiB memory: RAM, per-4 KiB read-only overlays, an I/O page,
+//! A flat 64 KiB memory: RAM, per-4 KiB read-only overlays, I/O blocks,
 //! address watch sets and a raster model, with a hook trait for watch hits.
 
 use std::cell::Cell;
@@ -95,25 +95,34 @@ pub trait Hooks {
     /// A data STORE of a store-observed address with the instruction's value.
     fn observe_store(&mut self, _mem: &FlatMemory, _addr: u16, _v: u8) {}
 
-    /// A non-fetch read of the I/O page while it is mapped.
+    /// A non-fetch read of an I/O block while it is mapped.
     fn io_read(&mut self, mem: &FlatMemory, addr: u16) -> u8 {
         mem.ram(addr)
     }
 
-    /// A write to the I/O page while it is mapped.
+    /// A write to an I/O block while it is mapped.
     fn io_write(&mut self, mem: &FlatMemory, addr: u16, v: u8) {
         mem.set_ram(addr, v)
     }
 }
 
-/// [`Hooks`] that do nothing: watches are inert, the I/O page is RAM.
+/// [`Hooks`] that do nothing: watches are inert, I/O blocks are RAM.
 pub struct NoHooks;
 
 impl Hooks for NoHooks {}
 
-pub const IO_PAGE: u16 = 0xD;
-pub const VIC_CONTROL_1: u16 = 0xD011;
-pub const VIC_RASTER: u16 = 0xD012;
+/// A beam counter read from the cycle count: `line = cycles / cycles_per_line % lines`.
+///
+/// `counter` reads the line's low byte; bit `high_bit` of `control` reads the line's bit 8,
+/// the rest of `control` its RAM. Both answer only while their 4 KiB block is mapped I/O.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Raster {
+    pub counter: u16,
+    pub control: u16,
+    pub high_bit: u8,
+    pub cycles_per_line: u32,
+    pub lines: u32,
+}
 
 const R_SUB: u8 = 1;
 const R_OBS: u8 = 2;
@@ -272,7 +281,7 @@ struct Hot {
 /// 64 KiB RAM plus a page table of sixteen 4 KiB pages.
 ///
 /// Reads of an overlaid page come from its image, writes always reach RAM
-/// (ROM under RAM, as on a C64). Mutation goes through `&self`, so a hook may
+/// (ROM over RAM). Mutation goes through `&self`, so a hook may
 /// rebank, poke or (un)watch from inside an access.
 pub struct FlatMemory {
     ram: Ram,
@@ -286,9 +295,10 @@ pub struct FlatMemory {
     robs: Bits,
     wobs: Bits,
     overlay: Cell<u16>,
-    io: Cell<bool>,
-    raster: Cell<Option<(u32, u32)>>,
-    /// For `raster = (cpl, lines)`: dividers by `cpl * lines` (a frame) and `cpl`.
+    /// Bit `b` set: 4 KiB block `b` is mapped I/O.
+    io: Cell<u16>,
+    raster: Cell<Option<Raster>>,
+    /// For the raster: dividers by `cycles_per_line * lines` (a frame) and `cycles_per_line`.
     beam_div: Cell<(Recip, Recip)>,
     hot: Hot,
     stack_obs: Cell<bool>,
@@ -318,7 +328,7 @@ impl FlatMemory {
             robs: Bits::new(),
             wobs: Bits::new(),
             overlay: Cell::new(0),
-            io: Cell::new(false),
+            io: Cell::new(0),
             raster: Cell::new(None),
             beam_div: Cell::new((Recip::new(1), Recip::new(1))),
             hot: Hot::default(),
@@ -380,27 +390,39 @@ impl FlatMemory {
         self.overlay.get() >> (page & 15) & 1 != 0
     }
 
-    /// Map the I/O page (`$D000-$DFFF`): reads/writes route to the hooks, raster is live.
-    pub fn set_io(&self, on: bool) {
-        self.io.set(on);
-        self.refresh_block(IO_PAGE as u8);
+    /// Map the 4 KiB blocks whose bits are set in `blocks` as I/O: reads/writes there route
+    /// to the hooks and the raster answers there.
+    pub fn set_io(&self, blocks: u16) {
+        let changed = self.io.replace(blocks) ^ blocks;
+        for b in 0..16u8 {
+            if changed >> b & 1 != 0 {
+                self.refresh_block(b);
+            }
+        }
     }
 
-    pub fn io(&self) -> bool {
+    /// The 4 KiB blocks mapped as I/O, one bit each.
+    pub fn io(&self) -> u16 {
         self.io.get()
     }
 
-    /// `$D011`/`$D012` follow the beam at the cycle count as `(cycles_per_line, lines)`.
-    pub fn set_raster(&self, model: Option<(u32, u32)>) {
-        if let Some((cpl, lines)) = model {
-            let frame = Recip::new(cpl as u64 * lines as u64);
-            self.beam_div.set((frame, Recip::new(cpl as u64)));
+    /// Follow the beam at the cycle count with `model`; None disables. Panics on a zero
+    /// `cycles_per_line` or `lines`, or a `high_bit` past 7.
+    pub fn set_raster(&self, model: Option<Raster>) {
+        if let Some(m) = model {
+            assert!(m.cycles_per_line > 0 && m.lines > 0 && m.high_bit < 8);
+            let frame = Recip::new(m.cycles_per_line as u64 * m.lines as u64);
+            self.beam_div
+                .set((frame, Recip::new(m.cycles_per_line as u64)));
         }
-        self.raster.set(model);
-        self.refresh((VIC_RASTER >> 8) as usize);
+        let old = self.raster.replace(model);
+        for m in [old, model].into_iter().flatten() {
+            self.refresh((m.counter >> 8) as usize);
+            self.refresh((m.control >> 8) as usize);
+        }
     }
 
-    pub fn raster(&self) -> Option<(u32, u32)> {
+    pub fn raster(&self) -> Option<Raster> {
         self.raster.get()
     }
 
@@ -468,7 +490,7 @@ impl FlatMemory {
 
     fn refresh(&self, p: usize) {
         let block = (p >> 4) as u16;
-        let io = self.io.get() && block == IO_PAGE;
+        let io = self.io.get() >> block & 1 != 0;
         let mut r = 0;
         if self.rsub.page_any(p) {
             r |= R_SUB;
@@ -476,7 +498,8 @@ impl FlatMemory {
         if self.robs.page_any(p) {
             r |= R_OBS;
         }
-        if io && self.raster.get().is_some() && p == (VIC_RASTER >> 8) as usize {
+        let beam = |m: Raster| p == (m.counter >> 8) as usize || p == (m.control >> 8) as usize;
+        if io && self.raster.get().is_some_and(beam) {
             r |= R_RASTER;
         }
         if io || self.overlay.get() >> block & 1 != 0 {
@@ -511,7 +534,7 @@ impl FlatMemory {
     fn mapped<H: Hooks>(&self, h: &mut H, addr: u16) -> u8 {
         if self.overlay.get() >> (addr >> 12) & 1 != 0 {
             self.shadow[addr as usize].get()
-        } else if self.io.get() && addr >> 12 == IO_PAGE {
+        } else if self.io.get() >> (addr >> 12) & 1 != 0 {
             h.io_read(self, addr)
         } else {
             self.ram(addr)
@@ -519,13 +542,16 @@ impl FlatMemory {
     }
 
     fn beam(&self, addr: u16) -> Option<u8> {
-        self.raster.get()?;
+        let m = self.raster.get()?;
         let (frame, cpl) = self.beam_div.get();
         let line = cpl.divrem(frame.divrem(self.hot.now.get()).1).0 as u32;
-        match addr {
-            VIC_RASTER => Some(line as u8),
-            VIC_CONTROL_1 => Some(self.ram(VIC_CONTROL_1) & 0x7F | ((line >> 8) as u8 & 1) << 7),
-            _ => None,
+        if addr == m.counter {
+            Some(line as u8)
+        } else if addr == m.control {
+            let bit = 1u8 << m.high_bit;
+            Some(self.ram(addr) & !bit | ((line >> 8) as u8 & 1) << m.high_bit)
+        } else {
+            None
         }
     }
 

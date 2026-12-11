@@ -29,7 +29,6 @@ __all__ = [
     "Closure",
     "CARRIED",
     "REGISTERS",
-    "VOICE3",
     "TAINTS",
     "state_digest",
     "remap_digest",
@@ -57,8 +56,6 @@ _DRIVEN = 16 * C.CHUNK
 _LOAD, _STORE = C.ACCESSES.index("load"), C.ACCESSES.index("store")
 _SITE = {0: "address", 1: "address", 2: "control"}
 _WHAT = {0: "the address of the load", 1: "the address of the store", 2: "where control goes"}
-#: The SID's voice 3 readback and its mirrors, as ``inputs`` takes them.
-VOICE3 = I.VOICE3
 
 
 def _nested(value, kind):
@@ -404,7 +401,7 @@ def by_segments(
     max_cycles=C.MAX_CYCLES,
     remap=None,
     remap_id=None,
-    exclude=(C.STACK, C.IO),
+    exclude=(C.STACK,),
     learn=C.CHUNK,
     afford=None,
     inputs=(),
@@ -471,9 +468,7 @@ def by_driven(state, pc, limit, *, comps=None, **kw):
         jennings.coverage.segments.Refused: no driven groups are found within ``limit`` calls.
     """
     remap, learn = kw.get("remap"), kw.get("learn", C.CHUNK)
-    remap_id, spans = _remap_id(remap, kw.get("remap_id")), _spans(
-        kw.get("exclude", (C.STACK, C.IO))
-    )
+    remap_id, spans = _remap_id(remap, kw.get("remap_id")), _spans(kw.get("exclude", (C.STACK,)))
     run = {"acc": kw.get("acc", 0), "max_cycles": kw.get("max_cycles", C.MAX_CYCLES)}
     if comps is None:
         ranges = tuple(range(lo, hi) for lo, hi in spans)
@@ -495,7 +490,7 @@ def certify(
     max_cycles=C.MAX_CYCLES,
     remap=None,
     remap_id=None,
-    exclude=(C.STACK, C.IO),
+    exclude=(C.STACK,),
     learn=C.CHUNK,
     driven=False,
     inputs=(),
@@ -518,7 +513,7 @@ def certify(
         learn: the calls the components are first learned over (``cover``'s ``first``).
         driven: whether to look for driven groups too (each costs runs made again).
         inputs: ``(lo, hi)`` address ranges (as ``exclude``) whose every load returns any
-            byte: never a feed, and listed apart as ``reads`` (:data:`VOICE3`, say).
+            byte: never a feed, and listed apart as ``reads``.
         machine: a :class:`~jennings.machine.Machine`, whose answered addresses are then
             inputs and whose cap is the cycle limit (``docs/devices.md``).
         segments: False to raise :class:`Segmenting` where segments would be searched.

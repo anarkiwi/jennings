@@ -21,7 +21,7 @@ pytestmark = pytest.mark.skipif(not NATIVE, reason="native core not built")
 PLAY = 0x1000
 MAX_CYCLES = 100_000
 #: The state :mod:`memo_orbit` takes: all RAM but the I/O area, which is volatile.
-RAM = {"keep": [range(0xD000), range(0xE000, 0x10000)], "volatile": [range(0xD000, 0xE000)]}
+RAM = {"keep": [range(0xB000), range(0xC000, 0x10000)], "volatile": [range(0xB000, 0xC000)]}
 
 
 def machine(ram):
@@ -110,7 +110,7 @@ tick
 emit
     tay
     lda freq,y
-    sta $d400,x
+    sta $b400,x
     rts
 count  !byte 0, 0, 0
 period !byte 6, 10, 12
@@ -123,7 +123,7 @@ freq   !byte 10, 20, 30, 40
 
 def test_voices_sharing_code_realign_long_after_each_repeats():
     ram, _ = image(VOICES)
-    (end, states, _, _), stats = agree(ram, 300_000, volatile=[range(0xD000, 0xE000)])
+    (end, states, _, _), stats = agree(ram, 300_000, volatile=[range(0xB000, 0xC000)])
     # Voices repeat every 28, 44 and 52 calls and the frame counter every 256.
     assert (end, states) == ("closed", 256256 + 1)
     assert stats["loop"]["entries"] < stats["call"]["entries"]
@@ -132,10 +132,10 @@ def test_voices_sharing_code_realign_long_after_each_repeats():
 
 
 def test_volatile_state_is_not_state_but_ends_at_its_load():
-    ram, _ = image(VOICES.replace("sta $d400,x", "sta $d400,x\n    lda $d41b"))
-    (end, states, acc, _), _ = agree(ram, 1000, volatile=[range(0xD000, 0xE000)])
+    ram, _ = image(VOICES.replace("sta $b400,x", "sta $b400,x\n    lda $b41b"))
+    (end, states, acc, _), _ = agree(ram, 1000, volatile=[range(0xB000, 0xC000)])
     assert (end, states) == ("volatile", 1)
-    assert any(k & 0x1FFFF == 0xD41B for k in acc)
+    assert any(k & 0x1FFFF == 0xB41B for k in acc)
 
 
 SELF_MODIFIED = """
@@ -376,7 +376,7 @@ def test_memory_with_a_watch_is_refused():
 def test_a_slow_counter_set_apart_leaves_a_tape_of_the_voices_period():
     ram, s = image(VOICES)
     frame = [s["frame"]]
-    fibres = [frame, frame + [s["note"]], [s["count"]], [0x5000], [s["frame"], 0x5000, 0xD400]]
+    fibres = [frame, frame + [s["note"]], [s["count"]], [0x5000], [s["frame"], 0x5000, 0xB400]]
     (end, states, _, _), stats = apart(ram, 300_000, fibres, ["sub", "split"], **RAM)
     assert (end, states) == ("closed", 256256 + 1)
     for grain in ("sub", "split"):
@@ -388,7 +388,7 @@ def test_a_slow_counter_set_apart_leaves_a_tape_of_the_voices_period():
         assert tape["hits"] * 8 < stats[(0x5000,), grain]["hits"], grain
         # A cell never written is no fibre, so the state closes before any base repeats.
         assert stats[(0x5000,), grain]["tape_from"] == 0, grain
-        assert stats[(s["frame"], 0x5000, 0xD400), grain]["tape_calls"] > 240_000, grain
+        assert stats[(s["frame"], 0x5000, 0xB400), grain]["tape_calls"] > 240_000, grain
     # A voice's count set apart leaves a base that takes the frame counter to repeat.
     assert stats[(s["count"],), "split"]["tape_calls"] == 0
 
@@ -510,12 +510,12 @@ out   !fill 9, 0
         assert stats[(s["slow"],), "sub"]["tape_known"] > 0, kw
 
 
-SIDPLAYER = Path(__file__).parent / "fixtures" / "sidplayer" / "sidplayer.prg.elf"
+SEQUENCER = Path(__file__).parent / "fixtures" / "sequencer" / "sequencer.bin.elf"
 
 
 @pytest.mark.parametrize("song", [0, 1])
 def test_a_play_routine_closes_alike_whatever_is_set_apart(song):
-    mem, syms = load_elf(SIDPLAYER)
+    mem, syms = load_elf(SEQUENCER)
     mpu = machine(mem.tolist())
     assert mpu.trajectory(syms["init"], song, 10 * MAX_CYCLES, 1, [0], None)[0] == "sp"
     ram = bytes(mpu.memory)
@@ -535,7 +535,7 @@ def test_the_tool_checks_each_fibre_against_the_orbit_without_one(tmp_path, caps
     ram, s = image(VOICES)
     path = tmp_path / "voices.bin"
     path.write_bytes(ram)
-    args = ["--pc", "0x1000", "--volatile", "0xd000:0xe000", "--limit", "9000", "--brute"]
+    args = ["--pc", "0x1000", "--volatile", "0xb000:0xc000", "--limit", "9000", "--brute"]
     args += ["--fibre", f"{s['frame']:#x}", "--fibre", f"{s['count']:#x},0x5000", str(path)]
     assert memo_orbit.main(args) == 0
     rows = [line.split() for line in capsys.readouterr().out.splitlines()[1:-1]]

@@ -1477,17 +1477,17 @@ mod tests {
     }
 
     fn latch() -> Box<Exported> {
-        export(Latch(0), &[part(0xD020, 0xD021, 1)], 1)
+        export(Latch(0), &[part(0xB020, 0xB021, 1)], 1)
     }
 
     fn counter(period: u64) -> Box<Exported> {
-        let mut p = part(0xD012, 0xD014, 2);
-        p.inputs = vec![(0xD013, 0xD014)];
+        let mut p = part(0xB012, 0xB014, 2);
+        p.inputs = vec![(0xB013, 0xB014)];
         export(Counter { period, origin: 0 }, &[p], 8)
     }
 
     fn stealer(frame: u64, start: u64, width: u64) -> Box<Exported> {
-        let mut p = part(0xD011, 0xD012, 3);
+        let mut p = part(0xB011, 0xB012, 3);
         p.steals = true;
         let s = Stealer {
             frame,
@@ -1499,7 +1499,7 @@ mod tests {
     }
 
     fn irq(frame: u64) -> Box<Exported> {
-        let mut p = part(0xDC04, 0xDC05, 2);
+        let mut p = part(0xBC04, 0xBC05, 2);
         p.schedules = true;
         export(Irq { frame, origin: 0 }, &[p], 8)
     }
@@ -1572,9 +1572,9 @@ mod tests {
         want.0
     }
 
-    /// LDA $D020 ; AND #$0F ; ADC #1 ; STA $D020 ; STA $11 ; LDX $10 ; INX ; STX $10 ; RTS.
+    /// LDA $B020 ; AND #$0F ; ADC #1 ; STA $B020 ; STA $11 ; LDX $10 ; INX ; STX $10 ; RTS.
     const LATCHED: &[u8] = &[
-        0xAD, 0x20, 0xD0, 0x29, 0x0F, 0x69, 0x01, 0x8D, 0x20, 0xD0, 0x85, 0x11, 0xA6, 0x10, 0xE8,
+        0xAD, 0x20, 0xB0, 0x29, 0x0F, 0x69, 0x01, 0x8D, 0x20, 0xB0, 0x85, 0x11, 0xA6, 0x10, 0xE8,
         0x86, 0x10, 0x60,
     ];
 
@@ -1585,9 +1585,9 @@ mod tests {
         assert_eq!((o.end, o.states), (End::Closed, 257));
     }
 
-    /// LDA $10 ; CMP #$40 ; BCC +3 ; LDA $D020 ; INC $10 ; RTS: the latch is read from call 64.
+    /// LDA $10 ; CMP #$40 ; BCC +3 ; LDA $B020 ; INC $10 ; RTS: the latch is read from call 64.
     const LATE: &[u8] = &[
-        0xA5, 0x10, 0xC9, 0x40, 0x90, 0x03, 0xAD, 0x20, 0xD0, 0xE6, 0x10, 0x60,
+        0xA5, 0x10, 0xC9, 0x40, 0x90, 0x03, 0xAD, 0x20, 0xB0, 0xE6, 0x10, 0x60,
     ];
 
     #[test]
@@ -1597,9 +1597,9 @@ mod tests {
         assert_eq!((o.end, o.states), (End::Closed, 65 + 256));
     }
 
-    /// LDA $D012 ; AND #7 ; TAX ; loop: DEX ; BPL loop ; LDA $D012 ; STA $12 ; INC $10 ; RTS.
+    /// LDA $B012 ; AND #7 ; TAX ; loop: DEX ; BPL loop ; LDA $B012 ; STA $12 ; INC $10 ; RTS.
     const COUNTED: &[u8] = &[
-        0xAD, 0x12, 0xD0, 0x29, 0x07, 0xAA, 0xCA, 0x10, 0xFD, 0xAD, 0x12, 0xD0, 0x85, 0x12, 0xE6,
+        0xAD, 0x12, 0xB0, 0x29, 0x07, 0xAA, 0xCA, 0x10, 0xFD, 0xAD, 0x12, 0xB0, 0x85, 0x12, 0xE6,
         0x10, 0x60,
     ];
 
@@ -1641,7 +1641,7 @@ mod tests {
         assert_eq!(m.regs, Some([0, 8, 0, 0x20]));
         let ptrs = [q.device(), q.device()];
         assert!(unsafe { Machine::new(&ptrs, &[], 0) }.is_err());
-        let mut p = part(0xD020, 0xD021, 1);
+        let mut p = part(0xB020, 0xB021, 1);
         p.schedules = true;
         let bad = export(Latch(0), &[p], 1);
         assert!(unsafe { Machine::new(&[bad.device()], &[1000], 0) }.is_err());
@@ -1649,15 +1649,15 @@ mod tests {
         assert!(unsafe { Machine::new(&[lat.device()], &[], 0) }.is_err());
     }
 
-    /// LDA #$34 ; STA $01 ; LDA $D013 ; LDA #$37 ; STA $01 ; INC $10 ; RTS.
+    /// LDA #$34 ; STA $01 ; LDA $B013 ; LDA #$37 ; STA $01 ; INC $10 ; RTS.
     const SWITCHED: &[u8] = &[
-        0xA9, 0x34, 0x85, 0x01, 0xAD, 0x13, 0xD0, 0xA9, 0x37, 0x85, 0x01, 0xE6, 0x10, 0x60,
+        0xA9, 0x34, 0x85, 0x01, 0xAD, 0x13, 0xB0, 0xA9, 0x37, 0x85, 0x01, 0xE6, 0x10, 0x60,
     ];
 
     #[test]
     fn an_input_is_volatile_only_in_its_parts_banks() {
-        let mut p = part(0xD012, 0xD014, 2);
-        p.inputs = vec![(0xD013, 0xD014)];
+        let mut p = part(0xB012, 0xB014, 2);
+        p.inputs = vec![(0xB013, 0xB014)];
         p.banks = 0xE0;
         let c = export(
             Counter {
@@ -1673,7 +1673,7 @@ mod tests {
         assert_eq!((o.end, o.states), (End::Closed, 257));
         let o = agree(
             &[
-                0xA9, 0x2F, 0x85, 0x00, 0xA9, 0x37, 0x85, 0x01, 0xAD, 0x13, 0xD0, 0x60,
+                0xA9, 0x2F, 0x85, 0x00, 0xA9, 0x37, 0x85, 0x01, 0xAD, 0x13, 0xB0, 0x60,
             ],
             &|| machine(&[&c], &[1000]),
             10,
@@ -1684,14 +1684,14 @@ mod tests {
     #[test]
     fn an_input_ends_the_orbit_as_volatile() {
         let c = counter(1000);
-        let code = [0xAD, 0x13, 0xD0, 0x60];
+        let code = [0xAD, 0x13, 0xB0, 0x60];
         let o = agree(&code, &|| machine(&[&c], &[1000]), 100);
         assert_eq!((o.end, o.states), (End::Volatile, 1));
     }
 
-    /// LDX $10 ; loop: LDA $2000,X ; DEX ; BNE loop ; LDA $D012 ; STA $12 ; INC $10 ; RTS.
+    /// LDX $10 ; loop: LDA $2000,X ; DEX ; BNE loop ; LDA $B012 ; STA $12 ; INC $10 ; RTS.
     const STALLED: &[u8] = &[
-        0xA6, 0x10, 0xBD, 0x00, 0x20, 0xCA, 0xD0, 0xFA, 0xAD, 0x12, 0xD0, 0x85, 0x12, 0xE6, 0x10,
+        0xA6, 0x10, 0xBD, 0x00, 0x20, 0xCA, 0xD0, 0xFA, 0xAD, 0x12, 0xB0, 0x85, 0x12, 0xE6, 0x10,
         0x60,
     ];
 
@@ -1707,7 +1707,7 @@ mod tests {
     fn step(code: &[u8], devs: &[&Exported], x: u8, y: u8) -> (u32, Cpu) {
         let (mut ram, mut cpu, mut m) = (image(code), Cpu::new(), machine(devs, &[1000]));
         ram[0x20] = 0xF0;
-        ram[0x21] = 0xD0;
+        ram[0x21] = 0xB0;
         (cpu.pc, cpu.x, cpu.y) = (PLAY, x, y);
         let mut bus = DevBus::new(&mut *ram, &mut m);
         bus.entry(0);
@@ -1716,7 +1716,7 @@ mod tests {
 
     fn logged(code: &[u8], x: u8, y: u8) -> Vec<Seen> {
         let log = Log::default();
-        let dev = export(log.clone(), &[part(0xD000, 0xD100, 0)], 0);
+        let dev = export(log.clone(), &[part(0xB000, 0xB100, 0)], 0);
         step(code, &[&dev], x, y);
         let got = log.0.lock().unwrap().clone();
         got
@@ -1725,35 +1725,35 @@ mod tests {
     #[test]
     fn accesses_fall_on_their_bus_cycles_with_the_dummies() {
         assert_eq!(
-            logged(&[0xAD, 0x12, 0xD0], 0, 0),
-            [(0xD012, 0, 3, false, 0)]
+            logged(&[0xAD, 0x12, 0xB0], 0, 0),
+            [(0xB012, 0, 3, false, 0)]
         );
-        let lda_x = logged(&[0xBD, 0xF0, 0xD0], 0x20, 0);
+        let lda_x = logged(&[0xBD, 0xF0, 0xB0], 0x20, 0);
         assert_eq!(
             lda_x,
             [
-                (0xD010, 0, 3, false, DUMMY),
-                (0xD110 & 0xD0FF, 0, 0, false, 0)
+                (0xB010, 0, 3, false, DUMMY),
+                (0xB110 & 0xB0FF, 0, 0, false, 0)
             ][..1]
         );
         assert_eq!(
-            logged(&[0xBD, 0x10, 0xD0], 0x01, 0),
-            [(0xD011, 0, 3, false, 0)]
+            logged(&[0xBD, 0x10, 0xB0], 0x01, 0),
+            [(0xB011, 0, 3, false, 0)]
         );
-        let sta_x = logged(&[0x9D, 0x10, 0xD0], 0x01, 0);
+        let sta_x = logged(&[0x9D, 0x10, 0xB0], 0x01, 0);
         assert_eq!(
             sta_x,
-            [(0xD011, 0, 3, false, DUMMY), (0xD011, 0, 4, true, 0)]
+            [(0xB011, 0, 3, false, DUMMY), (0xB011, 0, 4, true, 0)]
         );
-        let inc = logged(&[0xEE, 0x19, 0xD0], 0, 0);
+        let inc = logged(&[0xEE, 0x19, 0xB0], 0, 0);
         let rmw = [
-            (0xD019, 0, 3, false, 0),
-            (0xD019, 0x40, 4, true, DUMMY),
-            (0xD019, 0x41, 5, true, 0),
+            (0xB019, 0, 3, false, 0),
+            (0xB019, 0x40, 4, true, DUMMY),
+            (0xB019, 0x41, 5, true, 0),
         ];
         assert_eq!(inc, rmw);
         let lda_iy = logged(&[0xB1, 0x20], 0, 0x20);
-        assert_eq!(lda_iy, [(0xD010, 0, 4, false, DUMMY)]);
+        assert_eq!(lda_iy, [(0xB010, 0, 4, false, DUMMY)]);
         let lda_zx = logged(&[0xB5, 0x20], 0x01, 0);
         assert!(lda_zx.is_empty());
     }
@@ -1788,11 +1788,11 @@ mod tests {
         let ptrs = [a.device(), b.device()];
         assert!(unsafe { Machine::new(&ptrs, &[1], 0) }.is_err());
         assert!(unsafe { Machine::new(&ptrs[..1], &[0], 0) }.is_err());
-        let mut p = part(0xD000, 0xD001, 1);
-        p.inputs = vec![(0xD001, 0xD002)];
+        let mut p = part(0xB000, 0xB001, 1);
+        p.inputs = vec![(0xB001, 0xB002)];
         let stray = export(Latch(0), &[p], 1);
         assert!(unsafe { Layout::of(&[stray.device()]) }.is_err());
-        let mut bad = export(Latch(0), &[part(0xD000, 0xD001, 1)], 1);
+        let mut bad = export(Latch(0), &[part(0xB000, 0xB001, 1)], 1);
         bad.device.abi = 2;
         assert!(unsafe { Layout::of(&[bad.device()]) }.is_err());
     }
@@ -1800,16 +1800,16 @@ mod tests {
     #[test]
     fn deps_make_parts_relevant_together() {
         let ps = [
-            part(0xD000, 0xD001, 1),
+            part(0xB000, 0xB001, 1),
             PartSpec {
                 deps: 1,
-                ..part(0xD001, 0xD002, 1)
+                ..part(0xB001, 0xB002, 1)
             },
         ];
         let dev = export(Latch(3), &ps, 1);
         let mut m = machine(&[&dev], &[100]);
         assert!(m.relevant().is_empty());
-        m.read(0xD001, 0, 0);
+        m.read(0xB001, 0, 0);
         assert_eq!(m.relevant(), [(0, 0), (0, 1)]);
         assert!(m.take_grew() && !m.take_grew());
         let mut st = Vec::new();

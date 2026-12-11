@@ -1,5 +1,4 @@
 import runpy
-import struct
 import sys
 from pathlib import Path
 
@@ -9,11 +8,13 @@ from jennings import cli
 from jennings.acme import Acme
 from jennings.assembler import Assembler
 from jennings.devices.mpu6502 import MPU
-from jennings.image import Image, read_labels, sid_header
+from jennings.image import Image, read_labels
 from jennings.memory import NATIVE
-from jennings.symbols import symbols
 
-PRG = Path(__file__).parent / "fixtures" / "sidplayer" / "sidplayer.prg"
+BIN = Path(__file__).parent / "fixtures" / "sequencer" / "sequencer.bin"
+PRG = "%s@1000" % BIN
+#: The sequencer loaded with its two entries named.
+SEQ = (PRG, "-D", "INIT=1000", "-D", "PLAY=1003")
 ENGINES = ["python", "native"] if NATIVE else ["python"]
 
 
@@ -34,44 +35,15 @@ def assemble(org, src):
     return Assembler(MPU()).assemble_program(src, org)[0]
 
 
-def psid(payload, load, init, play, version=2, start=1):
-    head = struct.pack(
-        ">4sHHHHHHHI32s32s32s",
-        b"PSID",
-        version,
-        0x7C if version > 1 else 0x76,
-        load,
-        init,
-        play,
-        3,
-        start,
-        0,
-        b"Tune",
-        b"Someone",
-        b"2026 Nobody",
-    )
-    if version > 1:
-        head += struct.pack(">HBBBB", 0x14, 0, 0, 0, 0)
-    return head + payload
-
-
-@pytest.fixture
-def sid(tmp_path):
-    prg = PRG.read_bytes()
-    path = tmp_path / "tune.sid"
-    path.write_bytes(psid(prg, 0, 0x1000, 0x1003))
-    return path
-
-
 @pytest.fixture
 def drive(tmp_path):
     img = bytearray(0x800)
     for org, src in (
-        (0x500, "wait: LDA $1C00; AND #$10; BEQ wait; RTS"),
+        (0x500, "wait: LDA $7C00; AND #$10; BEQ wait; RTS"),
         (
             0x544,
-            "JSR $0500; LDA #$08; ORA $1C00; STA $1C00; INC $1C00; JSR $C100;"
-            "BIT $1800; BMI out; JMP $F969; out: RTS",
+            "JSR $0500; LDA #$08; ORA $7C00; STA $7C00; INC $7C00; JSR $E100;"
+            "BIT $7800; BMI out; JMP $E969; out: RTS",
         ),
         (0x600, "JMP $0544"),
     ):
@@ -84,14 +56,23 @@ def drive(tmp_path):
 
 
 @pytest.fixture
+def ports(tmp_path):
+    """A label file naming the drive dump's buffers and its two ports' registers."""
+    path = tmp_path / "ports.lbl"
+    names = {"BUF2": 0x500, "BUF3": 0x600, "PORTA_PB": 0x7800, "PORTB_PB": 0x7C00}
+    path.write_text("".join("%s = $%04X\n" % kv for kv in names.items()))
+    return path
+
+
+@pytest.fixture
 def odd(tmp_path):
     """Illegal opcodes, accumulator mode, a JAM, a non-canonical NOP and an abs-encoded
-    zero-page operand in a .prg at $C000."""
+    zero-page operand loaded at $C000."""
     code = assemble(0xC000, "ASL A; LAX $10; SLO ($20),Y; ANC #$0F; RTS")
     code += bytes([0xBD, 0x10, 0x00, 0x12, 0x1A, 0x0C, 0x34, 0x12, 0xAD, 0x10, 0x00]) + b"HI!\x8d!"
-    path = tmp_path / "odd.prg"
-    path.write_bytes(b"\x00\xc0" + code)
-    return path, code
+    path = tmp_path / "odd.bin"
+    path.write_bytes(code)
+    return "%s@c000" % path, code
 
 
 def roundtrip(capsys, *argv):
@@ -100,41 +81,21 @@ def roundtrip(capsys, *argv):
     return src, acme
 
 
-def test_image_formats(tmp_path, sid):
-    img = Image().load(str(PRG))
-    assert (img.format, img.lo, img.hi) == ("prg", 0x1000, 0x138A)
+def test_image_loading(tmp_path):
+    img = Image().load(PRG)
+    assert (img.lo, img.hi) == (0x1000, 0x138A)
     assert img.mem[0x1000:0x1003] == b"\x4c\x06\x10"
     raw = tmp_path / "rom.bin"
     raw.write_bytes(bytes(range(16)))
     img = Image().load(str(raw) + "@$e000").load(str(raw) + "@0xe008")
-    assert img.format == "raw" and img.merged() == [(0xE000, 0xE018)] and img.mem[0xE009] == 1
+    assert img.merged() == [(0xE000, 0xE018)] and img.mem[0xE009] == 1
     assert Image().load(str(raw), base=0x800).spans == [(0x800, 0x810)]
     assert Image().load(str(raw)).spans == [(0, 16)]
     weird = tmp_path / "a@b.bin"
     weird.write_bytes(b"\x01")
     assert Image().load(str(weird)).spans == [(0, 1)]
-    assert Image().load(str(PRG), fmt="raw").lo == 0
-    img = Image().load(str(sid))
-    assert (
-        img.format == "sid" and img.lo == 0x1000 and img.labels == {"INIT": 0x1000, "PLAY": 0x1003}
-    )
-    assert img.sid["name"] == "Tune" and img.sid["flags"] == 0x14 and img.sid["songs"] == 3
     with pytest.raises(ValueError):
         Image().load(str(raw) + "@fff8")
-
-
-def test_sid_header_rules():
-    h = sid_header(psid(b"\x00\x20\x60", 0, 0, 0, version=1))
-    assert (h["load"], h["init"], h["play"], h["data"]) == (0x2000, 0x2000, 0, b"\x60")
-    assert "flags" not in h
-    h = sid_header(psid(b"\x60", 0x3000, 0x3000, 0x3000))
-    assert (h["load"], h["data"]) == (0x3000, b"\x60")
-
-
-def test_sid_play_label_omitted(tmp_path):
-    path = tmp_path / "t.sid"
-    path.write_bytes(psid(b"\x60", 0x3000, 0x3000, 0x3000))
-    assert Image().load(str(path)).labels == {"INIT": 0x3000}
 
 
 def test_read_labels_formats():
@@ -149,17 +110,6 @@ def test_read_labels_formats():
         "port": 1,
         "bank": 1,
     }
-
-
-def test_symbols_sets():
-    c64 = symbols("c64")
-    assert c64["VIC_EC"] == 0xD020 and c64["VIC_M7C"] == 0xD02E and c64["SID_MODEVOL"] == 0xD418
-    assert c64["CIA2_CRB"] == 0xDD0F and c64["CHROUT"] == 0xFFD2 and c64["CINV"] == 0x0314
-    d = symbols("1541")
-    assert d["VIA2_PB"] == 0x1C00 and d["VIA1_IER"] == 0x180E and d["SECTOR5"] == 0x11
-    assert d["BUF4"] == 0x700 and d["JOB5"] == 5
-    assert symbols("1571")["WD_DATA"] == 0x2003 and symbols("1571")["CIA_ICR"] == 0x400D
-    assert symbols("1581")["WD_STATUS"] == 0x6000 and "VIA2_PB" not in symbols("1581")
 
 
 def test_dis_linear(capsys, tmp_path):
@@ -209,44 +159,44 @@ def test_source_roundtrip_linear(capsys, odd):
     assert acme.image() == (0xC000, code)
 
 
-def test_source_roundtrip_sidplayer(capsys):
-    prg = PRG.read_bytes()
+def test_source_roundtrip_sequencer(capsys):
+    code = BIN.read_bytes()
     for extra in ((), ("-f", "-e", "1000", "-e", "1003", "--resolve")):
         src, acme = roundtrip(capsys, PRG, *extra)
-        assert acme.image() == (0x1000, prg[2:])
+        assert acme.image() == (0x1000, code)
     assert "L1006\n        TAX" in src and "        JMP L1006" in src
 
 
-def test_dis_follow_sid(capsys, sid):
-    out = run(capsys, "dis", sid, "-f", "--resolve").splitlines()
+def test_dis_follow_named_entries(capsys):
+    out = run(capsys, "dis", *SEQ, "-f", "-e", "INIT", "-e", "PLAY", "--resolve").splitlines()
     assert out[:3] == [
         "1000  4C 06 10  INIT:  JMP L1006",
         "1003  4C 72 11  PLAY:  JMP L1172",
         "1006  AA        L1006: TAX",
     ]
     assert any(".byte" in line for line in out)
-    lean = run(capsys, "dis", sid, "1000:1006", "-f", "--no-bytes").splitlines()
+    lean = run(capsys, "dis", PRG, "1000:1006", "-D", "INIT=1000", "-f", "--no-bytes").splitlines()
     assert lean[0] == "1000  INIT:  JMP L1006"
 
 
-def test_dis_follow_drive_dump(capsys, drive):
-    out = run(capsys, "dis", drive, "-f", "-e", "600", "--symbols", "1541")
+def test_dis_follow_drive_dump(capsys, drive, ports):
+    out = run(capsys, "dis", drive, "-f", "-e", "600", "--labels", ports)
     lines = out.splitlines()
     assert "0600  4C 44 05  BUF3:  JMP L0544" in lines
-    assert "0500  AD 00 1C  BUF2:  LDA VIA2_PB" in lines
-    assert "0552  20 00 C1         JSR XC100  ; external" in lines
-    assert "055A  4C 69 F9         JMP XF969  ; external" in lines
+    assert "0500  AD 00 7C  BUF2:  LDA PORTB_PB" in lines
+    assert "0552  20 00 E1         JSR XE100  ; external" in lines
+    assert "055A  4C 69 E9         JMP XE969  ; external" in lines
     assert (
         '05B8                   .byte $50,$52,$4F,$54,$45,$43,$54,$45,$44  ; "PROTECTED"' in lines
     )
     assert not any(line.startswith("05B8") and "BVC" in line for line in lines)
-    rows = run(capsys, "dis", drive, "-f", "-e", "c100").splitlines()
+    rows = run(capsys, "dis", drive, "-f", "-e", "e100").splitlines()
     assert rows[0].startswith("0000 ") and all(".byte" in row for row in rows)
-    labels = run(capsys, "dis", drive, "-f", "-e", "600", "-D", "rom=c100")
+    labels = run(capsys, "dis", drive, "-f", "-e", "600", "-D", "rom=e100")
     assert "JSR rom  ; external" in labels
-    src, acme = roundtrip(capsys, drive, "-f", "-e", "600", "--symbols", "1541")
+    src, acme = roundtrip(capsys, drive, "-f", "-e", "600", "--labels", ports)
     assert '!byte $50,$52,$4F,$54,$45,$43,$54,$45,$44  ; "PROTECTED"' in src
-    assert "XC100 = $C100" in src and "VIA2_PB = $1C00" in src and "        STA VIA2_PB" in src
+    assert "XE100 = $E100" in src and "PORTB_PB = $7C00" in src and "        STA PORTB_PB" in src
     assert acme.image() == (0, drive.read_bytes())
 
 
@@ -261,8 +211,7 @@ def test_hex(capsys, tmp_path):
     out = run(capsys, "hex", str(raw) + "@400").splitlines()
     assert out[0] == "0400  41 61 C1 01 20 7F 30 31 32 33 34 35 36 37 38 39  Aa.. .0123456789"
     assert out[1] == "0410  FF" + " " * 45 + "  ."
-    assert run(capsys, "hex", raw, "0+4", "--petscii").split("  ")[-1] == "aAA.\n"
-    assert run(capsys, "hex", raw, "0:4", "--screen").split("  ")[-1] == "A.Aa\n"
+    assert run(capsys, "hex", raw, "0+4").split("  ")[-1] == "Aa..\n"
     out = run(capsys, "hex", raw, "2", "0:1", "-n", "3", "-w", "2").splitlines()
     assert out == ["0002  C1 01  ..", "0004  20      ", "", "0000  41     A"]
 
@@ -277,34 +226,34 @@ def test_find(capsys, odd):
     assert "PATTERN or --text" in fail(capsys, "find", path)
 
 
-def test_xref(capsys, drive):
-    out = run(capsys, "xref", drive, "1c00", "--symbols", "1541")
+def test_xref(capsys, drive, ports):
+    out = run(capsys, "xref", drive, "7c00", "--labels", ports)
     assert out.splitlines() == [
-        "0500  read    LDA VIA2_PB",
-        "0549  read    ORA VIA2_PB",
-        "054C  write   STA VIA2_PB",
-        "054F  rmw     INC VIA2_PB",
+        "0500  read    LDA PORTB_PB",
+        "0549  read    ORA PORTB_PB",
+        "054C  write   STA PORTB_PB",
+        "054F  rmw     INC PORTB_PB",
     ]
     out = run(
         capsys,
         "xref",
         drive,
         "--range",
-        "VIA1_PB:VIA2_PB+10",
+        "PORTA_PB:PORTB_PB+10",
         "-f",
         "-e",
         "600",
-        "--symbols",
-        "1541",
+        "--labels",
+        ports,
     )
-    assert "0555  read    BIT VIA1_PB" in out and out.count("\n") == 5
-    out = run(capsys, "xref", drive, "0500", "c100", "f969", "0544", "055d", "-e", "600")
+    assert "0555  read    BIT PORTA_PB" in out and out.count("\n") == 5
+    out = run(capsys, "xref", drive, "0500", "e100", "e969", "0544", "055d", "-e", "600")
     assert out.splitlines() == [
         "0505  branch  BEQ $0500",
         "0544  call    JSR $0500",
-        "0552  call    JSR XC100",
+        "0552  call    JSR XE100",
         "0558  branch  BMI $055d",
-        "055A  jump    JMP XF969",
+        "055A  jump    JMP XE969",
         "0600  jump    JMP $0544",
     ]
     assert "ADDR or --range" in fail(capsys, "xref", drive)
@@ -316,12 +265,12 @@ def test_xref_ref_kind(capsys, odd):
 
 
 def test_asm(capsys, tmp_path):
-    out = run(capsys, "asm", "loop: LDA #$01; STA $D020; BNE loop", "--org", "c000")
-    assert out.splitlines() == ["C000  A9 01 8D 20 D0 D0 F9", "loop = $C000"]
-    prg, raw = tmp_path / "o.prg", tmp_path / "o.bin"
-    run(capsys, "asm", "SLO $20", "--org", "$0801", "-o", prg)
+    out = run(capsys, "asm", "loop: LDA #$01; STA $0300; BNE loop", "--org", "c000")
+    assert out.splitlines() == ["C000  A9 01 8D 00 03 D0 F9", "loop = $C000"]
+    at, raw = tmp_path / "o.out", tmp_path / "o.bin"
+    run(capsys, "asm", "SLO $20", "--org", "$0801", "-o", at)
     run(capsys, "asm", "SLO $20", "-o", raw)
-    assert prg.read_bytes() == b"\x01\x08\x07\x20" and raw.read_bytes() == b"\x07\x20"
+    assert at.read_bytes() == raw.read_bytes() == b"\x07\x20"
     assert "assembly failed" in fail(capsys, "asm", "FOO $10")
 
 
@@ -352,20 +301,20 @@ def test_run_calls(capsys, tmp_path, engine):
 
 
 @pytest.mark.parametrize("engine", ENGINES)
-def test_run_sid(capsys, sid, engine):
-    out = run(capsys, "run", sid, "--engine", engine, "--init", "--play", "50").splitlines()
+def test_run_init_and_play(capsys, engine):
+    out = run(capsys, "run", *SEQ, "--engine", engine, "--init", "--play", "50").splitlines()
     assert out[0] == "INIT $1000  525 cycles  A=0F X=03 Y=06 SP=FF P=31"
     assert out[1].startswith("PLAY $1003 x50  ")
-    assert "changed D418:D419  0F" in out
+    assert "changed B418:B419  0F" in out
 
 
-def test_run_engines_agree(capsys, sid):
-    outs = [run(capsys, "run", sid, "--engine", e, "--init", "1", "--play", "20") for e in ENGINES]
+def test_run_engines_agree(capsys):
+    outs = [run(capsys, "run", *SEQ, "--engine", e, "--init", "1", "--play", "20") for e in ENGINES]
     assert len(set(outs)) == 1 and "Y=0C" in outs[0].splitlines()[0]
 
 
-def test_run_trace(capsys, sid):
-    out = run(capsys, "run", sid, "--call", "INIT:0", "--trace").splitlines()
+def test_run_trace(capsys):
+    out = run(capsys, "run", *SEQ, "--call", "INIT:0", "--trace").splitlines()
     assert out[0] == "  1000  JMP $1006        A=00 X=00 Y=00 SP=FD P=30"
     assert out[1].startswith("  1006  TAX") and out[2].startswith("  1007  LDA $12e5,X  ")
     assert "INIT $1000  525 cycles" in "\n".join(out)
@@ -377,10 +326,8 @@ def test_run_errors(capsys, odd):
     assert "unknown label: 'PLAY'" in fail(capsys, "run", path, "--play", "1")
 
 
-def test_info(capsys, sid, tmp_path):
-    out = run(capsys, "info", sid)
-    assert "format  sid" in out and "span    1000:138A  (906 bytes)" in out
-    assert "name    Tune" in out and "init    $1000" in out and "play    $1003" in out
+def test_info(capsys, tmp_path):
+    assert run(capsys, "info", PRG).splitlines() == ["span    1000:138A  (906 bytes)"]
     rom = tmp_path / "rom.bin"
     rom.write_bytes(bytes(0x1FFA) + b"\x01\xfe\x02\xfe\x03\xfe")
     out = run(capsys, "info", rom, "--base", "e000")
@@ -394,14 +341,11 @@ def test_errors(capsys, tmp_path):
     assert "out of range" in fail(capsys, "dis", PRG, "ffff+2:10001")
     assert "NAME=ADDR" in fail(capsys, "dis", PRG, "-D", "x")
     assert "decimal N" in fail(capsys, "dis", PRG, "1000+x")
-    short = tmp_path / "short.sid"
-    short.write_bytes(b"PSID\x00\x02")
-    assert "truncated SID header" in fail(capsys, "info", short)
-    assert "No such file" in fail(capsys, "dis", tmp_path / "missing.prg")
+    assert "No such file" in fail(capsys, "dis", tmp_path / "missing.bin")
 
 
 def test_module_entry(monkeypatch, capsys):
-    monkeypatch.setattr(sys, "argv", ["jennings", "dis", str(PRG), "1000+1"])
+    monkeypatch.setattr(sys, "argv", ["jennings", "dis", PRG, "1000+1"])
     with pytest.raises(SystemExit) as e:
         runpy.run_path(str(Path(cli.__file__).with_name("__main__.py")), run_name="__main__")
     assert e.value.code == 0 and "JMP $1006" in capsys.readouterr().out

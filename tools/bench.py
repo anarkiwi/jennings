@@ -1,8 +1,8 @@
-"""Benchmark the 6510 backends on a playroutine-shaped program.
+"""Benchmark the 6510 backends on a periodic-routine-shaped program.
 
-A main loop waits for the next ``$D012`` raster line and calls a play routine
-(indexed ``STA $D400,X``, a ``(zp),Y`` copy, illegals); an IRQ fires every
-``--irq`` cycles. Prints Mcycles/s and x realtime per backend as a Markdown table.
+A main loop waits for the next line of a beam counter at :data:`COUNTER` and calls a routine
+(indexed ``STA $B400,X``, a ``(zp),Y`` copy, illegals); an IRQ fires every ``--irq``
+cycles. Prints Mcycles/s per backend as a Markdown table.
 """
 
 from __future__ import annotations
@@ -18,21 +18,25 @@ from jennings.assembler import Assembler
 from jennings.devices.mpu6502 import MPU
 from jennings.memory import NativeMemory
 
-PAL_HZ = 985248
 ORG, IRQ = 0x1000, 0x2000
+#: The I/O block, the beam counter and its control register (bit 8 in bit 7) in it.
+IO = (0xB000, 0xC000)
+COUNTER, CONTROL = 0xB012, 0xB011
+#: The beam: cycles per line and lines.
+CPL, LINES = 63, 312
 PROGRAM = {
     ORG: """
-        main:  LDA $D012
-        wait:  CMP $D012
+        main:  LDA $B012
+        wait:  CMP $B012
                BEQ wait
                JSR play
                JMP main
         play:  LDX #$18
-        sid:   LDA $3000,X
+        out:   LDA $3000,X
                EOR $FB
-               STA $D400,X
+               STA $B400,X
                DEX
-               BPL sid
+               BPL out
                LDY #$3F
         copy:  LDA ($FC),Y
                STA ($FE),Y
@@ -54,8 +58,8 @@ PROGRAM = {
                PHA
                TXA
                PHA
-               INC $D019
-               LDA $DC0D
+               INC $B019
+               LDA $BC0D
                PLA
                TAX
                PLA
@@ -65,12 +69,11 @@ PROGRAM = {
 
 
 def image() -> bytearray:
-    """64 KiB with the program, IRQ vector, SID table and zp pointers; ``$01=$35``."""
+    """64 KiB with the program, IRQ vector, output table and zp pointers."""
     ram = bytearray(0x10000)
     for org, src in PROGRAM.items():
         code = Assembler(MPU()).assemble_program(src, org)[0]
         ram[org : org + len(code)] = code
-    ram[0], ram[1] = 0x2F, 0x35
     ram[0xFFFE], ram[0xFFFF] = IRQ & 0xFF, IRQ >> 8
     ram[0x3000:0x3019] = bytes(range(0x19))
     ram[0xFC:0x100] = bytes((0x00, 0x40, 0x00, 0x50))
@@ -93,35 +96,24 @@ def drive_run_until(mpu, total: int, period: int) -> None:
 
 def python_list():
     mpu = MPU(memory=list(image()), pc=ORG)
-    if hasattr(mpu._vm, "volatile"):
-        mpu._vm.volatile = True  # PcodeVM's own raster model on a flat list
-    return mpu, drive_step
-
-
-def python_flat_mpu():
-    from vagrant_moses.cpu import flat_mpu  # pylint: disable=import-outside-toplevel
-
-    mpu, _mem = flat_mpu(image())
-    mpu.pc = ORG
     return mpu, drive_step
 
 
 def native(observe: bool = False):
     mem = NativeMemory(image())
-    mem.io = True
-    mem.raster_model(False)
+    mem.io = IO
+    mem.raster_model(COUNTER, CONTROL, 7, CPL, LINES)
     if observe:
         log = []
-        mem.observe_data_access(on_write=lambda a, v: log.append(v), writes=range(0xD400, 0xD419))
+        mem.observe_data_access(on_write=lambda a, v: log.append(v), writes=range(0xB400, 0xB419))
     return MPU(memory=mem, pc=ORG)
 
 
 BACKENDS = {
     "(a) Python engine, list": python_list,
-    "(b) Python engine, flat_mpu": python_flat_mpu,
     "(c) native step()": lambda: (native(), drive_step),
     "(d) native run_until": lambda: (native(), drive_run_until),
-    "(d') native run_until + SID-write observer": lambda: (native(True), drive_run_until),
+    "(d') native run_until + output-write observer": lambda: (native(True), drive_run_until),
 }
 
 
@@ -170,12 +162,12 @@ def main(argv=None) -> int:
     for name in tqdm(names, unit="backend"):
         cyc, dt, state = run(name, args.cycles, args.irq)
         states[name] = state
-        rows.append((name, cyc / dt / 1e6, cyc / dt / PAL_HZ, dt))
-    print("| backend | Mcycles/s | x realtime | wall s |")
-    print("|---|---:|---:|---:|")
-    for name, mcs, rt, dt in rows:
-        print("| %s | %.2f | %.1f | %.2f |" % (name, mcs, rt, dt))
-    native_states = {s for n, s in states.items() if "native" in n or "flat_mpu" in n}
+        rows.append((name, cyc / dt / 1e6, dt))
+    print("| backend | Mcycles/s | wall s |")
+    print("|---|---:|---:|")
+    for name, mcs, dt in rows:
+        print("| %s | %.2f | %.2f |" % (name, mcs, dt))
+    native_states = {s for n, s in states.items() if "native" in n}
     if len(native_states) > 1:
         print("backends disagree on the final state: %r" % states, file=sys.stderr)
         return 1

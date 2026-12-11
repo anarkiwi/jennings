@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 import test_components as T
+from helpers import IO
 from jennings.coverage import certificate as V
 from jennings.coverage import components as C
 from jennings.coverage import segments as S
@@ -36,7 +37,7 @@ loop inc pos,x
     sta pos,x
 +   tay
     lda tab,y
-    sta $d400,x
+    sta $b400,x
 """
 TAIL = """
     dex
@@ -58,7 +59,7 @@ PEER = HEAD + """
     beq out
     tay
     lda tab,y
-    sta $d402,x
+    sta $b402,x
 """ + TAIL
 #: As :data:`VOICES`, each voice's own ``skew`` turning over where the other's position is odd.
 LEANS = HEAD + """
@@ -211,7 +212,7 @@ def test_a_voice_whose_state_leans_on_another_s_depends_on_it():
     with pytest.raises(S.Refused, match="otherwise leaves \\$%04X otherwise" % (skew + 1)) as e:
         S.examine(ram, PLAY, 40, cuts, free=free, values=values)
     assert e.value.failed == "autonomy"
-    got = V.certify(ram, PLAY, 60)
+    got = V.certify(ram, PLAY, 60, exclude=(C.STACK, IO))
     assert isinstance(got, V.Open) and got.segments.startswith("repeat: the state of segment 0")
     assert got == dataclasses.replace(got, segments=""), "the reason is not compared"
     joint = V.certify(ram, PLAY, 77 * 4)
@@ -230,7 +231,7 @@ def test_a_state_that_does_not_go_on_as_its_first_repeat_has_it_is_refused(monke
 SCRATCH = """
     ldx #1
 loop lda tmp
-    sta $d401,x
+    sta $b401,x
     inc pos,x
     lda pos,x
     and #3
@@ -290,7 +291,7 @@ v3  lda p1
     and #1
     {skip} +
     lda tmp
-    sta $d401
+    sta $b401
 +   {leave}
     rts
 p1  !byte 0
@@ -316,29 +317,29 @@ def test_a_cell_read_as_one_value_only_as_the_calls_fell_out_is_not_held():
     assert found.parts.held[2][s["tmp"]] == 5 and s["tmp"] not in found.parts.shared[2]
 
 
-READS_IO = HEAD + "    lda $d41b\n    sta $d402,x\n" + TAIL
-READS_BACK = HEAD + "    lda $d400,x\n    sta $d402,x\n" + TAIL
+READS_IO = HEAD + "    lda $b41b\n    sta $b402,x\n" + TAIL
+READS_BACK = HEAD + "    lda $b400,x\n    sta $b402,x\n" + TAIL
 
 
 def test_a_segment_reading_a_volatile_address_before_writing_it_is_refused():
     ram, s = image(READS_IO)
-    with pytest.raises(S.Refused, match="reads volatile \\$D41B before writing it") as e:
-        S.examine(ram, PLAY, 22, (s["loop"],), volatile=((0xD000, 0xE000),))
+    with pytest.raises(S.Refused, match="reads volatile \\$B41B before writing it") as e:
+        S.examine(ram, PLAY, 22, (s["loop"],), volatile=((0xB000, 0xC000),))
     assert e.value.failed == "volatile"
     assert S.examine(ram, PLAY, 22, (s["loop"],)).calls == 11, "nothing is volatile unless given"
-    got = V.certify(ram, PLAY, 60)
+    got = V.certify(ram, PLAY, 60, exclude=(C.STACK, IO))
     assert isinstance(got, V.Open)
     assert got.segments == (
-        "volatile: segment 0 (from $%04X) reads volatile $D41B before writing it" % PLAY
+        "volatile: segment 0 (from $%04X) reads volatile $B41B before writing it" % PLAY
     )
     cert = V.certify(ram, PLAY, 60, exclude=(C.STACK,))
     assert isinstance(cert, V.Segmented) and cert.volatile == ()
-    got = V.verify(ram, dataclasses.replace(cert, volatile=((0xD400, 0xD420),)))
+    got = V.verify(ram, dataclasses.replace(cert, volatile=((0xB400, 0xB420),)))
     assert got.failed == "volatile" and not got.ok
     ram, s = image(READS_BACK)
-    cert = V.certify(ram, PLAY, 60, exclude=((0x100, 0x200), (0xD000, 0xE000)))
-    assert cert.volatile == ((0xD000, 0xE000),)
-    assert V.verify(ram, cert) == V.Verdict(True, calls=11, assumed=(0xD400, 0xD401))
+    cert = V.certify(ram, PLAY, 60, exclude=((0x100, 0x200), (0xB000, 0xC000)))
+    assert cert.volatile == ((0xB000, 0xC000),)
+    assert V.verify(ram, cert) == V.Verdict(True, calls=11, assumed=(0xB400, 0xB401))
 
 
 WAVERS = """
@@ -463,7 +464,7 @@ def test_a_certificate_by_segments_under_a_remap_is_verified_under_it():
 IDLE = """
     inc $02
     lda $02
-    sta $d400
+    sta $b400
     inc lo
     bne +
     inc hi
@@ -509,9 +510,9 @@ def test_the_tools_cut_list_and_certify_state_dumps(tmp_path, capsys):
     assert "closes at None" in capsys.readouterr().out
     assert cover_segments.main([str(path), "--pc", "1000", *cut_at, "--lead", "5"]) == 1
     assert "refused: replay" in capsys.readouterr().out
-    assert cover_sites.main([str(path), "--pc", "1000", "D402", "--calls", "8"]) == 0
+    assert cover_sites.main([str(path), "--pc", "1000", "B402", "--calls", "8"]) == 0
     out = capsys.readouterr().out
-    assert "$D402:\n store at $" in out and "STA $d402,X" in out
+    assert "$B402:\n store at $" in out and "STA $b402,X" in out
     assert cover_verify.main([str(path), "--pc", "1000", "--limit", "60", "--save"]) == 0
     assert "| 11 |" in capsys.readouterr().out
     saved = V.from_dict(json.loads((tmp_path / "state.bin.cert.json").read_text()))

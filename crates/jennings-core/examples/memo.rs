@@ -1,8 +1,9 @@
-//! Time [`memo_orbit`] of `PC` on 64 KiB images, `$D000-$DFFF` volatile and the rest the
-//! state, at each of `GRAINS` (`call`, `sub`, `loop`, `split`), `FIBRE` (hex addresses joined
-//! by commas, `-` for none) set apart; with `brute` check each against [`orbit`].
+//! Time [`memo_orbit`] of `PC` on 64 KiB images, `VOLATILE` (hex `LO:HI`, `-` for none)
+//! volatile and the rest the state, at each of `GRAINS` (`call`, `sub`, `loop`, `split`),
+//! `FIBRE` (hex addresses joined by commas, `-` for none) set apart; with `brute` check each
+//! against [`orbit`].
 //!
-//! `cargo run --release --example memo -- PC LIMIT GRAINS FIBRE [brute] IMAGE...`
+//! `cargo run --release --example memo -- PC LIMIT GRAINS FIBRE VOLATILE [brute] IMAGE...`
 
 use std::time::Instant;
 
@@ -16,10 +17,11 @@ fn image(data: &[u8]) -> Box<[u8; 0x10000]> {
     ram
 }
 
-fn digest(_: &Cpu, ram: &mut [u8; 0x10000]) -> u128 {
+/// A 128-bit digest of `ram` outside `[v0, v1)`.
+fn digest(ram: &[u8; 0x10000], (v0, v1): (usize, usize)) -> u128 {
     let (mut lo, mut hi) = (DefaultHasher::new(), DefaultHasher::new());
-    (&ram[..0xD000], &ram[0xE000..]).hash(&mut lo);
-    (&ram[0xE000..], 1u8, &ram[..0xD000]).hash(&mut hi);
+    (&ram[..v0], &ram[v1..]).hash(&mut lo);
+    (&ram[v1..], 1u8, &ram[..v0]).hash(&mut hi);
     (hi.finish() as u128) << 64 | lo.finish() as u128
 }
 
@@ -41,12 +43,20 @@ fn main() {
     let fibre: Vec<u16> = cells
         .map(|c| u16::from_str_radix(c, 16).expect("FIBRE in hex"))
         .collect();
-    let brute = args.get(5).is_some_and(|a| a == "brute");
+    let span: (usize, usize) = match args[5].as_str() {
+        "-" => (0, 0),
+        v => {
+            let (lo, hi) = v.split_once(':').expect("VOLATILE as LO:HI");
+            let hex = |h: &str| usize::from_str_radix(h, 16).expect("VOLATILE in hex");
+            (hex(lo), hex(hi))
+        }
+    };
+    let brute = args.get(6).is_some_and(|a| a == "brute");
     let (mut volatile, mut keep) = (AddrSet::default(), AddrSet::default());
-    volatile.insert_range(0xD000, 0xE000);
-    keep.insert_range(0, 0xD000);
-    keep.insert_range(0xE000, 0x10000);
-    for path in &args[5 + brute as usize..] {
+    volatile.insert_range(span.0 as u32, span.1 as u32);
+    keep.insert_range(0, span.0 as u32);
+    keep.insert_range(span.1 as u32, 0x10000);
+    for path in &args[6 + brute as usize..] {
         let data = std::fs::read(path).expect("read IMAGE");
         let name = path.rsplit('/').next().unwrap_or(path);
         let want = brute.then(|| {
@@ -61,7 +71,7 @@ fn main() {
                 limit,
                 None,
                 &volatile,
-                digest,
+                |_: &Cpu, ram: &mut [u8; 0x10000]| digest(ram, span),
                 || false,
             );
             println!(
