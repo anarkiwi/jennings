@@ -24,7 +24,7 @@ assembled in order every pass, as ACME does with several files. Errors raise
 `AcmeError("name:line: message")` with ACME's message text.
 
 ```
-jennings-acme [-f plain|cbm|apple] [-l LABELS] [-o OUT] [--cpu CPU] SOURCE...
+jennings-acme [-f plain|apple] [-l LABELS] [-o OUT] [--cpu CPU] SOURCE...
 python -m jennings.acme ...
 ```
 
@@ -45,9 +45,9 @@ file named it says so and writes nothing.
 - **Symbol list.** Global numeric symbols in the order of ACME's 256 hash-keyed binary
   trees, with `+2`/`+3` for forced sizes, `; ?` for ever-undefined symbols and
   `; unused` for symbols never read.
-- **Output.** The bytes between the lowest and highest address written; `cbm` prefixes
-  the load address, `apple` the load address and length; `!to` without a format means
-  `cbm`, no `!to` and no `-f` means plain.
+- **Output.** The bytes between the lowest and highest address written; `apple` prefixes
+  the load address and length; `!to` without a format takes `-f`'s and is refused
+  without one, no `!to` and no `-f` means plain.
 - **Expressions** use ACME's priorities (`<`/`>` bind looser than `+`, `^` is a
   right-associative power), C integer division and remainder, and 64-bit wrap-around.
 
@@ -64,7 +64,7 @@ Not implemented, and rejected with `AcmeError("... Unsupported: ...")` rather th
 assembled differently: other CPUs, `dop`/`top`, cheap `@locals`, zones, conditionals and
 loops (`!if`, `!for`, `!do`, `!while`), `!set`, includes (`!src`, `!binary`), encodings
 other than raw (`!ct`, `!pet`, `!scr`, `!scrxor`), `!skip`/`!align`/`!initmem`/`!xor`,
-`!pseudopc` without a block, call-by-reference macro parameters, string symbols and
+`!to` without a format when `-f` gives none, `!pseudopc` without a block, call-by-reference macro parameters, string symbols and
 string operators, lists, floats and functions. Warnings are not printed.
 
 ## Differential testing against acme

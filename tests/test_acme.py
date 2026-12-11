@@ -63,12 +63,14 @@ def test_assemble():
 
 
 def test_formats():
-    """-f selects cbm/apple headers; a !to format wins over it, as in ACME."""
+    """-f selects the apple header; a !to format wins over it, as in ACME. A !to without a
+    format takes -f's, and with neither there is no format to write."""
     text = "*=$c000\n!by 1, 2\n"
-    assert assemble(text, fmt="cbm")[0] == b"\x00\xc0\x01\x02"
     assert assemble(text, fmt="apple")[0] == b"\x00\xc0\x02\x00\x01\x02"
-    assert assemble('!to "x", plain\n' + text, fmt="cbm")[0] == b"\x01\x02"
+    assert assemble('!to "x", plain\n' + text, fmt="apple")[0] == b"\x01\x02"
     assert assemble('!to "x"\n' + text, fmt="plain")[0] == b"\x01\x02"
+    with pytest.raises(AcmeError, match="No output format given"):
+        Acme([("s", '!to "x"\n' + text)]).run()
     with pytest.raises(AcmeError, match="Unknown output format"):
         Acme([("s", text)], fmt="d64")
 
@@ -123,9 +125,9 @@ def test_module_entry(tmp_path):
     src.write_text("*=$1000\nrts\n", encoding="ascii")
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path))
     subprocess.run(
-        [sys.executable, "-m", "jennings.acme", "-f", "cbm", "-o", "p.out", "p.asm"],
+        [sys.executable, "-m", "jennings.acme", "-f", "apple", "-o", "p.out", "p.asm"],
         cwd=tmp_path,
         check=True,
         env=env,
     )
-    assert (tmp_path / "p.out").read_bytes() == b"\x00\x10\x60"
+    assert (tmp_path / "p.out").read_bytes() == b"\x00\x10\x01\x00\x60"
