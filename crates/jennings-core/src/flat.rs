@@ -19,6 +19,64 @@ pub enum Access {
     Host,
 }
 
+/// A 128-bit digest of 16-byte blocks, two multiply-fold lanes wide.
+pub(crate) struct Digest(u64, u64);
+
+const DIGEST_K: [u64; 4] = [
+    0xA076_1D64_78BD_642F,
+    0xE703_7ED1_A0B4_28DB,
+    0x8EBC_6AF0_9C88_C6E3,
+    0x5899_65CC_7537_4CC3,
+];
+
+#[inline(always)]
+fn mum(a: u64, b: u64) -> u64 {
+    let r = a as u128 * b as u128;
+    r as u64 ^ (r >> 64) as u64
+}
+
+impl Digest {
+    #[inline(always)]
+    pub(crate) fn new() -> Self {
+        Digest(DIGEST_K[0], DIGEST_K[1])
+    }
+
+    /// Fold in one block `(a, b)`.
+    #[inline(always)]
+    pub(crate) fn mix(&mut self, a: u64, b: u64) {
+        let k = DIGEST_K;
+        self.0 = mum(a ^ k[2] ^ self.0, b ^ k[3]);
+        self.1 = mum(a ^ k[1] ^ self.1, b.rotate_left(29) ^ k[0]);
+    }
+
+    /// Fold in `bytes` 16 at a time, the last block zero-padded and marked with its length.
+    #[inline(always)]
+    pub(crate) fn bytes(&mut self, bytes: &[u8]) {
+        let (chunks, rest) = bytes.as_chunks::<16>();
+        for c in chunks {
+            self.block(c, 0);
+        }
+        let mut tail = [0u8; 16];
+        tail[..rest.len()].copy_from_slice(rest);
+        self.block(&tail, rest.len() as u64);
+    }
+
+    /// Fold in the block `c`, `mark` folded into its high word.
+    #[inline(always)]
+    pub(crate) fn block(&mut self, c: &[u8; 16], mark: u64) {
+        let (lo, hi) = c.split_at(8);
+        let word = |w: &[u8]| u64::from_le_bytes(w.try_into().unwrap());
+        self.mix(word(lo), word(hi) ^ mark);
+    }
+
+    /// The digest after `n`, the count of bytes folded in.
+    #[inline(always)]
+    pub(crate) fn finish(mut self, n: u64) -> u128 {
+        self.mix(n, n.rotate_left(32));
+        (mum(self.0, DIGEST_K[1]) as u128) << 64 | mum(self.1, DIGEST_K[2]) as u128
+    }
+}
+
 /// Embedder callbacks; [`FlatMemory`] calls them only for watched addresses.
 pub trait Hooks {
     /// A read of a read-watched address; `Some(v)` substitutes `v`.
@@ -531,42 +589,19 @@ impl FlatMemory {
     /// A 128-bit digest of the RAM bytes in the half-open `spans` (clamped to 64 KiB), in order:
     /// equal for equal bytes, and for different bytes equal only by collision.
     pub fn digest(&self, spans: impl IntoIterator<Item = (u32, u32)>) -> u128 {
-        const K: [u64; 4] = [
-            0xA076_1D64_78BD_642F,
-            0xE703_7ED1_A0B4_28DB,
-            0x8EBC_6AF0_9C88_C6E3,
-            0x5899_65CC_7537_4CC3,
-        ];
-        #[inline(always)]
-        fn mum(a: u64, b: u64) -> u64 {
-            let r = a as u128 * b as u128;
-            r as u64 ^ (r >> 64) as u64
-        }
         // SAFETY: `Cell<u8>` has `u8`'s layout and nothing writes RAM during this borrow.
         let ram = unsafe { std::slice::from_raw_parts(self.ram.ptr as *const u8, 0x10000) };
-        let (mut h0, mut h1, mut n) = (K[0], K[1], 0u64);
-        let mut mix = |a: u64, b: u64| {
-            h0 = mum(a ^ K[2] ^ h0, b ^ K[3]);
-            h1 = mum(a ^ K[1] ^ h1, b.rotate_left(29) ^ K[0]);
-        };
+        let (mut h, mut n) = (Digest::new(), 0u64);
         for (lo, hi) in spans {
             let (lo, hi) = (lo.min(0x10000) as usize, hi.min(0x10000) as usize);
             if lo >= hi {
                 continue;
             }
-            mix(lo as u64, hi as u64);
+            h.mix(lo as u64, hi as u64);
             n += (hi - lo) as u64;
-            let (chunks, rest) = ram[lo..hi].as_chunks::<16>();
-            let word = |c: &[u8; 16], k: usize| u64::from_le_bytes(c[k..k + 8].try_into().unwrap());
-            for c in chunks {
-                mix(word(c, 0), word(c, 8));
-            }
-            let mut tail = [0u8; 16];
-            tail[..rest.len()].copy_from_slice(rest);
-            mix(word(&tail, 0), word(&tail, 8) ^ rest.len() as u64);
+            h.bytes(&ram[lo..hi]);
         }
-        mix(n, n.rotate_left(32));
-        (mum(h0, K[1]) as u128) << 64 | mum(h1, K[2]) as u128
+        h.finish(n)
     }
 
     /// Whether no page is mapped (an image or I/O) and no address watched or observed, so

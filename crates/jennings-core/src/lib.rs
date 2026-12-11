@@ -53,4 +53,6 @@ pub use segments::{
     cut_calls, cut_calls_given, cut_calls_within, Cut, Differs, Fed, Given, Left, Odd, Segment,
     BASE, MAX_FORKS, MAX_SEGMENTS,
 };
-pub use taint::{cells_digest, learn, trajectory, Learn, Learned, CONST, REG, STATE_REGS};
+pub use taint::{
+    cells_digest, learn, trajectory, CellSpans, Learn, Learned, CONST, REG, STATE_REGS,
+};

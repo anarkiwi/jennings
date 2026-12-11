@@ -18,9 +18,9 @@ use jennings_core::DevBus;
 use jennings_core::{
     cells_digest, cut_calls_given, fetch_calls, memo_orbit, memo_orbit_fibre, orbit, periods,
     run_to_rts, run_until, slot_calls, trajectory, value_calls, Access, Accesses, AddrSet, Bus,
-    Census, Change, Check, Cpu, End, Fetches, FlatBus, FlatMemory, Given, Grain, Graph, Hooks,
-    Learn, Opcodes, Periodic, Placed, RamBus, Remap, Segment, Slots, Stop, Trace, Until, Valued,
-    BASE, CONST, MAX_FORKS, MAX_SEGMENTS, REG,
+    CellSpans, Census, Change, Check, Cpu, End, Fetches, FlatBus, FlatMemory, Given, Grain, Graph,
+    Hooks, Learn, Opcodes, Periodic, Placed, RamBus, Remap, Segment, Slots, Stop, Trace, Until,
+    Valued, BASE, CONST, MAX_FORKS, MAX_SEGMENTS, REG,
 };
 use machine::PyMachine;
 use pyo3::buffer::PyBuffer;
@@ -1525,6 +1525,10 @@ impl Core {
                     || stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed),
                 ));
             }
+            let plain = cells
+                .as_deref()
+                .filter(|_| flat.plain())
+                .map(CellSpans::new);
             Some(on_ram!(bus, |b| orbit(
                 cpu,
                 b,
@@ -1534,9 +1538,10 @@ impl Core {
                 limit,
                 rm,
                 &vol,
-                |c, b| match &cells {
-                    Some(cl) => cells_digest(c, b, &mut |b, a| b.peek(a), cl),
-                    None => flat.digest(keep.iter().copied()),
+                |c, b| match (&plain, &cells) {
+                    (Some(sp), _) => sp.digest(c, flat),
+                    (None, Some(cl)) => cells_digest(c, b, &mut |b, a| b.peek(a), cl),
+                    (None, None) => flat.digest(keep.iter().copied()),
                 },
                 || stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed),
             )))
