@@ -123,14 +123,7 @@ class MPU:
         return super().__new__(NativeMPU if native else cls)
 
     def __init__(self, memory=None, pc=0x0000):
-        self.name = "6510"
-        self.byteMask = (1 << self.BYTE_WIDTH) - 1
-        self.addrMask = (1 << self.ADDR_WIDTH) - 1
-        self.addrHighMask = self.byteMask << self.BYTE_WIDTH
-        self.spBase = 1 << self.BYTE_WIDTH
-
-        self.excycles = 0
-        self.addcycles = False
+        self._widths()
         self.processorCycles = 0
         self.jammed = False
         self.pc = 0
@@ -144,6 +137,16 @@ class MPU:
 
         self.start_pc = pc
         self.reset()
+
+    def _widths(self):
+        """Name the CPU, derive py65's masks from its widths and clear the cycle extras."""
+        self.name = "6510"
+        self.byteMask = (1 << self.BYTE_WIDTH) - 1
+        self.addrMask = (1 << self.ADDR_WIDTH) - 1
+        self.addrHighMask = self.byteMask << self.BYTE_WIDTH
+        self.spBase = 1 << self.BYTE_WIDTH
+        self.excycles = 0
+        self.addcycles = False
 
     @property
     def memory(self):
@@ -343,13 +346,7 @@ class NativeMPU(MPU):  # pylint: disable=too-many-public-methods
             memory = NativeMemory()
         if not isinstance(memory, NativeMemory):
             raise TypeError("NativeMPU runs on a NativeMemory")
-        self.name = "6510"
-        self.byteMask = (1 << self.BYTE_WIDTH) - 1
-        self.addrMask = (1 << self.ADDR_WIDTH) - 1
-        self.addrHighMask = self.byteMask << self.BYTE_WIDTH
-        self.spBase = 1 << self.BYTE_WIDTH
-        self.excycles = 0
-        self.addcycles = False
+        self._widths()
         self._core = Core(memory)
         self._memory = memory
         self.start_pc = pc
