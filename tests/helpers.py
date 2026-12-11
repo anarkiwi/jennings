@@ -60,11 +60,9 @@ def step_observed(mem, state, pc):
     :class:`Observed` VM: ``(mpu, vm)``."""
     mpu = MPU(memory=bytearray(mem), pc=pc)
     vm = Observed(b"")
-    for attr in ("mem", "reg", "uniq", "cycles", "volatile", "wlog"):
+    for attr in ("mem", "reg", "uniq", "cycles", "wlog"):
         if hasattr(mpu._vm, attr):
             setattr(vm, attr, getattr(mpu._vm, attr))
-    if hasattr(vm, "volatile"):
-        vm.volatile = False
     vm.dummies = False
     mpu._vm = vm
     mpu.a, mpu.x, mpu.y, mpu.p, mpu.sp = state
@@ -101,7 +99,7 @@ def load_program(mpu, statements, org):
 
 
 def assemble_image(statements, org=0x0800, **mem):
-    """64 KiB ``uint8`` memory with ``statements`` assembled from ``org`` and ``m<addr>=value``
+    """Address-space ``uint8`` memory with ``statements`` assembled from ``org`` and ``m<addr>=value``
     bytes poked: ``(mem, labels)``. A ``name:`` statement labels the next address, and
     ``labels["end"]`` is the address after the code."""
     labels, out = {}, np.zeros(0x10000, np.uint8)
@@ -145,7 +143,7 @@ def check_flags_a_stale_file(gen, monkeypatch, name):
 
 
 def image(src, ram=None):
-    """64 KiB RAM with ``src`` (ACME, ``* = $1000`` prepended) assembled at ``$1000``."""
+    """Address-space RAM with ``src`` (ACME, ``* = $1000`` prepended) assembled at ``$1000``."""
     out, syms = assemble("* = $1000\n" + src, cpu="6510")
     ram = bytearray(0x10000) if ram is None else bytearray(ram)
     ram[0x1000 : 0x1000 + len(out)] = out

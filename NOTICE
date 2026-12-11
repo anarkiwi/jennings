@@ -11,4 +11,4 @@ reproduces the observable API so callers can migrate by changing imports.
 Instruction execution is delegated to deity-informant
 (https://github.com/anarkiwi/deity-informant, Apache-2.0), whose lifter/VM
 implement 6510 semantics — including the illegal opcodes — per "No More Secrets —
-NMOS 6510 Unintended Opcodes" and validated byte-exact against sidplayfp.
+NMOS 6510 Unintended Opcodes".

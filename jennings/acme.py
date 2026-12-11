@@ -66,7 +66,7 @@ _ADDRESSING = {
     (True, "x", None): "xind",
     (True, None, "y"): "indy",
 }
-_FORMATS = ("plain", "cbm", "apple")
+_FORMATS = ("plain", "apple")
 _DATA_SPEC = (
     "by byte 8 08:1;wo word 16 le16:2;be16:2,1;24 le24:3;be24:3,1;32 le32:4;be32:4,1;tx text:1,0,1"
 )
@@ -78,7 +78,7 @@ _DATA = {
 _PSEUDO = {"to": "to", "cpu": "cpu", "pseudopc": "pseudopc", "macro": "macro"}
 _PSEUDO.update(h="hex", hex="hex", fi="fill", fill="fill")
 _ACME_ONLY = frozenset(
-    "initmem xor ct convtab cbm raw pet scr scrxor bin binary skip align realpc al as rl rs addr "
+    "initmem xor ct convtab raw pet scr scrxor bin binary skip align realpc al as rl rs addr "
     "address set sl symbollist zn zone sz subzone src source if ifdef ifndef for do while "
     "warn error serious eof endoffile".split()
 )
@@ -210,8 +210,8 @@ def _unescape(raw):
 class Acme:
     """Assemble ACME ``sources`` (``[(name, text)]``, processed in order every pass).
 
-    ``cpu`` is the default ``!cpu``; ``fmt`` the output format (``plain``, ``cbm``,
-    ``apple``, or ``None``: plain unless ``!to`` picks one); ``outname`` the ``-o``
+    ``cpu`` is the default ``!cpu``; ``fmt`` the output format (``plain``, ``apple``,
+    or ``None``: plain unless ``!to`` picks one); ``outname`` the ``-o``
     file name, which makes ``!to`` only warn, as in ACME."""
 
     def __init__(self, sources, cpu="6502", fmt=None, outname=None):
@@ -265,8 +265,6 @@ class Acme:
     def output(self):
         """The output file contents in the selected format."""
         start, data = self.image()
-        if self.fmt == "cbm":
-            return start.to_bytes(2, "little") + data
         if self.fmt == "apple":
             return start.to_bytes(2, "little") + (len(data) & 0xFFFF).to_bytes(2, "little") + data
         return data
@@ -889,8 +887,8 @@ class Acme:
             self.fmt = self._keyword().lower()
             if self.fmt not in _FORMATS:
                 raise AcmeError("Unknown output format.")
-        else:
-            self.fmt = self.fmt or "cbm"
+        elif self.fmt is None:
+            raise AcmeError("No output format given: plain or apple.")
         self._ensure_eos()
 
     @staticmethod

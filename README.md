@@ -128,8 +128,9 @@ Mirrors the py65 API surface used in practice: `devices.mpu6502.MPU`
 `utils.addressing.AddressParser`.
 
 Every legal opcode is validated byte-, flag-, and cycle-exact against py65 in CI;
-the illegals are validated by NMS decomposition and (via the engine) byte-exact
-against sidplayfp. See [docs/design.md](docs/design.md),
+the illegals are tested in `tests/test_illegals.py`: each read-modify-write illegal
+against its NMS decomposition, the ANE/LXA magic constant, the SH* high-byte AND and
+JAM. See [docs/design.md](docs/design.md),
 [docs/illegal-opcodes.md](docs/illegal-opcodes.md), and
 [docs/migrating-from-py65.md](docs/migrating-from-py65.md).
 

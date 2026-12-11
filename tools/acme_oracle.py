@@ -83,7 +83,7 @@ def program(rng):
     lines = ["!cpu 6510", "zp = $%02x" % rng.randrange(256), "-", "--"]
     lines += ["*= $%04x" % rng.randrange(0x800, 0x9000)]
     if rng.random() < 0.5:
-        lines.insert(0, '!to "prog.bin"%s' % rng.choice(["", ", plain", ", cbm", ", apple"]))
+        lines.insert(0, '!to "prog.bin"%s' % rng.choice([", plain", ", apple"]))
     lines += ["!macro m .a, .b {", "  !byte .a, <.b, >.b : lda #.a", "}"]
 
     def atom():

@@ -125,10 +125,6 @@ fwd2 = $1234
 *=$1005, overlay
 !by 3, <*
 """,
-    "cbm": """!to "a.bin"
-*=$c000
-lda #1 : asl : rol : ldx $12,y : stx $1234 : lda ($12,x)
-""",
     "apple": """\t!to "a.bin", apple ; x
 *=$0801 : !wo 1, 2 :rts
 """,
@@ -222,11 +218,6 @@ EXPECTED = {
     "segs": {
         "labels": "",
         "out": bytes.fromhex("0200000000030500000000000000000001"),
-    },
-    "cbm": {
-        "a.bin": bytes.fromhex("00c0a9010a2ab6128e3412a112"),
-        "labels": "",
-        "out": bytes.fromhex("a9010a2ab6128e3412a112"),
     },
     "apple": {
         "a.bin": bytes.fromhex("010805000100020060"),

@@ -33,8 +33,8 @@ jennings is a py65-compatible façade over the deity-informant execution engine.
 ## Why a façade
 
 deity-informant's lifter + VM already execute all 256 opcodes byte- and
-cycle-exact (legal opcodes cross-checked against py65; illegals validated by NMS
-decomposition and against sidplayfp). Reusing it — rather than porting 6502
+cycle-exact (legal opcodes cross-checked against py65; illegals checked against their NMS
+decompositions). Reusing it — rather than porting 6502
 semantics a third time — keeps jennings small and inherits that validation.
 
 ## JAM

@@ -14,7 +14,10 @@ jennings executes and decodes all 105 documented NMOS 6510 illegal opcodes:
 
 Semantics, cycle counts, and the ANE/LXA magic constant (`$EE`) come from the
 deity-informant engine, which follows "No More Secrets — NMOS 6510 Unintended
-Opcodes" and is validated byte-exact against sidplayfp. The full per-opcode table
+Opcodes". `tests/test_illegals.py` checks every read-modify-write illegal against its
+NMS decomposition (the RMW then the ALU op), LAX/SAX, ANC/ALR/ARR, SBX, the ANE/LXA
+magic constant, LAS, the SH* high-byte AND, JAM, and that every illegal executes. The
+full per-opcode table
 lives in deity-informant's
 [docs/illegal-opcodes.md](https://github.com/anarkiwi/deity-informant/blob/main/docs/illegal-opcodes.md).
 
