@@ -141,8 +141,6 @@ class MPU:
         if memory is None:
             memory = 0x10000 * [0x00]
         self.memory = memory
-        if hasattr(self._vm, "volatile"):
-            self._vm.volatile = False
 
         self.start_pc = pc
         self.reset()
