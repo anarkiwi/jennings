@@ -88,7 +88,7 @@ def test_adc_and_sbc_carry_semantics():
 
 
 def test_walk_stops_at_opcode_and_respects_budget():
-    code = bytes([0xA9, 0x01, 0x8D, 0x00, 0xD4, 0x60])
+    code = bytes([0xA9, 0x01, 0x8D, 0x00, 0xB4, 0x60])
     assert list(isa.walk(code, 0, {0x60})) == [0, 2, 5]
     assert list(isa.walk(bytes([0xEA] * 10), 0, set(), budget=3)) == [0, 1, 2]
     assert list(isa.walk(code, 2, set())) == [2, 5]  # mid-program start

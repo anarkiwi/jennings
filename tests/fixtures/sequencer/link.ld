@@ -13,6 +13,5 @@ SECTIONS {
 }
 
 OUTPUT_FORMAT {
-    SHORT(ORIGIN(ram))
     TRIM(ram)
 }

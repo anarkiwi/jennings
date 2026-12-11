@@ -22,7 +22,6 @@ __all__ = [
     "REG",
     "CONST",
     "STACK",
-    "IO",
     "LOAD",
     "STORE",
     "CONTROL",
@@ -55,7 +54,6 @@ __all__ = [
 ]
 
 STACK = range(0x100, 0x200)
-IO = range(0xD000, 0xE000)
 MAX_CYCLES = 1_000_000
 CHUNK = 4096
 LOAD, STORE, CONTROL, VALUE = "r", "w", "b", "v"
@@ -513,7 +511,7 @@ def _components(got, calls, exclude):
 
 # pylint: disable-next=too-many-arguments
 def learn(
-    state, pc, calls, *, acc=0, max_cycles=MAX_CYCLES, remap=None, exclude=(STACK, IO), ran=None
+    state, pc, calls, *, acc=0, max_cycles=MAX_CYCLES, remap=None, exclude=(STACK,), ran=None
 ):
     """:class:`Components` of ``calls`` calls of ``pc`` with ``A = acc`` from ``state`` (see
     :func:`machine`), ``remap`` (a :class:`~jennings.devices.mpu6502.Remap`) applied; addresses
@@ -636,7 +634,7 @@ def cover_calls(
     acc=0,
     max_cycles=MAX_CYCLES,
     remap=None,
-    exclude=(STACK, IO),
+    exclude=(STACK,),
     ran=None,
 ):
     """``(calls, comps)``: the calls from ``state`` after which every data access and control
@@ -677,7 +675,7 @@ def cover(
     acc=0,
     max_cycles=MAX_CYCLES,
     remap=None,
-    exclude=(STACK, IO),
+    exclude=(STACK,),
     first=CHUNK,
     start=None,
     comps=None,

@@ -306,8 +306,8 @@ def test_observe_data_access_matches_engine_loads_and_stores(seed):
 
 def test_observe_data_access_filters_and_last_load():
     mem = NativeMemory()
-    prog = [0xB1, 0x10, 0x48, 0x8D, 0x00, 0xD4, 0x8D, 0x01, 0xD4, 0x20, 0x00, 0x20]
-    mem[0x1000 : 0x1000 + len(prog)] = prog  # LDA ($10),Y; PHA; STA $D400; STA $D401; JSR
+    prog = [0xB1, 0x10, 0x48, 0x8D, 0x00, 0xB4, 0x8D, 0x01, 0xB4, 0x20, 0x00, 0x20]
+    mem[0x1000 : 0x1000 + len(prog)] = prog  # LDA ($10),Y; PHA; STA $B400; STA $B401; JSR
     mem[0x10], mem[0x11], mem[0x3000] = 0x00, 0x30, 0x77
     mem[0x2000] = 0x60
     got = []
@@ -315,17 +315,17 @@ def test_observe_data_access_filters_and_last_load():
         lambda a: got.append(("r", a)),
         lambda a, v: got.append(("w", a, v)),
         reads=[0x3000],
-        writes=range(0xD400, 0xD401),
+        writes=range(0xB400, 0xB401),
     )
     mpu = MPU(memory=mem, pc=0x1000)
     for _ in range(5):
         mpu.step()
-    assert got == [("r", 0x3000), ("w", 0xD400, 0x77)]
+    assert got == [("r", 0x3000), ("w", 0xB400, 0x77)]
     assert mem.last_load == 0x3000
     mem.observe_data_access()
     mpu.pc = 0x1000
     mpu.step()
-    assert got == [("r", 0x3000), ("w", 0xD400, 0x77)]
+    assert got == [("r", 0x3000), ("w", 0xB400, 0x77)]
 
 
 def test_memory_protocols():
@@ -362,30 +362,53 @@ def test_page_table_rom_under_ram():
             mem.set_page(*bad)
 
 
-@pytest.mark.parametrize("ntsc,cpl,lines", [(False, 63, 312), (True, 65, 263)])
-def test_raster_model_follows_the_cycle_counter(ntsc, cpl, lines):
+@pytest.mark.parametrize(
+    "io, counter, control, bit, cpl, lines",
+    [
+        ((0xB000, 0xC000), 0xB012, 0xB011, 7, 63, 312),
+        ((0x6000, 0x8000), 0x7F40, 0x6003, 2, 50, 263),
+    ],
+)
+def test_raster_model_follows_the_cycle_counter(io, counter, control, bit, cpl, lines):
     mem = NativeMemory()
-    mem[0xD011] = 0x1B
-    mem.raster_model(ntsc)
+    assert mem.io is None and mem.raster is None
+    mem[control] = 0x1B
+    mem.raster_model(counter, control, bit, cpl, lines)
+    assert mem.raster == (counter, control, bit, cpl, lines)
     mpu = MPU(memory=mem)
     for cycles in (0, cpl * 5, cpl * 300 + 7, cpl * lines * 3 + cpl * 260):
         mpu.processorCycles = cycles
         line = cycles // cpl % lines
-        mem.io = True
-        assert mem[0xD012] == line & 0xFF
-        assert mem[0xD011] == 0x1B | (line >> 8) << 7
-        mem.io = False
-        assert mem[0xD012] == 0 and not mem.io
-    mem.io = True
-    mem.raster_model(None)
-    assert mem[0xD012] == 0
+        mem.io = io
+        assert mem.io == io
+        assert mem[counter] == line & 0xFF and mem[counter + 1] == 0
+        assert mem[control] == 0x1B & ~(1 << bit) | (line >> 8) << bit
+        mem.io = None
+        assert mem[counter] == 0 and mem[control] == 0x1B and mem.io is None
+    mem.io = io
+    mem.raster_model()
+    assert mem[counter] == 0 and mem.raster is None
+
+
+@pytest.mark.parametrize("io", [(0xB000, 0xB800), (0xB000, 0xC001), (0xC000, 0xB000), (5, 6)])
+def test_io_takes_a_4k_aligned_range(io):
+    with pytest.raises(ValueError, match="4 KiB-aligned"):
+        NativeMemory().io = io
+
+
+@pytest.mark.parametrize(
+    "args", [(0xB012,), (0xB012, 0xB011, 8, 63, 312), (0xB012, 0xB011, 7, 0, 312)]
+)
+def test_raster_model_takes_every_part_or_none(args):
+    with pytest.raises(ValueError, match="all of"):
+        NativeMemory().raster_model(*args)
 
 
 def test_raster_wait_loop_exits_natively():
     mem = NativeMemory()
-    mem.io = True
-    mem.raster_model(False)
-    mem[0x1000:0x1005] = [0xAD, 0x12, 0xD0, 0xD0, 0xFB]  # LDA $D012; BNE *-3
+    mem.io = (0xB000, 0xC000)
+    mem.raster_model(0xB012, 0xB011, 7, 63, 312)
+    mem[0x1000:0x1005] = [0xAD, 0x12, 0xB0, 0xD0, 0xFB]  # LDA $B012; BNE *-3
     mpu = MPU(memory=mem, pc=0x1000)
     assert mpu.run_until(stop_pcs=[0x1005], max_cycles=10**6) == "pc"
     assert mpu.processorCycles // 63 % 312 == 0 and mpu.processorCycles > 0
@@ -401,15 +424,15 @@ def test_differential_harness_detects_a_divergence(monkeypatch):
     raster = difftest._Side._raster
 
     def late(self, addr):
-        self.mpu.processorCycles -= difftest.PAL_CPL
+        self.mpu.processorCycles -= difftest.CPL
         try:
             return raster(self, addr)
         finally:
-            self.mpu.processorCycles += difftest.PAL_CPL
+            self.mpu.processorCycles += difftest.CPL
 
     poll = bytes(
-        [0xAD, 0x12, 0xD0, 0x8D, 0x00, 0x03, 0x4C, 0x00, 0x08]
-    )  # LDA $D012; STA $0300; JMP
+        [0xAD, 0x12, 0x70, 0x8D, 0x00, 0x03, 0x4C, 0x00, 0x08]
+    )  # LDA $7012; STA $0300; JMP
     ram = bytearray(0x10000)
     ram[0x0800 : 0x0800 + len(poll)] = poll
     monkeypatch.setattr(
@@ -554,9 +577,9 @@ def test_shared_memory_aliases_buffer():
 
 _PROBE_ORG = 0x0800
 _PROBES = sorted(
-    {0x0000, 0x0001, 0x003F, 0x0040, 0x00FF, 0x0100, 0x01FF, 0xD3FF, 0xD400, 0xD418, 0xD419}
-    | {0xDFFF, 0xE000, 0xE03F, 0xE040, 0xFFEF, 0xFFF0, 0xFFFF}
-    | set(random.Random(7).sample(range(0x2000, 0xD000), 64))
+    {0x0000, 0x0001, 0x003F, 0x0040, 0x00FF, 0x0100, 0x01FF, 0xB3FF, 0xB400, 0xB418, 0xB419}
+    | {0xBFFF, 0xE000, 0xE03F, 0xE040, 0xFFEF, 0xFFF0, 0xFFFF}
+    | set(random.Random(7).sample(range(0x2000, 0xB000), 64))
 )
 
 
@@ -590,7 +613,7 @@ def _flat(spec):
     [
         range(0xE000, 0x10000),
         range(0, 0x10000),
-        range(0xD400, 0xD419),
+        range(0xB400, 0xB419),
         range(0xFFF0, 0x10010),
         range(-0x10, 0x10),
         range(0x10, 0x10),
@@ -598,8 +621,8 @@ def _flat(spec):
         range(0, 0x30000),
         range(0x0, 0x10000, 0x40),
         range(0xE040, 0xE000, -1),
-        [0xD418, 0x10001, -1],
-        [range(0xD400, 0xD419), 0x0040, range(0x0, 0x100, 0xFF)],
+        [0xB418, 0x10001, -1],
+        [range(0xB400, 0xB419), 0x0040, range(0x0, 0x100, 0xFF)],
         (),
     ],
     ids=repr,
@@ -616,7 +639,7 @@ def test_observe_data_access_ranges_match_address_lists(spec):
 def test_observe_data_access_rearm_and_clear_cycles():
     mpu, steps = _probe_mpu()
     cycles = [
-        {"reads": range(0xD400, 0xD419), "writes": [0xE000]},
+        {"reads": range(0xB400, 0xB419), "writes": [0xE000]},
         {"reads": [0x0040], "writes": range(0xFFF0, 0x10000)},
         {},
         {"reads": range(0xE000, 0xE001)},
@@ -639,7 +662,7 @@ def test_observe_data_access_rearm_and_clear_cycles():
 
 def test_observe_data_access_one_sided_and_stack_cleared():
     mem = NativeMemory()
-    mem[0x1000:0x1006] = [0x48, 0x68, 0x8D, 0x00, 0xD4, 0x60]  # PHA; PLA; STA $D400
+    mem[0x1000:0x1006] = [0x48, 0x68, 0x8D, 0x00, 0xB4, 0x60]  # PHA; PLA; STA $B400
     got = []
 
     def run(**kw):
@@ -651,13 +674,13 @@ def test_observe_data_access_one_sided_and_stack_cleared():
     def on_write(a, _v):
         got.append(("w", a))
 
-    run(on_write=on_write, reads=[0x01FF, 0xD400], writes=[0x01FF, 0xD400], stack=True)
-    assert got == [("w", 0x01FF), ("w", 0xD400)]
+    run(on_write=on_write, reads=[0x01FF, 0xB400], writes=[0x01FF, 0xB400], stack=True)
+    assert got == [("w", 0x01FF), ("w", 0xB400)]
     got.clear()
-    run(on_write=on_write, reads=[0x01FF, 0xD400], writes=[0x01FF, 0xD400])
-    assert got == [("w", 0xD400)]
+    run(on_write=on_write, reads=[0x01FF, 0xB400], writes=[0x01FF, 0xB400])
+    assert got == [("w", 0xB400)]
     got.clear()
-    run(on_read=lambda a: got.append(("r", a)), writes=[0xD400], stack=True)
+    run(on_read=lambda a: got.append(("r", a)), writes=[0xB400], stack=True)
     assert got == [("r", 0x01FF)]
 
 
@@ -668,12 +691,12 @@ def test_observe_data_access_cost_is_independent_of_the_address_space():
     def best(fn):
         return min(timeit.repeat(fn, number=50, repeat=7))
 
-    unit = best(lambda: mem.subscribe_to_read((0xD012,), cb))
+    unit = best(lambda: mem.subscribe_to_read((0xB012,), cb))
     for fn in (
         lambda: mem.observe_data_access(None, None),
         lambda: mem.observe_data_access(on_write=cb),
         lambda: mem.observe_data_access(on_write=cb, writes=range(0xE000, 0x10000)),
-        lambda: mem.observe_data_access(cb, cb, reads=range(0x10000), writes=[0xD418]),
+        lambda: mem.observe_data_access(cb, cb, reads=range(0x10000), writes=[0xB418]),
     ):
         assert best(fn) < 50 * unit
 

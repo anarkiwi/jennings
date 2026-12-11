@@ -17,6 +17,6 @@ updates:
     schedule:
       interval: weekly
   - package-ecosystem: docker
-    directory: "/tests/fixtures/sidplayer"
+    directory: "/tests/fixtures/sequencer"
     schedule:
       interval: weekly

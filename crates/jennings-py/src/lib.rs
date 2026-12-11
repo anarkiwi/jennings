@@ -15,6 +15,7 @@ mod machine;
 
 use jennings_core::kept::{follow_all, Cycle as KeptCycle, Routine, Unit as KeptUnit};
 use jennings_core::DevBus;
+use jennings_core::Raster;
 use jennings_core::{
     cells_digest, cut_calls_given, fetch_calls, memo_orbit, memo_orbit_fibre, orbit, periods,
     run_to_rts, run_until, slot_calls, trajectory, value_calls, Access, Accesses, AddrSet, Bus,
@@ -30,9 +31,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyRange, PyRangeMethods, PySlice};
 use pyo3::{PyTraverseError, PyVisit};
 
-const PAL: (u32, u32) = (63, 312);
 const NO_IRQ: u64 = u64::MAX;
-const NTSC: (u32, u32) = (65, 263);
 
 thread_local!(static TOKEN: u8 = const { 0 });
 
@@ -124,7 +123,7 @@ struct Subs {
     on_store: Option<Py<PyAny>>,
 }
 
-/// 64 KiB C64-style memory for the native core (`jennings.memory.NativeMemory`).
+/// 64 KiB banked memory for the native core (`jennings.memory.NativeMemory`).
 ///
 /// py65-style ``mem[addr]``/``mem[a:b]`` read through the page table and the
 /// read watches and write through the write watches; the buffer protocol
@@ -381,25 +380,78 @@ impl Memory {
         self.flat.page_mapped(n)
     }
 
-    /// The I/O page `$D000-$DFFF` is banked in: the raster model answers there.
+    /// The half-open address range `(lo, hi)` mapped as I/O, None when none is: reads and
+    /// writes there go to the read/write hooks and the raster model answers there.
     #[getter]
-    fn get_io(&self) -> bool {
-        self.flat.io()
+    fn get_io(&self) -> Option<(u32, u32)> {
+        let blocks = self.flat.io() as u32;
+        (blocks != 0).then(|| {
+            let lo = blocks.trailing_zeros();
+            (lo << 12, (32 - blocks.leading_zeros()) << 12)
+        })
     }
 
+    /// Map `(lo, hi)`, 4 KiB aligned, as I/O; None unmaps.
     #[setter]
-    fn set_io(&self, on: bool) -> PyResult<()> {
+    fn set_io(&self, span: Option<(u32, u32)>) -> PyResult<()> {
         self.owner.check()?;
-        self.flat.set_io(on);
+        let blocks = match span {
+            None => 0,
+            Some((lo, hi)) if lo < hi && hi <= 0x10000 && (lo | hi) & 0xFFF == 0 => {
+                ((1u32 << (hi >> 12)) - (1u32 << (lo >> 12))) as u16
+            }
+            Some((lo, hi)) => {
+                return Err(PyValueError::new_err(format!(
+                    "I/O range ${lo:X}-${hi:X} is not a non-empty 4 KiB-aligned range of 64 KiB"
+                )))
+            }
+        };
+        self.flat.set_io(blocks);
         Ok(())
     }
 
-    /// `$D011`/`$D012` read the beam at the cycle count (PAL, or NTSC if true); None disables.
-    #[pyo3(signature = (ntsc=None))]
-    fn raster_model(&self, ntsc: Option<bool>) -> PyResult<()> {
-        self.owner.check()?;
+    /// `(counter, control, high_bit, cycles_per_line, lines)` of the raster model, or None.
+    #[getter]
+    fn get_raster(&self) -> Option<(u16, u16, u8, u32, u32)> {
         self.flat
-            .set_raster(ntsc.map(|n| if n { NTSC } else { PAL }));
+            .raster()
+            .map(|m| (m.counter, m.control, m.high_bit, m.cycles_per_line, m.lines))
+    }
+
+    /// Model a beam counter at the cycle count: while its block is mapped I/O, `counter`
+    /// reads `cycles // cycles_per_line % lines` (low byte) and bit `high_bit` of `control`
+    /// its bit 8. Give every argument, or none to disable.
+    #[pyo3(signature = (counter=None, control=None, high_bit=None, cycles_per_line=None, lines=None))]
+    fn raster_model(
+        &self,
+        counter: Option<u16>,
+        control: Option<u16>,
+        high_bit: Option<u8>,
+        cycles_per_line: Option<u32>,
+        lines: Option<u32>,
+    ) -> PyResult<()> {
+        self.owner.check()?;
+        let model = match (counter, control, high_bit, cycles_per_line, lines) {
+            (None, None, None, None, None) => None,
+            (Some(counter), Some(control), Some(high_bit), Some(cpl), Some(lines))
+                if high_bit < 8 && cpl > 0 && lines > 0 =>
+            {
+                Some(Raster {
+                    counter,
+                    control,
+                    high_bit,
+                    cycles_per_line: cpl,
+                    lines,
+                })
+            }
+            _ => {
+                return Err(PyValueError::new_err(
+                    "raster_model takes all of counter, control, high_bit < 8, \
+                     cycles_per_line > 0 and lines > 0, or none",
+                ))
+            }
+        };
+        self.flat.set_raster(model);
         Ok(())
     }
 

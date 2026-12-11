@@ -103,10 +103,10 @@ def test_free_locations_and_groups_are_borne_out_by_their_runs():
 
 
 def test_volatile_loads_are_assumed_and_volatile_feed_refused():
-    loads = np.array([0x1000 << 17 | 0xD012, 0x1003 << 17 | 1 << 16 | 0xD400], np.int64)
-    assert S._volatile(trace(accesses=loads), ((0xD000, 0xE000),)) == (0xD012,)
+    loads = np.array([0x1000 << 17 | 0xB012, 0x1003 << 17 | 1 << 16 | 0xB400], np.int64)
+    assert S._volatile(trace(accesses=loads), ((0xB000, 0xC000),)) == (0xB012,)
     with pytest.raises(S.Refused) as e:
-        S._volatile(trace([(1, 0xD012, 0)]), ((0xD000, 0xE000),))
+        S._volatile(trace([(1, 0xB012, 0)]), ((0xB000, 0xC000),))
     assert e.value.failed == "volatile" and "segment 1 (from $1010)" in e.value.detail
 
 
@@ -153,10 +153,10 @@ def test_free_locations_widen_until_they_settle_or_a_run_refuses():
 
 
 def test_an_input_is_no_feed_and_no_volatile_load_assumed():
-    loads = np.array([0x1000 << 17 | 0xD41B, 0x1003 << 17 | 0xD418], np.int64)
-    fed = trace([(1, 0xD41B, -1), (1, 0x30, 0)], accesses=loads)
+    loads = np.array([0x1000 << 17 | 0xB41B, 0x1003 << 17 | 0xB418], np.int64)
+    fed = trace([(1, 0xB41B, -1), (1, 0x30, 0)], accesses=loads)
     assert S._unfed(fed, ()) is fed
-    got = S._unfed(fed, ((0xD41B, 0xD41D),))
-    assert got.feed.tolist() == [[1, 0x30, 0]] and got.fed == (0xD41B,)
-    assert got.inputs == ((0xD41B, 0xD41D),)
-    assert S._volatile(got, ((0xD000, 0xE000),)) == (0xD418,)
+    got = S._unfed(fed, ((0xB41B, 0xB41D),))
+    assert got.feed.tolist() == [[1, 0x30, 0]] and got.fed == (0xB41B,)
+    assert got.inputs == ((0xB41B, 0xB41D),)
+    assert S._volatile(got, ((0xB000, 0xC000),)) == (0xB418,)

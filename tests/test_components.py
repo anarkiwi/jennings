@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from deity_informant.lifter import template
-from helpers import COUNTERS, image
+from helpers import COUNTERS, IO, image
 from jennings.coverage import components as C
 from jennings.coverage.cfg import LEN
 from jennings.dataflow import REGISTERS, flow
@@ -161,9 +161,9 @@ def test_scratch_written_before_it_is_read_is_not_persistent():
 TABLE = """
     ldx idx
     lda tab,x
-    sta $d400
+    sta $b400
     lda vib
-    sta $d401
+    sta $b401
     inc vib
     inx
     txa
@@ -201,10 +201,10 @@ SWEEP = """
 +   sta pos
     tax
     lda tab,x
-    sta $d400
+    sta $b400
     ldy sweep
     lda $0400,y
-    sta $d401
+    sta $b401
     lda sweep
     clc
     adc #5
@@ -297,7 +297,7 @@ LATE = """
     bcc +
     ldx k
     lda tab,x
-    sta $d400
+    sta $b400
     inx
     cpx #3
     bne ++
@@ -348,7 +348,7 @@ def test_a_new_path_through_seen_edges_is_learned_after_the_window():
     kw = {"acc": 0, "max_cycles": C.MAX_CYCLES, "remap": None}
     run = C._learn_on(ram, PLAY, cen, 150, False, kw)
     assert C._learn_on(ram, PLAY, cen, 300, False, kw, run) is run, "nothing new to control"
-    assert C._components(run.learner.learned(), 300, (C.STACK, C.IO)) == late
+    assert C._components(run.learner.learned(), 300, (C.STACK, IO)) == late
     calls, comps = C.cover_calls(ram, PLAY, early, 2000)
     assert calls == 256 and comps.deps == late.deps
 
@@ -356,7 +356,7 @@ def test_a_new_path_through_seen_edges_is_learned_after_the_window():
 SONG = """
     ldx i
     lda tab,x
-    sta $d400
+    sta $b400
     inx
     cpx #8
     bne +
@@ -513,7 +513,7 @@ c   !byte 0
 INDEXED = """
     ldx pos
 ld  lda table,x
-st  sta $d400
+st  sta $b400
     inx
     txa
     and #3
@@ -530,7 +530,7 @@ def test_a_table_read_is_a_constant_by_value_and_its_index_by_address():
     flows = C.explicit(ram, PLAY, 8)
     assert flows.sites[(st, C.VALUE)] == frozenset({C.CONST + ld})
     assert flows.sites[(ld, C.LOAD)] == frozenset({pos})
-    assert flows.deps[0xD400] == frozenset({C.CONST + ld})
+    assert flows.deps[0xB400] == frozenset({C.CONST + ld})
     assert flows.deps[pos] == frozenset({pos})
     assert C.location(C.CONST + ld) == "#$%04X" % ld
     comps = C.learn(ram, PLAY, 8)
@@ -564,12 +564,12 @@ def test_a_store_under_a_branch_is_control_not_an_explicit_flow():
 VOICES = """
     ldx #14
 loop lda pos,x
-st  sta $d400,x
+st  sta $b400,x
     inc pos,x
     lda flag,x
 br  beq +
     lda #1
-    sta $d404,x
+    sta $b404,x
 +   lda flag,x
     eor #1
     sta flag,x
@@ -592,11 +592,11 @@ def test_one_store_serving_three_voices_keeps_each_voice_apart():
     pos, flag = s["pos"], s["flag"]
     flows = C.explicit(ram, PLAY, 4)
     assert flows.sites[(s["st"], C.VALUE)] == frozenset({pos, pos + 7, pos + 14})
-    assert flows.stored[0xD400] == frozenset({pos})
-    assert flows.stored[0xD407] == frozenset({pos + 7})
+    assert flows.stored[0xB400] == frozenset({pos})
+    assert flows.stored[0xB407] == frozenset({pos + 7})
     assert flows.sites[(s["br"], C.CONTROL)] == frozenset({flag, flag + 7, flag + 14})
-    assert flows.gated[0xD404] == frozenset({flag})
-    assert 0xD404 not in flows.stored and 0xD400 not in flows.gated
+    assert flows.gated[0xB404] == frozenset({flag})
+    assert 0xB404 not in flows.stored and 0xB400 not in flows.gated
     assert not flows.addressed
 
 
@@ -1079,14 +1079,14 @@ def test_cover_of_calls_that_carry_nothing_is_one_call_and_of_no_repeat_is_none(
 
 
 def test_spans_and_excluded_take_ranges_and_pairs():
-    assert C.spans([C.IO, (0x100, 0x200), range(4, 10, 3)]) == (
+    assert C.spans([IO, (0x100, 0x200), range(4, 10, 3)]) == (
         (4, 5),
         (7, 8),
         (0x100, 0x200),
-        (0xD000, 0xE000),
+        (0xB000, 0xC000),
     )
-    locs = [3, 4, 0x1FF, 0x200, 0xD400, REG + 1]
-    got = C.excluded(locs, C.spans([C.STACK, C.IO, (4, 5), (REG, REG + 16)]))
+    locs = [3, 4, 0x1FF, 0x200, 0xB400, REG + 1]
+    got = C.excluded(locs, C.spans([C.STACK, IO, (4, 5), (REG, REG + 16)]))
     assert got.tolist() == [False, True, True, False, True, False], "registers never excluded"
 
 

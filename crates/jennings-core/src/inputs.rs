@@ -1,6 +1,6 @@
 //! Calls whose data loads of input addresses are each made again with every other byte.
 //!
-//! An input is an address whose value the program does not determine (a SID's voice 3
+//! An input is an address whose value the program does not determine (a noise generator's
 //! readback): every data load of one is a *read* that may return any byte. A read's *window*
 //! runs from the instruction that makes it to the next instruction that reads an input, the
 //! next arrival at a cut PC (in a call that is cut) or the call's return. For each other byte
@@ -911,7 +911,7 @@ mod tests {
     const PLAY: u16 = 0x1000;
     const CELL: u16 = 0x2000;
     const TAB: u16 = 0x2010;
-    const INPUT: u16 = 0xD41B;
+    const INPUT: u16 = 0xB41B;
 
     fn image(code: &[u8]) -> Box<[u8; 0x10000]> {
         let mut ram = Box::new([0u8; 0x10000]);
@@ -921,7 +921,7 @@ mod tests {
 
     fn io() -> AddrSet {
         let mut s = AddrSet::default();
-        s.insert_range(0xD000, 0xE000);
+        s.insert_range(0xB000, 0xC000);
         s
     }
 
@@ -933,35 +933,35 @@ mod tests {
         check.checked()
     }
 
-    /// `lda $d41b / sta $d40f / lda #0`.
-    const TO_SID: [u8; 8] = [0xAD, 0x1B, 0xD4, 0x8D, 0x0F, 0xD4, 0xA9, 0x00];
+    /// `lda $b41b / sta $b40f / lda #0`.
+    const TO_OUT: [u8; 8] = [0xAD, 0x1B, 0xB4, 0x8D, 0x0F, 0xB4, 0xA9, 0x00];
 
     #[test]
     fn a_read_stored_to_a_volatile_address_settles_and_is_told_where_it_was_left() {
-        let mut ram = image(&[&TO_SID[..], &[0x60]].concat());
+        let mut ram = image(&[&TO_OUT[..], &[0x60]].concat());
         let got = checked(&mut ram, 3, &[], 0);
         assert_eq!(got.calls, 3);
         assert_eq!(got.reads, [(PLAY, INPUT)]);
         assert!(got.depends.is_empty() && !got.exhausted);
-        assert_eq!(got.reached, [(PLAY, INPUT, 0xD40F)]);
+        assert_eq!(got.reached, [(PLAY, INPUT, 0xB40F)]);
         assert_eq!((got.windows, got.forks, got.alike), (3, 510, 1));
     }
 
     #[test]
     fn a_read_left_in_a_at_the_return_is_of_no_state_but_in_a_flag_is() {
-        let mut ram = image(&[0xAD, 0x1B, 0xD4, 0x8D, 0x0F, 0xD4, 0x60]);
+        let mut ram = image(&[0xAD, 0x1B, 0xB4, 0x8D, 0x0F, 0xB4, 0x60]);
         let got = checked(&mut ram, 1, &[], 0);
         assert_eq!(got.depends[0].change, Change::State { loc: REG + 9 });
-        let mut ram = image(&[0xAD, 0x1B, 0xD4, 0x8D, 0x0F, 0xD4, 0xA2, 0x00, 0x60]);
+        let mut ram = image(&[0xAD, 0x1B, 0xB4, 0x8D, 0x0F, 0xB4, 0xA2, 0x00, 0x60]);
         let got = checked(&mut ram, 1, &[], 0);
         assert!(got.depends.is_empty() && got.forks == 255);
     }
 
     #[test]
     fn a_branch_on_a_read_is_a_change_of_edge() {
-        // lda $d41b / bpl +3 / inc $d404 / lda #0 / rts
+        // lda $b41b / bpl +3 / inc $b404 / lda #0 / rts
         let code = [
-            0xAD, 0x1B, 0xD4, 0x10, 0x03, 0xEE, 0x04, 0xD4, 0xA9, 0x00, 0x60,
+            0xAD, 0x1B, 0xB4, 0x10, 0x03, 0xEE, 0x04, 0xB4, 0xA9, 0x00, 0x60,
         ];
         let mut ram = image(&code);
         let got = checked(&mut ram, 1, &[], 0);
@@ -973,13 +973,13 @@ mod tests {
 
     #[test]
     fn a_read_kept_in_memory_is_a_change_of_state_and_an_index_one_of_access() {
-        // lda $d41b / sta CELL / lda #0 / rts
-        let mut ram = image(&[0xAD, 0x1B, 0xD4, 0x8D, 0x00, 0x20, 0xA9, 0x00, 0x60]);
+        // lda $b41b / sta CELL / lda #0 / rts
+        let mut ram = image(&[0xAD, 0x1B, 0xB4, 0x8D, 0x00, 0x20, 0xA9, 0x00, 0x60]);
         let got = checked(&mut ram, 1, &[], 0);
         assert_eq!(got.depends[0].change, Change::State { loc: CELL as u32 });
-        // ldx $d41b / lda TAB,x / sta $d401 / ldx #0 / rts
+        // ldx $b41b / lda TAB,x / sta $b401 / ldx #0 / rts
         let code = [
-            0xAE, 0x1B, 0xD4, 0xBD, 0x10, 0x20, 0x8D, 0x01, 0xD4, 0xA2, 0, 0x60,
+            0xAE, 0x1B, 0xB4, 0xBD, 0x10, 0x20, 0x8D, 0x01, 0xB4, 0xA2, 0, 0x60,
         ];
         let got = checked(&mut image(&code), 1, &[], 0);
         assert_eq!(got.depends[0].change, Change::Access { at: PLAY + 3 });
@@ -988,8 +988,8 @@ mod tests {
 
     #[test]
     fn a_read_must_settle_before_the_next() {
-        // lda $d41b / and $d41b / sta CELL / rts: each read alone gives 0, both together not
-        let code = [0xAD, 0x1B, 0xD4, 0x2D, 0x1B, 0xD4, 0x8D, 0x00, 0x20, 0x60];
+        // lda $b41b / and $b41b / sta CELL / rts: each read alone gives 0, both together not
+        let code = [0xAD, 0x1B, 0xB4, 0x2D, 0x1B, 0xB4, 0x8D, 0x00, 0x20, 0x60];
         let got = checked(&mut image(&code), 1, &[], 0);
         assert_eq!(got.reads, [(PLAY, INPUT), (PLAY + 3, INPUT)]);
         let first = got.depends[0];
@@ -1003,12 +1003,12 @@ mod tests {
 
     #[test]
     fn what_the_next_read_overwrites_need_not_settle() {
-        // lda $d41b / sta $d40f / lda $d43c / sta $d401 / lda #0 / rts
+        // lda $b41b / sta $b40f / lda $b43c / sta $b401 / lda #0 / rts
         let code = [
-            0xAD, 0x1B, 0xD4, 0x8D, 0x0F, 0xD4, 0xAD, 0x3C, 0xD4, 0x8D, 0x01, 0xD4,
+            0xAD, 0x1B, 0xB4, 0x8D, 0x0F, 0xB4, 0xAD, 0x3C, 0xB4, 0x8D, 0x01, 0xB4,
         ];
         let mut ram = image(&[&code[..], &[0xA9, 0x00, 0x60]].concat());
-        let mut check = Check::new([INPUT, 0xD43C].into_iter().collect(), io(), &[], 0, 1 << 20);
+        let mut check = Check::new([INPUT, 0xB43C].into_iter().collect(), io(), &[], 0, 1 << 20);
         check.run(&mut Cpu::new(), &mut *ram, PLAY, 0, 10_000, 1, None, || {
             false
         });
@@ -1016,14 +1016,14 @@ mod tests {
         assert!(got.depends.is_empty() && got.forks == 510);
         assert_eq!(
             got.reached,
-            [(PLAY, INPUT, 0xD40F), (PLAY + 6, 0xD43C, 0xD401)]
+            [(PLAY, INPUT, 0xB40F), (PLAY + 6, 0xB43C, 0xB401)]
         );
     }
 
     #[test]
     fn a_read_must_settle_before_the_next_arrival_in_a_cut_call() {
-        // lda $d41b / nop / lda #0 / rts, cut at the nop after one whole call
-        let code = [0xAD, 0x1B, 0xD4, 0xEA, 0xA9, 0x00, 0x60];
+        // lda $b41b / nop / lda #0 / rts, cut at the nop after one whole call
+        let code = [0xAD, 0x1B, 0xB4, 0xEA, 0xA9, 0x00, 0x60];
         let got = checked(&mut image(&code), 1, &[PLAY + 3], 0);
         assert_eq!(got.depends[0].change, Change::State { loc: REG });
         let got = checked(&mut image(&code), 1, &[PLAY + 3], 1);
@@ -1035,8 +1035,8 @@ mod tests {
 
     #[test]
     fn a_read_of_an_input_as_code_or_twice_at_once_is_told() {
-        // jmp ($d41b)
-        let mut ram = image(&[0x6C, 0x1B, 0xD4]);
+        // jmp ($b41b)
+        let mut ram = image(&[0x6C, 0x1B, 0xB4]);
         ram[INPUT as usize] = 0x03;
         ram[INPUT as usize + 1] = 0x10;
         ram[0x1003] = 0x60;
@@ -1047,14 +1047,14 @@ mod tests {
 
     #[test]
     fn a_window_alike_but_in_a_register_or_a_byte_it_reads_is_made_again() {
-        // lda $d41b / sax CELL / lda #0 / inx / rts: A & X stored, X 0 in the first call only
-        let code = [0xAD, 0x1B, 0xD4, 0x8F, 0x00, 0x20, 0xA9, 0x00, 0xE8, 0x60];
+        // lda $b41b / sax CELL / lda #0 / inx / rts: A & X stored, X 0 in the first call only
+        let code = [0xAD, 0x1B, 0xB4, 0x8F, 0x00, 0x20, 0xA9, 0x00, 0xE8, 0x60];
         let got = checked(&mut image(&code), 2, &[], 0);
         let d = got.depends[0];
         assert_eq!((d.call, d.change), (1, Change::State { loc: CELL as u32 }));
-        // lda $d41b / and TAB / sta CELL / lda #0 / inc TAB / rts: TAB 0 in the first call only
+        // lda $b41b / and TAB / sta CELL / lda #0 / inc TAB / rts: TAB 0 in the first call only
         let code = [
-            0xAD, 0x1B, 0xD4, 0x2D, 0x10, 0x20, 0x8D, 0x00, 0x20, 0xA9, 0x00,
+            0xAD, 0x1B, 0xB4, 0x2D, 0x10, 0x20, 0x8D, 0x00, 0x20, 0xA9, 0x00,
         ];
         let mut ram = image(&[&code[..], &[0xEE, 0x10, 0x20, 0x60]].concat());
         let got = checked(&mut ram, 2, &[], 0);
@@ -1064,15 +1064,15 @@ mod tests {
 
     #[test]
     fn a_window_ended_at_the_return_is_alike_only_one_ended_there() {
-        let mut ram = image(&[0xAD, 0x1B, 0xD4, 0x8D, 0x0F, 0xD4, 0xA9, 0x00, 0x60]);
+        let mut ram = image(&[0xAD, 0x1B, 0xB4, 0x8D, 0x0F, 0xB4, 0xA9, 0x00, 0x60]);
         let got = checked(&mut ram, 3, &[], 0);
         assert!(got.depends.is_empty() && got.alike == 1 && got.windows == 3);
     }
 
     #[test]
     fn an_input_run_as_code_is_told() {
-        // jmp $d41b, an rts there
-        let mut ram = image(&[0x4C, 0x1B, 0xD4]);
+        // jmp $b41b, an rts there
+        let mut ram = image(&[0x4C, 0x1B, 0xB4]);
         ram[INPUT as usize] = 0x60;
         let got = checked(&mut ram, 1, &[], 0);
         assert_eq!(got.depends[0].change, Change::Read { at: INPUT });
@@ -1092,35 +1092,35 @@ mod tests {
 
     #[test]
     fn registers_held_otherwise_at_a_return_are_kept_apart_with_those_read_unwritten() {
-        // lda $d41b / sta $d40f / rts: N and Z otherwise, and no call reads them unwritten
-        let got = returning(&[0xAD, 0x1B, 0xD4, 0x8D, 0x0F, 0xD4, 0x60]);
+        // lda $b41b / sta $b40f / rts: N and Z otherwise, and no call reads them unwritten
+        let got = returning(&[0xAD, 0x1B, 0xB4, 0x8D, 0x0F, 0xB4, 0x60]);
         assert!(got.depends.is_empty() && got.forks == 510 && got.alike == 1);
         let (n, z) = (1u16 << 14, 1u16 << 9);
         assert_eq!(got.pending, [(PLAY, INPUT, 0, 0x01, n | z)]);
         assert_eq!(got.live & (n | z), 0);
-        // bcc +3 / inc $d401 / lda $d41b / lsr / sta $d40f / rts: C read before written
+        // bcc +3 / inc $b401 / lda $b41b / lsr / sta $b40f / rts: C read before written
         let code = [
-            0x90, 0x03, 0xEE, 0x01, 0xD4, 0xAD, 0x1B, 0xD4, 0x4A, 0x8D, 0x0F, 0xD4, 0x60,
+            0x90, 0x03, 0xEE, 0x01, 0xB4, 0xAD, 0x1B, 0xB4, 0x4A, 0x8D, 0x0F, 0xB4, 0x60,
         ];
         let got = returning(&code);
         assert!(got.depends.is_empty() && got.pending[0].4 & 1 << 8 != 0);
         assert_ne!(got.live & 1 << 8, 0);
-        // stx $d401 / ldx $d41b / stx $d40f / rts: X read before written
-        let code = [0x8E, 0x01, 0xD4, 0xAE, 0x1B, 0xD4, 0x8E, 0x0F, 0xD4, 0x60];
+        // stx $b401 / ldx $b41b / stx $b40f / rts: X read before written
+        let code = [0x8E, 0x01, 0xB4, 0xAE, 0x1B, 0xB4, 0x8E, 0x0F, 0xB4, 0x60];
         let got = returning(&code);
         assert_eq!((got.pending[0].4 & 2, got.live & 2), (2, 2));
-        // lda $d41b / stx $d401 / tax / stx $d40f / rts: X read before written in the window
+        // lda $b41b / stx $b401 / tax / stx $b40f / rts: X read before written in the window
         let got = returning(&[
-            0xAD, 0x1B, 0xD4, 0x8E, 0x01, 0xD4, 0xAA, 0x8E, 0x0F, 0xD4, 0x60,
+            0xAD, 0x1B, 0xB4, 0x8E, 0x01, 0xB4, 0xAA, 0x8E, 0x0F, 0xB4, 0x60,
         ]);
         assert_eq!((got.pending[0].4 & 2, got.live & 2), (2, 2));
     }
 
     #[test]
     fn a_register_kept_apart_is_read_unwritten_from_a_segment_start() {
-        // lda $d41b / sta $d40f / ldx #0 / nop / stx $d401 / rts: X read unwritten past the nop
+        // lda $b41b / sta $b40f / ldx #0 / nop / stx $b401 / rts: X read unwritten past the nop
         let code = [
-            0xAD, 0x1B, 0xD4, 0x8D, 0x0F, 0xD4, 0xA2, 0x00, 0xEA, 0x8E, 0x01, 0xD4, 0x60,
+            0xAD, 0x1B, 0xB4, 0x8D, 0x0F, 0xB4, 0xA2, 0x00, 0xEA, 0x8E, 0x01, 0xB4, 0x60,
         ];
         let live = |cuts: &[u16]| {
             let inputs: AddrSet = [INPUT].into_iter().collect();
@@ -1142,7 +1142,7 @@ mod tests {
 
     #[test]
     fn the_bound_on_runs_made_again_is_kept() {
-        let mut ram = image(&[&TO_SID[..], &[0x60]].concat());
+        let mut ram = image(&[&TO_OUT[..], &[0x60]].concat());
         let inputs: AddrSet = [INPUT].into_iter().collect();
         let mut check = Check::new(inputs, io(), &[], 0, 10);
         check.run(&mut Cpu::new(), &mut *ram, PLAY, 0, 10_000, 1, None, || {

@@ -12,7 +12,7 @@ from jennings.coverage.vsa import TOP8, bits, from_values
 from jennings.devices.mpu6502 import MPU
 
 ORG = 0x0800
-SIDPLAYER = Path(__file__).parent / "fixtures" / "sidplayer" / "sidplayer.prg.elf"
+SEQUENCER = Path(__file__).parent / "fixtures" / "sequencer" / "sequencer.bin.elf"
 HANDLERS = "h0: INX; RTS; h1: INY; RTS; h2: DEX; RTS"
 
 
@@ -253,8 +253,8 @@ def test_two_independent_indexes_are_not_paired():
     assert not lst.resolved.size and lst.line(labels["h0"]) is None
 
 
-def test_sidplayer_effect_handlers_resolve_without_a_run():
-    mem, syms = load_elf(SIDPLAYER)
+def test_sequencer_effect_handlers_resolve_without_a_run():
+    mem, syms = load_elf(SEQUENCER)
     used = np.flatnonzero(mem)
     lst = Listing.disassemble(
         mem, [syms["init"], syms["play"]], ranges=[(used[0], used[-1])], resolve=True

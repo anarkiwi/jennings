@@ -99,7 +99,7 @@ def _table(legal_only):
 
 _CPUS = {"6502": _table(True), "6510": _table(False)}
 _CPUS["nmos6502"] = _CPUS["6510"]
-_OTHER_CPUS = frozenset("65c02 r65c02 w65c02 65816 65ce02 4502 m65 c64dtv2".split())
+_OTHER_CPUS = frozenset("65c02 r65c02 w65c02 65816 65ce02 4502 m65".split())
 
 
 def mnemonics(cpu):

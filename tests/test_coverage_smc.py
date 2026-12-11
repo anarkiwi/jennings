@@ -1,5 +1,4 @@
 import io
-import sys
 from collections import defaultdict
 from pathlib import Path
 
@@ -29,12 +28,9 @@ from jennings.coverage.smc import (
     obligations,
     write_obligations,
 )
-from helpers import assemble_image
+from helpers import assemble_image, play_songs
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
-from sid_songs import play_songs  # pylint: disable=wrong-import-position
-
-ELF = Path(__file__).parent / "fixtures" / "sidplayer" / "sidplayer.prg.elf"
+ELF = Path(__file__).parent / "fixtures" / "sequencer" / "sequencer.bin.elf"
 ORG = 0x0800
 HANDLERS = ("fx_off", "fx_vibrato", "fx_slide", "fx_pulse")
 
@@ -369,7 +365,7 @@ def test_fixture_cells(fixture):
         syms["seq_rd"] + 2: syms["next_pattern"] + 9,
         syms["pat_rd"] + 1: syms["fetch"] + 3,
         syms["pat_rd"] + 2: syms["fetch"] + 9,
-        syms["sidw"] + 1: syms["voice"] + 3,
+        syms["outw"] + 1: syms["voice"] + 3,
     }
     assert set(smc.cells) == set(cases)
     for addr, writer in cases.items():
@@ -390,8 +386,8 @@ def test_fixture_indexed_stores_per_voice(fixture):
     assert {syms["voice"] + 32, syms["snap"] + 3} <= set(stores)
     for h, cell in (("fx_slide", "slide"), ("fx_pulse", "pulse"), ("fx_vibrato", "vib_depth")):
         assert smc.writers[syms[h]].targets == {syms[cell] + k for k in range(3)}
-    assert smc.writers[syms["sidw"]].targets == {
-        0xD400 + r + y for r in (0, 7, 14) for y in (0, 1, 3, 4, 5, 6)
+    assert smc.writers[syms["outw"]].targets == {
+        0xB400 + r + y for r in (0, 7, 14) for y in (0, 1, 3, 4, 5, 6)
     }
 
 
@@ -440,7 +436,7 @@ def test_fixture_obligations(fixture, tmp_path):
     obs = obligations(smc)
     assert {(o.kind, o.cell) for o in obs} == {("def", a) for a in smc.cells}
     assert all(h for _, h in _held(smc, cov))
-    labels = {syms[n] + k: "%s+%d" % (n, k) for n in ("seq_rd", "pat_rd", "sidw") for k in (1, 2)}
+    labels = {syms[n] + k: "%s+%d" % (n, k) for n in ("seq_rd", "pat_rd", "outw") for k in (1, 2)}
     path = write_obligations(smc, tmp_path / "smc.txt", labels)
     text = path.read_text()
     assert "seq_rd+1" in text and "written by $%04X" % (syms["voice"] + 3) in text
@@ -458,7 +454,7 @@ def test_fixture_obligations(fixture, tmp_path):
 def test_fixture_check_and_roundtrip(fixture, tmp_path):
     _, syms, smc, _, cov = fixture
     assert check(smc, cov) == []
-    cell = syms["sidw"] + 1
+    cell = syms["outw"] + 1
     wrong = smc.cells[cell]._replace(writers={}, values=frozenset({0}))
     bad = smc._replace(cells={**smc.cells, cell: wrong})
     found = check(bad, cov)

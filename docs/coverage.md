@@ -12,14 +12,14 @@ plugin.
 pip install jennings[coverage]   # numpy, coverage.py, pyelftools, tqdm
 ```
 
-## Walkthrough: the SID fixture
+## Walkthrough: the sequencer fixture
 
-[`tests/fixtures/sidplayer`](#fixture) is a three-voice playroutine built with llvm-mos.
-Build it (or use the committed `sidplayer.prg.elf`), run song 0, and report:
+[`tests/fixtures/sequencer`](#fixture) is a three-voice tone sequencer built with llvm-mos.
+Build it (or use the committed `sequencer.bin.elf`), run song 0, and report:
 
 ```bash
-docker build --target artifacts --output type=local,dest=tests/fixtures/sidplayer \
-    tests/fixtures/sidplayer
+docker build --target artifacts --output type=local,dest=tests/fixtures/sequencer \
+    tests/fixtures/sequencer
 ```
 
 ```python
@@ -29,7 +29,7 @@ from jennings.coverage.explain import explain
 from jennings.coverage.report import write_data
 from jennings.coverage.smc import analyze, check, write_obligations
 
-mem, syms = load_elf("sidplayer.prg.elf")
+mem, syms = load_elf("sequencer.bin.elf")
 
 def song0(mpu):                                  # deterministic driver, reused by explain
     mpu.memory = mem.tolist()
@@ -46,16 +46,16 @@ entries = {syms["init"]: {"a": {0, 1}}, syms["play"]: {}} | {syms[h]: {} for h i
 smc = analyze(mem, entries, cov=cov)             # code-byte writers, values, vectors
 assert not check(smc, cov)                       # every dynamic code write was predicted
 
-sources = write_sidecars("sidplayer.prg.elf", ["init", "play"])   # player.s, freq.c
+sources = write_sidecars("sequencer.bin.elf", ["init", "play"])   # sequencer.s, freq.c
 write_data(cov, sources + [write_obligations(smc, "smc.txt")])
 print(explain(song0, cov, smcmap=smc, symbols=syms))
 ```
 
 ```bash
-coverage report -m      # with the .coveragerc below: player.s, freq.c and smc.txt
+coverage report -m      # with the .coveragerc below: sequencer.s, freq.c and smc.txt
 ```
 
-`player.s` shows the portamento code as missing and `voice+9` (`lda slide,x; beq vibrato`)
+`sequencer.s` shows the portamento code as missing and `voice+9` (`lda slide,x; beq vibrato`)
 as a partial branch; `smc.txt` lists the self-modified operand obligations. `explain`
 says why the branch never fell through:
 
@@ -237,19 +237,19 @@ both lines with their addresses.
 ## Sources from ELF/DWARF
 
 `jennings.coverage.elf` reports the original assembly and C of a program built with debug
-line tables (e.g. llvm-mos `-g`, whose `.prg.elf` sits beside the `.prg`).
+line tables (e.g. llvm-mos `-g`, whose `.elf` sits beside the binary).
 
 ```python
 from jennings.coverage import CoverageMPU, call
 from jennings.coverage.elf import load_elf, write_sidecars
 from jennings.coverage.report import write_data
 
-mem, syms = load_elf("tune.prg.elf")          # 64K image of PT_LOAD segments, {symbol: address}
+mem, syms = load_elf("prog.elf")              # 64K image of PT_LOAD segments, {symbol: address}
 mpu = CoverageMPU(memory=mem.tolist())
 call(mpu, syms["init"], a=0)                  # run a subroutine to its RTS
 for _ in range(300):
     call(mpu, syms["play"])
-sources = write_sidecars("tune.prg.elf", ["init", "play"])   # <source>.jcov per source file
+sources = write_sidecars("prog.elf", ["init", "play"])       # <source>.jcov per source file
 write_data(mpu.cov, sources)
 ```
 
@@ -267,16 +267,18 @@ paths under the compilation directory (`/work` in the llvm-mos SDK container) re
 
 ### Fixture
 
-`tests/fixtures/sidplayer` is an original three-voice SID playroutine (`player.s`, with the
-note-to-frequency helper in `freq.c`): `init` (A = song) at `$1000`, `play` at `$1003`.
+`tests/fixtures/sequencer` is an original three-voice tone sequencer (`sequencer.s`, with the
+note-to-frequency helper in `freq.c`) writing each voice's registers to an output device at
+`$B400`: `init` (A = song) at `$1000`, `play` at `$1003`.
 It uses self-modifying pattern/sequence pointers and voice register offsets, a PHA/PHA/RTS
-effect dispatch, vibrato only in song 0 and portamento only in song 1. The committed
-`sidplayer.prg`/`sidplayer.prg.elf` are rebuilt reproducibly with the llvm-mos SDK image,
-and CI fails if they differ:
+effect dispatch, vibrato only in song 0 and portamento only in song 1. It is built for
+llvm-mos' platform-neutral `mos-common` target; the committed raw `sequencer.bin` (loaded at
+`$1000`) and `sequencer.bin.elf` are rebuilt reproducibly with the llvm-mos SDK image, and CI
+fails if they differ:
 
 ```bash
-docker build --target artifacts --output type=local,dest=tests/fixtures/sidplayer \
-    tests/fixtures/sidplayer
+docker build --target artifacts --output type=local,dest=tests/fixtures/sequencer \
+    tests/fixtures/sequencer
 ```
 
 ## Static SMC analysis
@@ -368,14 +370,14 @@ from jennings.coverage.report import write_data
 
 smc = analyze(mem, entries, cov=mpu.cov)
 assert not check(smc, mpu.cov)
-write_data(mpu.cov, [write_obligations(smc, "smc.txt", {0x1064: "seq_rd+1"}), "player.s"])
+write_data(mpu.cov, [write_obligations(smc, "smc.txt", {0x1064: "seq_rd+1"}), "sequencer.s"])
 ```
 
 ## Interrupts
 
 `analyze(..., vectors=VECTORS)` treats the vector bytes (default the 6502's IRQ/BRK `$FFFE`
 and NMI `$FFFA`; RAM vectors an OS handler jumps through, the caller adds, e.g.
-`vectors=VECTORS + (0x0314, 0x0316, 0x0318)` for a C64's) like code bytes: they get cells
+`vectors=VECTORS + (0x0220,)`) like code bytes: they get cells
 with writers, values and class `ctrl` (no `value` obligations). A store to a vector byte is
 read against the flow-sensitive state: when its partner byte was written on the same path
 the overlay holds the full new vector; a first byte stays pending until the partner write,
@@ -559,7 +561,7 @@ table it reads), `CONTROL` keeps the opcode byte, condition, operands and frames
 is the explicit taint of the stored byte. Pointer bytes or other data loads of constants
 feeding an address or a condition appear there as `CONST + pc` too.
 
-Sites are per `pc`, so one store serving three voices (`STA $D400,X`, X = 0, 7, 14) unions
+Sites are per `pc`, so one store serving three voices (`STA $B400,X`, X = 0, 7, 14) unions
 their taints. `stored`, `addressed` and `gated` are per memory location a data store (not a
 push, not a `Remap`-suppressed write) reaches, each unioned over every such store of every
 call:
@@ -578,8 +580,8 @@ call:
 f = C.explicit(mpu, play, 2_000)
 f.sites[(sta_pc, C.VALUE)]   # e.g. {C.CONST + lda_pc}: a table byte, read at lda_pc
 f.sites[(lda_pc, C.LOAD)]    # {pos}: the index
-f.stored[0xD400]             # {pos}: voice 0's, where f.sites[(sta_pc, C.VALUE)] has all three
-f.gated[0xD404]              # {flag}: the condition voice 0's gate register was stored under
+f.stored[0xB400]             # {pos}: voice 0's, where f.sites[(sta_pc, C.VALUE)] has all three
+f.gated[0xB404]              # {flag}: the condition voice 0's gate register was stored under
 ```
 
 **trajectory** records the persistent locations at each call's entry natively, one uint8
@@ -661,16 +663,9 @@ learned.
 repeat.
 
 Each taint is an interned sorted set of locations, and every union of two is memoised by the
-pair. Under a profile of the learner (Crank Crank Revolution, Hallax 2 Niobia test and A
-Pointless Quest, 2^18 calls each), a third of the learning is in that union, most of it the
-memo's hash probes and inserts rather than merging the sets. Holding each set as a bitset over
-a dense index of the locations met (two to four 64-bit words on most tunes, 13 on Crank) and
-gathering an instruction's inputs into one bitset interned once, in place of a memoised union
-per input, learned the same on all 49 states tried (`Learner.learned()` equal for both
-learners) but took 20 % longer, side by side on two CPUs each of a shared host: 75.1 s against
-90.2 s by data and control, 53.0 s against 62.9 s explicit. A memo hit is one probe with an
-inline key, and interning a gathered set probes too, after copying and combining its words;
-holding the sets as bitsets therefore does not pay, and the sets stay as they are.
+pair. A memo hit is one probe with an inline key; holding the sets as bitsets over a dense
+index of the locations would still probe to intern each gathered set, after copying and
+combining its words, so the sets stay as they are.
 `python tools/learn_bench.py STATES.pkl... [--dump DIR] [--against DIR]` times both learners on
 saved states and compares what they learn with another build's.
 
@@ -751,8 +746,8 @@ What is assumed, not checked:
 - the native core is the machine, and `flow_gen.rs` names every input of each opcode's
   outputs and addresses (`tools/gen_flow.py` reads both off the P-Code the core is generated
   from);
-- locations in `exclude` (by default the stack page and I/O) carry no state from call to
-  call. `Verdict.assumed` is every such location the claim leans on; where it is empty the
+- locations in `exclude` (by default the stack page; the caller adds its I/O ranges) carry
+  no state from call to call. `Verdict.assumed` is every such location the claim leans on; where it is empty the
   exclusion assumed nothing. The return frame `run_to_rts` pushes is rewritten at each call
   and is not state.
 
@@ -780,7 +775,7 @@ address outside that set is run again with it), and reports the accesses and edg
 certificate. It runs in stages of four times the calls each, from the start, each stage
 `jennings.memo.orbit` ([memo.md](memo.md)), which gives what `NativeMPU.orbit` gives without
 emulating what it has seen; tests hold the two equal on the closure. `Closure.calls` counts
-write-only memory too (the SID registers a play routine stores to, say), so it can exceed a
+write-only memory too (the device registers a play routine stores to, say), so it can exceed a
 closure of the feed locations by the calls that first write it, and exceed
 `tools/memo_orbit.py`'s count, whose state is all RAM outside the volatile ranges and no
 registers.
@@ -1079,13 +1074,14 @@ certifies both ways and by segments alone and compares their claims.
 
 ### Inputs
 
-Some hardware gives a byte the program does not determine: the SID's voice 3 oscillator and
-envelope readback, `$D41B` and `$D41C`, mirrored every `$20` through `$D7FF`. Such an address is an *input*: every load of it may return any byte. It
-is neither memory nor a reason to refuse a routine.
+Some hardware gives a byte the program does not determine: a noise generator's readback,
+say, at `$B41B` and `$B41C` and mirrored every `$20` through `$B7FF`. Such an address is an
+*input*: every load of it may return any byte. It is neither memory nor a reason to refuse a
+routine. The caller names the input ranges; there is no default.
 
 ```python
-voice3 = tuple((a, a + 2) for a in range(0xD41B, 0xD800, 0x20))  # (lo, hi) ranges
-cert = V.certify(ram, play, 2_000_000, inputs=voice3)  # either route
+noise = tuple((a, a + 2) for a in range(0xB41B, 0xB800, 0x20))  # (lo, hi) ranges
+cert = V.certify(ram, play, 2_000_000, inputs=noise)  # either route
 cert.reads                      # (pc, address) of every load of an input, not in cert.accesses
 got = V.verify(ram, cert)       # inputs=None: the certificate's; others fail as "input"
 got.ok, got.reads, got.reached, got.forks
@@ -1135,7 +1131,7 @@ run seen; every later call (or segment run) is a seen one on everything it reads
 ([certificates](#certificates-and-their-verification), [segments](#certificates-by-segments)),
 so it writes that register before any read of it, and the value the read left there is never
 read: the next call is the call it would be with the bytes flat RAM gave. Each window must settle before the next read, so two reads that only
-together change something (`lda $d41b / and $d41b`, each alone ANDed with the other's zero)
+together change something (`lda $b41b / and $b41b`, each alone ANDed with the other's zero)
 fail at the first, whose A has not settled where the second reads.
 
 The claim then holds for every input sequence. *Segments*: a later run of a segment is a seen

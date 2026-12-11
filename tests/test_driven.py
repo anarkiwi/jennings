@@ -32,7 +32,7 @@ SONG = """
     sta pos
 +   tay
     lda notes,y
-    sta $d400
+    sta $b400
     lda gate,y
     beq done
     ldy instr
@@ -100,9 +100,9 @@ down
     dec dir
 out
     lda wl
-    sta $d402
+    sta $b402
     lda wh
-    sta $d403
+    sta $b403
 done
     rts
 pos !byte 0
@@ -115,11 +115,11 @@ notes !fill 256, 7
 gate !byte 0
 !fill 255, 1
 """
-OUT = "    lda w\n    sta $d402"
+OUT = "    lda w\n    sta $b402"
 #: The swept value indexes a table at one call of the song only.
-INDEXED = OUT + "\n    lda pos\n    cmp #4\n    bne done\n    ldy w\n    lda big,y\n    sta $d405"
+INDEXED = OUT + "\n    lda pos\n    cmp #4\n    bne done\n    ldy w\n    lda big,y\n    sta $b405"
 #: The swept value is copied into a cell the next call reads.
-COPIED = OUT + "\n    lda copy\n    sta $d406\n    lda w\n    sta copy"
+COPIED = OUT + "\n    lda copy\n    sta $b406\n    lda w\n    sta copy"
 #: Two bytes, each set one past the other on alternate calls: they close on no song, only apart.
 STEPPED = SONG.replace("    ldy instr\n", "") + """
     lda pos
@@ -138,7 +138,7 @@ odd
 out
     lda a
     bne done
-    sta $d404
+    sta $b404
 done
     rts
 pos !byte 0

@@ -9,6 +9,7 @@ import networkx as nx
 import numpy as np
 import pytest
 
+from helpers import IO
 from jennings.coverage import components as C
 from jennings.coverage import counters
 from jennings.devices.mpu6502 import CONST, REG, Digraph
@@ -44,9 +45,9 @@ def test_locations_are_named_as_addresses_registers_and_constants():
 
 
 def test_spans_sort_ranges_and_pairs_and_split_stepped_ranges():
-    got = C.spans([range(0xD000, 0xE000), (0x10, 0x20), range(4, 9, 2)])
-    assert got == ((4, 5), (6, 7), (8, 9), (0x10, 0x20), (0xD000, 0xE000))
-    locs = [3, 4, 0x1F, 0x20, 0xD400, REG + 4]
+    got = C.spans([range(0xB000, 0xC000), (0x10, 0x20), range(4, 9, 2)])
+    assert got == ((4, 5), (6, 7), (8, 9), (0x10, 0x20), (0xB000, 0xC000))
+    locs = [3, 4, 0x1F, 0x20, 0xB400, REG + 4]
     assert C.excluded(locs, got).tolist() == [False, True, True, False, True, False]
 
 
@@ -111,16 +112,16 @@ def test_the_native_graph_refuses_edges_and_components_it_does_not_hold():
 @needs_native
 def test_learner_results_become_components_feeding_from_the_sites_they_taint():
     got = learner_result(
-        persistent=[1, 2, 3, 0x0150, 0xD012],
+        persistent=[1, 2, 3, 0x0150, 0xB012],
         deps={2: {1, 2}, 3: {3}, 0x0150: {2}},
         edges=[(0x1000, 0x1002), (0x1002, 0x1005)],
-        sites={(0x1002, "r"): {2}, (0x1005, "b"): {0xD012}, (0x1007, "v"): {3}},
+        sites={(0x1002, "r"): {2}, (0x1005, "b"): {0xB012}, (0x1007, "v"): {3}},
     )
-    comps = C._components(got, 10, (C.STACK, C.IO))
+    comps = C._components(got, 10, (C.STACK, IO))
     assert comps.persistent == (1, 2, 3) and comps.calls == 10
     assert comps.deps == {2: frozenset({1}), 0x0150: frozenset({2})}
     assert comps.edges == {(0x1000, 0x1002), (0x1002, 0x1005)}
-    assert comps.sites[(0x1005, "b")] == {0xD012} and comps.sites[(0x1007, "v")] == {3}
+    assert comps.sites[(0x1005, "b")] == {0xB012} and comps.sites[(0x1007, "v")] == {3}
     assert comps.closures == (frozenset({3}), frozenset({1, 2})) and comps.feed == {1, 2}
     assert comps.feeding == (1,)
 

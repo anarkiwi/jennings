@@ -26,7 +26,7 @@ def joint(**kw):
         "feed": (0x2000, 0x2001),
         "preperiod": 2,
         "period": 5,
-        "accesses": {(0x1000, C.LOAD): (0x2000, 0x2001), (0x1003, C.STORE): (0xD400,)},
+        "accesses": {(0x1000, C.LOAD): (0x2000, 0x2001), (0x1003, C.STORE): (0xB400,)},
         "edges": ((0x1000, 0x1003),),
     }
     return V.Certificate(**{**held, **kw})
@@ -39,7 +39,7 @@ def segmented(**kw):
         "acc": 0,
         "max_cycles": 1000,
         "remap": None,
-        "volatile": ((0xD000, 0xE000),),
+        "volatile": ((0xB000, 0xC000),),
         "cuts": (0x1010,),
         "lead": 1,
         "free": ((1, 0x2002),),

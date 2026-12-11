@@ -17,7 +17,7 @@ from test_memo import PLAY, machine
 pytestmark = pytest.mark.skipif(not NATIVE, reason="native core not built")
 
 MAX_CYCLES = 5_000
-IO = [range(0xD000, 0xE000)]
+IO = [range(0xB000, 0xC000)]
 
 #: Play jumps to itself.
 IDLE = """
@@ -195,7 +195,7 @@ def test_the_certificate_closure_reports_the_call():
 @pytest.mark.parametrize("src,states,end", STAYS, ids=NAMES)
 def test_the_machine_paths_end_at_the_call(src, states, end):
     ram = _ram(src)
-    mach = M.Machine([M.Latch(0xD020)], 1000)
+    mach = M.Machine([M.Latch(0xB020)], 1000)
     want = machine(ram).orbit(PLAY, 0, MAX_CYCLES, 1000, volatile=IO, machine=mach)
     assert want[:2] == (end, states)
     ref = M.reference_orbit(ram, PLAY, 0, MAX_CYCLES, 1000, mach, IO)

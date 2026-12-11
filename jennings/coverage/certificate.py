@@ -401,7 +401,7 @@ def by_segments(
     max_cycles=C.MAX_CYCLES,
     remap=None,
     remap_id=None,
-    exclude=(C.STACK, C.IO),
+    exclude=(C.STACK,),
     learn=C.CHUNK,
     afford=None,
     inputs=(),
@@ -468,9 +468,7 @@ def by_driven(state, pc, limit, *, comps=None, **kw):
         jennings.coverage.segments.Refused: no driven groups are found within ``limit`` calls.
     """
     remap, learn = kw.get("remap"), kw.get("learn", C.CHUNK)
-    remap_id, spans = _remap_id(remap, kw.get("remap_id")), _spans(
-        kw.get("exclude", (C.STACK, C.IO))
-    )
+    remap_id, spans = _remap_id(remap, kw.get("remap_id")), _spans(kw.get("exclude", (C.STACK,)))
     run = {"acc": kw.get("acc", 0), "max_cycles": kw.get("max_cycles", C.MAX_CYCLES)}
     if comps is None:
         ranges = tuple(range(lo, hi) for lo, hi in spans)
@@ -492,7 +490,7 @@ def certify(
     max_cycles=C.MAX_CYCLES,
     remap=None,
     remap_id=None,
-    exclude=(C.STACK, C.IO),
+    exclude=(C.STACK,),
     learn=C.CHUNK,
     driven=False,
     inputs=(),

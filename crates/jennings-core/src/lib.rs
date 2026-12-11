@@ -42,7 +42,7 @@ pub use device::{DevBus, Device, Machine};
 pub use facts::{
     fetch_calls, slot_calls, value_calls, Fetches, Opcodes, Placed, Seen, Slots, Valued,
 };
-pub use flat::{Access, FlatBus, FlatMemory, Hooks, NoHooks, RamBus};
+pub use flat::{Access, FlatBus, FlatMemory, Hooks, NoHooks, RamBus, Raster};
 pub use graph::Graph;
 pub use inputs::{Change, Check, Checked, Depends};
 pub use memo::{memo_orbit, memo_orbit_fibre, Grain, MemoStats};

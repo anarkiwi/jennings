@@ -18,13 +18,17 @@ from dataclasses import dataclass, field
 from jennings.devices.mpu6502 import MPU
 from jennings.memory import NativeMemory, ObservableMemory
 
-PAL_CPL, PAL_LINES = 63, 312
+#: The beam the raster model follows: cycles per line and lines.
+CPL, LINES = 50, 300
+#: The I/O block, and the beam counter and its control register (bit 8 in bit 7) in it.
+IO = (0x7000, 0x8000)
+COUNTER, CONTROL = 0x7012, 0x7011
 OVERLAY_PAGES = (0xA, 0xB, 0xE, 0xF)
 # 256-byte pages carrying the test's watches; never zero page, stack or vectors.
-READ_PAGES = tuple(range(0xC0, 0xC8)) + (0x9F, 0xD4)
-WRITE_PAGES = tuple(range(0xC4, 0xCC)) + (0x3F, 0xD4)
+READ_PAGES = tuple(range(0xC0, 0xC8)) + (0x9F, 0x74)
+WRITE_PAGES = tuple(range(0xC4, 0xCC)) + (0x3F, 0x74)
 REENTER = 1 / 300
-WATCHED = frozenset(READ_PAGES + WRITE_PAGES + (0xD0,))
+WATCHED = frozenset(READ_PAGES + WRITE_PAGES + (COUNTER >> 8,))
 
 
 def registers(mpu):
@@ -74,29 +78,29 @@ class _Side:
             mem = NativeMemory(prog.ram)
             for p, img in prog.overlays.items():
                 mem.set_page(p, img)
-            mem.io = True
-            mem.raster_model(False)
+            mem.io = IO
+            mem.raster_model(COUNTER, CONTROL, 7, CPL, LINES)
             self.ram = mem
         else:
             self.ram = bytearray(prog.ram)
             mem = ObservableMemory(subject=_Paged(self.ram, prog.overlays))
-            mem.subscribe_to_read((0xD011, 0xD012), self._raster)
+            mem.subscribe_to_read((CONTROL, COUNTER), self._raster)
         self.mem = mem
         self.mpu = MPU(memory=mem)
         self.mpu.bus_dummies = False
         for base in READ_PAGES:
             mem.subscribe_to_read(range(base << 8, (base + 1) << 8), self._read_a)
-        mem.subscribe_to_read(range(0xD400, 0xD420), self._read_b)
+        mem.subscribe_to_read(range(0x7400, 0x7420), self._read_b)
         for base in WRITE_PAGES:
             mem.subscribe_to_write(range(base << 8, (base + 1) << 8), self._write)
         if prog.log_writes:
             mem.subscribe_to_write(range(0x10000), self._log)
 
     def _raster(self, addr):
-        line = self.mpu.processorCycles // PAL_CPL % PAL_LINES
-        if addr == 0xD012:
+        line = self.mpu.processorCycles // CPL % LINES
+        if addr == COUNTER:
             return line & 0xFF
-        return self.ram[0xD011] & 0x7F | (line >> 8) << 7
+        return self.ram[CONTROL] & 0x7F | (line >> 8) << 7
 
     def _read_a(self, addr):
         self.counts[0] += 1

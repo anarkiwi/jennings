@@ -84,12 +84,12 @@ and access slots, as plain data. See [docs/facts.md](docs/facts.md).
 ## Command line
 
 ```bash
-jennings dis tune.sid -f --resolve                 # recursive descent from INIT/PLAY
-jennings dis drive.bin -f -e 600 --symbols 1541    # raw dump at $0000, ROM calls external
-jennings dis game.prg 0810:0900 --source > g.a     # ACME source that reassembles
-jennings xref kernal.bin@e000 0314 --symbols c64   # who reads/writes an address
-jennings find game.prg "8d ?? d4" --dis            # byte pattern search
-jennings run tune.sid --init --play 1000           # cycles, registers, changed memory
+jennings dis prog.bin@1000 -f -e 1000 --resolve   # recursive descent from an entry
+jennings dis dump.bin -f -e 600 --labels io.lbl    # raw dump at $0000, outside calls external
+jennings dis prog.bin@0800 0810:0900 --source > g.a  # ACME source that reassembles
+jennings xref rom.bin@e000 0300 --labels rom.lbl   # who reads/writes an address
+jennings find prog.bin@1000 "8d ?? b4" --dis       # byte pattern search
+jennings run prog.bin@1000 -D INIT=1000 -D PLAY=1003 --init --play 1000  # cycles, registers, changed memory
 ```
 
 See [docs/cli.md](docs/cli.md).
@@ -98,13 +98,14 @@ See [docs/cli.md](docs/cli.md).
 
 Wheels carry a Rust 6510 core (`jennings._core`) whose opcode semantics are generated
 from deity-informant's lifter. An `MPU` over a `NativeMemory` runs it; `run_until`,
-`run_to_rts` and `run_to_rts_until` release the GIL, so independent tunes run in parallel
+`run_to_rts` and `run_to_rts_until` release the GIL, so independent programs run in parallel
 threads. An sdist install keeps the pure-Python engine. See [docs/native.md](docs/native.md).
 
 ```python
 from jennings.memory import NativeMemory
 mem = NativeMemory(image)                 # 64 KiB, banked 4 KiB pages, watch sets
-mem.io = True; mem.raster_model(False)    # $D011/$D012 follow the PAL beam natively
+mem.io = (0xB000, 0xC000)                 # a 4 KiB-aligned I/O range: hooks answer there
+mem.raster_model(0xB012, 0xB011, 7, 63, 312)  # counter, control (bit 8 in bit 7), cycles/line, lines
 mpu = MPU(memory=mem)                     # mpu.native is True
 mpu.run_to_rts(play, 0, 200_000)
 ```

@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use jennings_core::{
     access_key, cells_digest, learn, memo_orbit, orbit, periods, run_to_rts, run_until, trajectory,
     Access, Accesses, AddrSet, Bus, CellSpans, Census, Cpu, End, FlatMemory, Grain, Hooks, Learn,
-    NoHooks, Period, Periodic, RamBus, Remap, Stop, Until, AS_IS, CONST, REG, ZERO,
+    NoHooks, Period, Periodic, RamBus, Raster, Remap, Stop, Until, AS_IS, CONST, REG, ZERO,
 };
 
 fn ram(prog: &[(u16, &[u8])]) -> Box<[u8; 0x10000]> {
@@ -160,23 +160,41 @@ fn flat_memory_pages_watches_observers() {
 }
 
 #[test]
-fn io_page_and_raster() {
+fn io_blocks_and_raster() {
+    // A counter at $9F12 with its bit 8 in bit 6 of $8F11, I/O at $8000-$9FFF.
+    let model = Raster {
+        counter: 0x9F12,
+        control: 0x8F11,
+        high_bit: 6,
+        cycles_per_line: 50,
+        lines: 300,
+    };
     let m = FlatMemory::new();
-    m.set_ram(0xD011, 0x1B);
-    m.set_raster(Some((63, 312)));
-    assert_eq!(m.raster(), Some((63, 312)));
-    m.set_now(63 * 300);
-    assert_eq!(m.peek(&mut NoHooks, 0xD012), 0);
-    m.set_io(true);
-    assert!(m.io());
-    assert_eq!(m.now(), 63 * 300);
-    assert_eq!(m.peek(&mut NoHooks, 0xD012), (300 & 0xFF) as u8);
-    assert_eq!(m.peek(&mut NoHooks, 0xD011), 0x9B);
-    assert_eq!(m.peek(&mut NoHooks, 0xD020), 0);
-    m.poke(&mut NoHooks, 0xD400, 9);
-    assert_eq!(m.ram(0xD400), 9);
+    m.set_ram(0x8F11, 0xBB);
+    m.set_raster(Some(model));
+    assert_eq!(m.raster(), Some(model));
+    m.set_now(50 * 290);
+    assert_eq!(m.peek(&mut NoHooks, 0x9F12), 0);
+    m.set_io(0b11 << 8);
+    assert_eq!(m.io(), 0x0300);
+    assert_eq!(m.now(), 50 * 290);
+    assert_eq!(m.peek(&mut NoHooks, 0x9F12), (290 & 0xFF) as u8);
+    assert_eq!(m.peek(&mut NoHooks, 0x8F11), 0xFB);
+    m.set_now(50 * (300 + 7));
+    assert_eq!(m.peek(&mut NoHooks, 0x9F12), 7);
+    assert_eq!(m.peek(&mut NoHooks, 0x8F11), 0xBB);
+    assert_eq!(m.peek(&mut NoHooks, 0xB012), 0);
+    assert_eq!(m.peek(&mut NoHooks, 0x9F13), 0);
+    m.poke(&mut NoHooks, 0x9400, 9);
+    assert_eq!(m.ram(0x9400), 9);
+    m.set_io(0b01 << 8);
+    m.set_now(50 * 290);
+    assert_eq!(m.peek(&mut NoHooks, 0x9F12), 0);
+    assert_eq!(m.peek(&mut NoHooks, 0x8F11), 0xFB);
+    m.set_io(0b11 << 8);
     m.set_raster(None);
-    assert_eq!(m.peek(&mut NoHooks, 0xD012), 0);
+    assert_eq!(m.peek(&mut NoHooks, 0x9F12), 0);
+    assert_eq!(m.peek(&mut NoHooks, 0x8F11), 0xBB);
 }
 
 #[test]
@@ -283,7 +301,7 @@ fn observe_ranges_replace_and_match_per_address() {
     let cases: &[&[(u32, u32)]] = &[
         &[(0xE000, 0x10000)],
         &[(0x0000, 0x10000)],
-        &[(0x003F, 0x0041), (0x0100, 0x0101), (0xD400, 0xD419)],
+        &[(0x003F, 0x0041), (0x0100, 0x0101), (0xB400, 0xB419)],
         &[(0x0005, 0x0005), (0x0080, 0x0040), (0xFFFF, 0x20000)],
         &[(0x0010, 0x0050), (0x0030, 0x0070)],
         &[],
@@ -780,14 +798,14 @@ fn learn_stops_at_a_call_that_does_not_return() {
 
 #[test]
 fn explicit_learn_names_constant_loads_and_drops_control() {
-    // LDX $10; LDA $1100,X; STA $D400; INX; STX $10; RTS
+    // LDX $10; LDA $1100,X; STA $B400; INX; STX $10; RTS
     let mut m = ram(&[(
         0x1000,
         &[
-            0xA6, 0x10, 0xBD, 0x00, 0x11, 0x8D, 0x00, 0xD4, 0xE8, 0x86, 0x10, 0x60,
+            0xA6, 0x10, 0xBD, 0x00, 0x11, 0x8D, 0x00, 0xB4, 0xE8, 0x86, 0x10, 0x60,
         ],
     )]);
-    let written: AddrSet = [0x10, 0xD400].into_iter().collect();
+    let written: AddrSet = [0x10, 0xB400].into_iter().collect();
     let (l, stop) = learn(
         &mut Cpu::new(),
         &mut *m,
@@ -805,8 +823,8 @@ fn explicit_learn_names_constant_loads_and_drops_control() {
     let dep = |loc: u32, src: u32| (loc as u64) << 32 | src as u64;
     assert!(l.sites.contains(&site(0x1005, 3, CONST + 0x1002)));
     assert!(l.sites.contains(&site(0x1002, 0, 0x10)));
-    assert!(l.deps.contains(&dep(0xD400, CONST + 0x1002)));
-    assert!(!l.deps.contains(&dep(0xD400, 0x10)));
+    assert!(l.deps.contains(&dep(0xB400, CONST + 0x1002)));
+    assert!(!l.deps.contains(&dep(0xB400, 0x10)));
     assert!(l.deps.contains(&dep(0x10, 0x10)));
 }
 
@@ -968,7 +986,7 @@ fn a_plain_memory_runs_on_its_ram_alone() {
     assert_eq!(bus.load(0x1000), 0xAD);
     bus.poke(0x2000, 5);
     assert_eq!((bus.peek(0x2000), mem.last_load()), (5, Some(0x1000)));
-    mem.set_io(true);
+    mem.set_io(1 << 0xD);
     assert!(RamBus::of(&mem).is_none());
 }
 

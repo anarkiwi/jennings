@@ -16,7 +16,7 @@ from jennings.coverage.smc import analyze
 from jennings.dataflow import flow
 from helpers import assemble_image
 
-ELF = Path(__file__).parent / "fixtures" / "sidplayer" / "sidplayer.prg.elf"
+ELF = Path(__file__).parent / "fixtures" / "sequencer" / "sequencer.bin.elf"
 HANDLERS = ("fx_off", "fx_vibrato", "fx_slide", "fx_pulse")
 ORG = 0x0800
 

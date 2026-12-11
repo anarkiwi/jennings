@@ -122,7 +122,7 @@ hit !byte 0
 
 
 def test_a_volatile_load_falls_back_to_the_memo():
-    ram, _ = image("    lda $d012\n    inc c\n    rts\nc !byte 0")
+    ram, _ = image("    lda $b012\n    inc c\n    rts\nc !byte 0")
     got = proven(ram, 100)
     assert (got[0], got[4]["route"]) == ("volatile", "fallback")
 
@@ -556,7 +556,7 @@ def test_fed_cells_the_census_records_need_no_trajectory(monkeypatch):
     """Where the census learned on records every fed cell, their rows come from it, and the
     proof is the one a trajectory gives."""
     ram, s = image(KEPT_FAR)
-    volatile = [range(0xD000, 0xE000)]
+    volatile = [range(0xB000, 0xC000)]
     plain = memo._fed(machine(ram), PLAY, 0, MAX_CYCLES, 31 * 37, volatile)
     seen = counted(monkeypatch)
     cells = [s["a"], s["b"], s["u"]]

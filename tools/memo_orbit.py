@@ -1,7 +1,7 @@
 """Time :func:`jennings.memo.orbit` on 64 KiB images and check it: with ``--brute`` against
 :meth:`~jennings.devices.mpu6502.NativeMPU.orbit`, each ``--fibre`` against it without one.
 
-    python tools/memo_orbit.py --pc 0x1003 --volatile 0xd000:0xe000 [--grain split]
+    python tools/memo_orbit.py --pc 0x1003 --volatile 0xb000:0xc000 [--grain split]
         [--limit N] [--brute] [--fibre 0x1b17,0x1aff|auto]... IMAGE...
 
 One row per image and fibre: the end and calls, the memo's counts, its bytes and the seconds

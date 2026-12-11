@@ -1,10 +1,10 @@
-; Three-voice SID playroutine: init (A = song), play (once per frame).
+; Three-voice tone sequencer: init (A = song), play (once per frame).
 ;
 ; Pattern bytes: $00 rest, $01-$53 note, $60-$7f duration ($60 = 1 tick),
 ; $80-$8f instrument, $90-$9f effect with one parameter byte, $ff end.
 ; Sequence bytes: pattern number, $ff restart.
 
-SID = 0xd400
+OUT = 0xb400
 NVOICES = 3
 
 .section .text.entry,"ax",@progbits
@@ -53,7 +53,7 @@ init_voice:
         cpx     #NVOICES
         bne     init_voice
         lda     #0x0f
-        sta     SID+24
+        sta     OUT+24
         rts
 
 ; X = voice: load the next pattern of the voice's sequence.
@@ -213,7 +213,7 @@ voices:
         ldx     #NVOICES-1
 voice:
         lda     voice_reg,x
-        sta     sidw+1
+        sta     outw+1
         lda     slide,x
         beq     vibrato
         lda     frq_lo,x
@@ -285,22 +285,22 @@ steady:
 write:
         ldy     #0
         lda     out_lo
-        jsr     sidw
+        jsr     outw
         iny
         lda     out_hi
-        jsr     sidw
+        jsr     outw
         ldy     #3
         lda     pulse,x
-        jsr     sidw
+        jsr     outw
         iny
         lda     ctrl,x
-        jsr     sidw
+        jsr     outw
         iny
         lda     ad,x
-        jsr     sidw
+        jsr     outw
         iny
         lda     sr,x
-        jsr     sidw
+        jsr     outw
         dex
         bmi     done
         jmp     voice
@@ -308,8 +308,8 @@ done:
         rts
 
 ; A = value, Y = register; the operand low byte selects the voice.
-sidw:
-        sta     SID,y
+outw:
+        sta     OUT,y
         rts
 
 .section .rodata,"a",@progbits

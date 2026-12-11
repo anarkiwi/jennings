@@ -49,7 +49,7 @@ def _legal_ops():
 def test_legal_opcodes_match_py65(new_mem):
     ref = py65.MPU(memory=bytearray(0x10000))
     vm = MPU(memory=new_mem(bytearray(0x10000)))
-    rng = np.random.default_rng(0xC64)
+    rng = np.random.default_rng(0x6502)
     bad = {}
     for op in _legal_ops():
         for _ in range(ITERS):

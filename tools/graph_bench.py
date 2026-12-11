@@ -48,11 +48,19 @@ def main(argv=None):
     ap.add_argument("states")
     ap.add_argument("--calls", type=int, default=1 << 18)
     ap.add_argument("--repeat", type=int, default=3)
+    ap.add_argument(
+        "--exclude",
+        type=lambda v: range(*(int(x, 16) for x in v.split(":"))),
+        action="append",
+        default=[],
+        metavar="LO:HI",
+        help="hex, a range excluded from state (repeatable)",
+    )
     args = ap.parse_args(argv)
     with open(args.states, "rb") as f:
         doc = pickle.load(f)
     state = C.machine(doc["states"][0])
-    comps = C.learn(state, doc["play"], args.calls, exclude=(C.IO,))
+    comps = C.learn(state, doc["play"], args.calls, exclude=tuple(args.exclude))
     deps, cells, tainted = comps.deps, comps.persistent, C._tainted(comps)
     edges = sum(1 for c in cells for s in deps.get(c, ()) if s in set(cells) and s != c)
     print(f"persistent {len(cells)}, edges {edges}, tainted {len(tainted)}")

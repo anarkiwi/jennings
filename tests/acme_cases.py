@@ -1,11 +1,11 @@
 """ACME sources with the files acme 0.97 writes for them, and sources it rejects."""
 
 SOURCES = {
-    "player": """!to "player.sid", plain
+    "player": """!to "player.bin", plain
 !cpu 6510
 ADDR = $1000
 * = 0
-!text "PSID"
+!text "HEAD"
 !be16 2, $7c
 !be16 init, play
 - !text "name"
@@ -125,7 +125,7 @@ fwd2 = $1234
 *=$1005, overlay
 !by 3, <*
 """,
-    "cbm": """!to "a.prg"
+    "cbm": """!to "a.bin"
 *=$c000
 lda #1 : asl : rol : ldx $12,y : stx $1234 : lda ($12,x)
 """,
@@ -163,11 +163,11 @@ EXPECTED = {
             "\tplay\t= $1003\t; ?\n"
         ),
         "out": bytes.fromhex(
-            "505349440002007c100010036e616d650000000000104c1d10ee2310b1f0d003"
+            "484541440002007c100010036e616d650000000000104c1d10ee2310b1f0d003"
             "4c10109d2010a202de201010fbef2410df2010a94060000102000385028103"
         ),
-        "player.sid": bytes.fromhex(
-            "505349440002007c100010036e616d650000000000104c1d10ee2310b1f0d003"
+        "player.bin": bytes.fromhex(
+            "484541440002007c100010036e616d650000000000104c1d10ee2310b1f0d003"
             "4c10109d2010a202de201010fbef2410df2010a94060000102000385028103"
         ),
     },
@@ -224,7 +224,7 @@ EXPECTED = {
         "out": bytes.fromhex("0200000000030500000000000000000001"),
     },
     "cbm": {
-        "a.prg": bytes.fromhex("00c0a9010a2ab6128e3412a112"),
+        "a.bin": bytes.fromhex("00c0a9010a2ab6128e3412a112"),
         "labels": "",
         "out": bytes.fromhex("a9010a2ab6128e3412a112"),
     },

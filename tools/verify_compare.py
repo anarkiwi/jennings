@@ -28,7 +28,7 @@ def verdicts(path, taints=V.TAINTS):
     their seconds, and whether all are equal; a refused certificate's text instead."""
     doc = pickle.loads(Path(path).read_bytes())
     kw = doc["kwargs"]
-    limit, inputs = kw.get("limit", F.LIMIT), kw.get("inputs", F.IO)
+    limit, inputs = kw.get("limit", F.LIMIT), kw.get("inputs", ())
     out = []
     for n, state in enumerate(dict.fromkeys(F._flat(s) for s in doc["states"])):
         rec = {"input": str(path), "state": n}
