@@ -4,7 +4,14 @@ import pytest
 from jennings.assembler import Assembler
 from jennings.coverage import CoverageMap, CoverageMPU, READ
 from jennings.coverage.report import held
-from jennings.coverage.smc import analyze, check, obligation_rows, obligations, write_obligations
+from jennings.coverage.smc import (
+    VECTORS,
+    analyze,
+    check,
+    obligation_rows,
+    obligations,
+    write_obligations,
+)
 from jennings.devices.mpu6502 import MPU
 from helpers import assemble_block, poke
 
@@ -171,30 +178,33 @@ def test_data_dependent_vector_unresolved():
     assert smc.unresolved_transfers == {lb["w1"]: {0x0000, 0x0001}}
 
 
-def test_kernal_stub_jmp_indirect():
+def test_ram_vector_stub_jmp_indirect():
     def handler(nxt):
-        return _install(0x0314, nxt, ["PLA", "TAY", "PLA", "TAX", "PLA", "RTI"])
+        return _install(0x0220, nxt, ["PLA", "TAY", "PLA", "TAX", "PLA", "RTI"])
 
     mem, lb = _asm(
         {
             0x0800: ["init:", "CLI", "loop:", "JMP {loop}"],
-            0x0900: ["stub:", "PHA", "TXA", "PHA", "TYA", "PHA", "jind:", "JMP ($0314)"],
+            0x0900: ["stub:", "PHA", "TXA", "PHA", "TYA", "PHA", "jind:", "JMP ($0220)"],
             0x0A00: ["ha:"] + handler("hb"),
             0x0B00: ["hb:"] + handler("ha"),
         },
         _FFFF=0x09,
-        _0315=0x0A,
+        _0221=0x0A,
     )
     cov = _run(mem, lb, 3)
     ha, hb, jind = lb["ha"], lb["hb"], lb["jind"]
     assert {(jind, ha), (jind, hb)} <= cov.edges
-    assert {(ha + 2, 0x0314, jind), (ha + 7, 0x0315, jind), (hb + 2, 0x0314, jind)} <= cov.defuse
-    assert {(0x0314, -1, ha), (0x0314, ha, hb), (0x0314, hb, ha)} <= cov.chains
+    assert {(ha + 2, 0x0220, jind), (ha + 7, 0x0221, jind), (hb + 2, 0x0220, jind)} <= cov.defuse
+    assert {(0x0220, -1, ha), (0x0220, ha, hb), (0x0220, hb, ha)} <= cov.chains
     assert (0xFFFE, lb["stub"], lb["stub"]) in cov.chains
-    smc = analyze(mem, {lb["init"]: {}, lb["stub"]: {"irq": True}})
-    assert smc.handlers == {lb["stub"]: {0xFFFE}, ha: {0x0314}, hb: {0x0314}}
-    assert smc.chain == {(ha, 0x0314, hb), (hb, 0x0314, ha)}
+    entries = {lb["init"]: {}, lb["stub"]: {"irq": True}}
+    smc = analyze(mem, entries, vectors=VECTORS + (0x0220,))
+    assert smc.handlers == {lb["stub"]: {0xFFFE}, ha: {0x0220}, hb: {0x0220}}
+    assert smc.chain == {(ha, 0x0220, hb), (hb, 0x0220, ha)}
     assert not _missing(smc, cov) and not check(smc, cov)
+    unnamed = analyze(mem, entries)
+    assert unnamed.handlers == {lb["stub"]: {0xFFFE}} and not unnamed.chain
 
 
 def test_check_flags_unpredicted_vector_writer(raster):

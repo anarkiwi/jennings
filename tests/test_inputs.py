@@ -18,6 +18,8 @@ from jennings.memory import NATIVE
 native = pytest.mark.skipif(not NATIVE, reason="native core not built")
 
 PLAY = T.PLAY
+#: The input ranges the routines below read: ``$D41B``-``$D41C`` and its mirrors to ``$D7FF``.
+VOICE3 = tuple((a, a + 2) for a in range(0xD41B, 0xD800, 0x20))
 #: A counter of period 4 that indexes a table: every routine below has a cover of 4 calls.
 TICK = """
     ldx c
@@ -71,7 +73,7 @@ def scripts():
 def brute(ram, calls, script):
     """``(access keys, edge keys)`` of ``calls`` calls, each load of an input ``script()``."""
     m = C.machine(ram)
-    m.memory.subscribe_to_read(I.addresses(V.VOICE3), lambda _addr: script())
+    m.memory.subscribe_to_read(I.addresses(VOICE3), lambda _addr: script())
     acc, edges = set(), set()
     for _ in range(calls):
         trace, log = m.run_to_rts_accesses(PLAY, 0, C.MAX_CYCLES)
@@ -108,16 +110,16 @@ def test_without_inputs_a_load_of_voice_3_is_assumed_or_refused_never_ram(name):
 def test_a_load_of_an_input_is_given_only_where_it_reaches_only_volatile_stores(name, route):
     ram, change = routine(name), ROUTINES[name][1]
     if route == "joint":
-        cert = V.certify(ram, PLAY, 5000, learn=64, inputs=V.VOICE3)
+        cert = V.certify(ram, PLAY, 5000, learn=64, inputs=VOICE3)
         assert isinstance(cert, V.Certificate)
     elif name == "back":
         with pytest.raises(S.Refused, match="reads volatile \\$D40F"):
-            segmented(ram, inputs=V.VOICE3)
+            segmented(ram, inputs=VOICE3)
         return
     else:
-        cert = segmented(ram, inputs=V.VOICE3)
-    assert cert.inputs == V.VOICE3 and cert.calls == 4
-    assert not I.split(cert.accesses, V.VOICE3)[1]
+        cert = segmented(ram, inputs=VOICE3)
+    assert cert.inputs == VOICE3 and cert.calls == 4
+    assert not I.split(cert.accesses, VOICE3)[1]
     assert {a for _, a in cert.reads} <= {0xD41B, 0xD43C}
     got = V.verify(ram, cert)
     assert got.reads == cert.reads
@@ -143,7 +145,7 @@ def test_a_load_of_an_input_is_given_only_where_it_reaches_only_volatile_stores(
 @native
 def test_a_load_of_an_input_that_steers_a_later_call_makes_what_the_claim_lacks():
     ram = routine("state")
-    cert = V.certify(ram, PLAY, 5000, learn=64, inputs=V.VOICE3)
+    cert = V.certify(ram, PLAY, 5000, learn=64, inputs=VOICE3)
     acc, edges = brute(ram, 16, lambda: 1)
     assert not (edges <= claimed(cert)[1] and acc <= claimed(cert)[0])
 
@@ -180,7 +182,7 @@ tab !fill 32, 0
 )
 def test_a_load_of_an_input_in_a_segment_is_made_again_within_the_segment(body, change):
     ram, s = T.image(VOICE_LOOP.format(body=body))
-    cert = segmented(ram, inputs=V.VOICE3)
+    cert = segmented(ram, inputs=VOICE3)
     assert s["loop"] in cert.cuts and cert.calls < 29 * 31
     got = V.verify(ram, cert)
     if change is None:
@@ -196,9 +198,9 @@ def test_a_load_of_an_input_in_a_segment_is_made_again_within_the_segment(body, 
 @native
 def test_the_inputs_are_the_certificates_and_reads_are_never_accesses():
     ram = routine("store")
-    cert = V.certify(ram, PLAY, 5000, learn=64, inputs=V.VOICE3)
+    cert = V.certify(ram, PLAY, 5000, learn=64, inputs=VOICE3)
     assert V.from_dict(json.loads(json.dumps(cert.to_dict()))) == cert
-    assert V.verify(ram, cert, inputs=V.VOICE3).ok
+    assert V.verify(ram, cert, inputs=VOICE3).ok
     got = V.verify(ram, cert, inputs=())
     assert got.failed == "input" and got.detail == "the inputs are not those certified"
     load = {**cert.accesses, (cert.reads[0][0], C.LOAD): (0xD41B,)}
@@ -216,7 +218,7 @@ def test_the_inputs_are_the_certificates_and_reads_are_never_accesses():
 @native
 def test_runs_made_again_past_their_bound_fail_the_replay(monkeypatch):
     ram = routine("store")
-    cert = V.certify(ram, PLAY, 5000, learn=64, inputs=V.VOICE3)
+    cert = V.certify(ram, PLAY, 5000, learn=64, inputs=VOICE3)
     monkeypatch.setattr(I, "MAX_FORKS", 100)
     got = V.verify(ram, cert)
     assert got.failed == "replay" and "runs made again" in got.detail
@@ -250,17 +252,17 @@ def test_accesses_split_into_data_and_loads_of_inputs():
     assert got == {(0x1000, C.LOAD): (0xD41D,), (0x1003, C.STORE): (0xD41B,)}
     assert reads == ((0x1000, 0xD41B), (0x1000, 0xD41C))
     assert I.split(acc, ()) == (acc, ())
-    assert I.addresses(V.VOICE3)[:3] == [0xD41B, 0xD41C, 0xD43B]
-    assert len(I.addresses(V.VOICE3)) == 64
+    assert I.addresses(VOICE3)[:3] == [0xD41B, 0xD41C, 0xD43B]
+    assert len(I.addresses(VOICE3)) == 64
 
 
 @native
 @pytest.mark.parametrize("name", ["store", "branch"])
 def test_checking_in_parts_is_checking_in_one(name, monkeypatch):
     ram = routine(name)
-    whole = I.check(ram, PLAY, 4096, V.VOICE3, volatile=(C.IO,))
+    whole = I.check(ram, PLAY, 4096, VOICE3, volatile=(C.IO,))
     monkeypatch.setattr(C, "CHUNK", 1024)
-    parts = I.check(ram, PLAY, 4096, V.VOICE3, volatile=((0xD000, 0xE000),))
+    parts = I.check(ram, PLAY, 4096, VOICE3, volatile=((0xD000, 0xE000),))
     assert (parts.sites, parts.reached) == (whole.sites, whole.reached)
     assert [(d.pc, d.change, d.call) for d in parts.dependent] == [
         (d.pc, d.change, d.call) for d in whole.dependent
@@ -280,8 +282,8 @@ def _driven(ram, cells):
 def _examined(ram, calls, cuts, lead, given):
     """The :class:`~V.Segmented` :func:`S.examine` bears out, ``given`` its free locations,
     values, driven groups and tuples."""
-    found = S.examine(ram, PLAY, calls, cuts, lead=lead, inputs=V.VOICE3, **given)
-    accesses, reads = I.split(V._accesses(found.trace.accesses), V.VOICE3)
+    found = S.examine(ram, PLAY, calls, cuts, lead=lead, inputs=VOICE3, **given)
+    accesses, reads = I.split(V._accesses(found.trace.accesses), VOICE3)
     return V.Segmented(
         state=V.state_digest(ram),
         pc=PLAY,
@@ -301,7 +303,7 @@ def _examined(ram, calls, cuts, lead, given):
         edges=V._edges(found.trace.edges),
         driven=given.get("driven", ()),
         tuples=given.get("tuples", ()),
-        inputs=V.VOICE3,
+        inputs=VOICE3,
         reads=reads,
     )
 
@@ -334,13 +336,14 @@ def test_a_load_of_an_input_in_a_segment_made_again_with_free_values_is_dependen
 
 
 @native
-def test_the_tool_certifies_with_voice_3_as_inputs(tmp_path, capsys):
+def test_the_tool_certifies_with_the_given_inputs(tmp_path, capsys):
     import cover_verify  # pylint: disable=import-outside-toplevel
 
     path = tmp_path / "store.bin"
     path.write_bytes(bytes(routine("store")))
-    cover_verify.main([str(path), "--pc", "1000", "--inputs"])
-    cover_verify.main([str(path), "--pc", "1000", "--inputs", "--segments", "--limit", "5000"])
+    given = ["--inputs", "d41b:d41d", "--inputs", "d43b:d43d"]
+    cover_verify.main([str(path), "--pc", "1000", *given])
+    cover_verify.main([str(path), "--pc", "1000", *given, "--segments", "--limit", "5000"])
     rows = [r for r in capsys.readouterr().out.splitlines() if str(path) in r]
     assert len(rows) == 2 and all("| ok |" in r for r in rows)
 
@@ -367,7 +370,7 @@ def test_load_keys_and_loads_of_inputs():
     keys = I.load_keys(((0x1000, 0xD41B), (0x1003, 0xD43C)))
     assert keys.tolist() == [0x1000 << 17 | 0xD41B, 0x1003 << 17 | 0xD43C]
     acc = np.append(keys, 0x1006 << 17 | 1 << 16 | 0xD41C)
-    assert I.loads_of(acc, V.VOICE3).tolist() == [0xD41B, 0xD43C]
+    assert I.loads_of(acc, VOICE3).tolist() == [0xD41B, 0xD43C]
     assert I.load_keys(()).size == 0
 
 
@@ -375,8 +378,8 @@ def test_an_input_tainting_a_site_or_a_value_is_seen():
     site = np.array([(0x1000 << 2) << C.SITE_BITS | 0xD41B], np.uint64).tobytes()
     dep = np.array([0x2000 << 32 | 0xD41C], np.uint64).tobytes()
     none = np.zeros(0, np.uint64).tobytes()
-    assert I.tainted({"sites": site, "deps": none}, V.VOICE3)
-    assert I.tainted({"sites": none, "deps": dep}, V.VOICE3)
+    assert I.tainted({"sites": site, "deps": none}, VOICE3)
+    assert I.tainted({"sites": none, "deps": dep}, VOICE3)
     assert not I.tainted({"sites": none, "deps": dep}, ((0xD000, 0xD100),))
 
 
@@ -398,14 +401,14 @@ def test_a_check_is_verdict_fields(found, failed, monkeypatch):
         return reads
 
     monkeypatch.setattr(I, "check", check)
-    cert = V.Certificate("", 0x1000, 0, 99, (), None, (), 0, 4, {}, (), inputs=V.VOICE3)
+    cert = V.Certificate("", 0x1000, 0, 99, (), None, (), 0, 4, {}, (), inputs=VOICE3)
     got, seen = I.verified(
         b"", cert, (None, np.zeros(0, np.int64)), (((0xD000, 0xE000),), (), 0, ())
     )
     assert (got and got[0]) == failed and seen["forks"] == 255 and seen["reached"] == reads.reached
     assert failed != "inputs" or got[1] == "why"
     ((args, kw),) = calls
-    assert args[1:] == (0x1000, 4, V.VOICE3) and kw["volatile"] == ((0xD000, 0xE000),)
+    assert args[1:] == (0x1000, 4, VOICE3) and kw["volatile"] == ((0xD000, 0xE000),)
     assert kw["max_cycles"] == 99
 
 
@@ -443,7 +446,7 @@ def test_the_calls_are_checked_in_parts_each_with_its_share_of_the_lead(monkeypa
     monkeypatch.setattr(
         C, "starts", lambda state, pc, bounds, *run: [Machine() for _ in bounds[1:]]
     )
-    got = I.check(b"", 0x1000, 3 * C.CHUNK, V.VOICE3, cuts=(0x1010,), lead=C.CHUNK + 5)
+    got = I.check(b"", 0x1000, 3 * C.CHUNK, VOICE3, cuts=(0x1010,), lead=C.CHUNK + 5)
     assert sorted(args[3] for args in made) == sorted(leads)
     assert {args[4] for args in made} == {I.MAX_FORKS // 3}
     assert all(args[2] == [0x1010] for args in made) and len(made[0][0]) == 64

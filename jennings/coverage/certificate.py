@@ -29,7 +29,6 @@ __all__ = [
     "Closure",
     "CARRIED",
     "REGISTERS",
-    "VOICE3",
     "TAINTS",
     "state_digest",
     "remap_digest",
@@ -57,8 +56,6 @@ _DRIVEN = 16 * C.CHUNK
 _LOAD, _STORE = C.ACCESSES.index("load"), C.ACCESSES.index("store")
 _SITE = {0: "address", 1: "address", 2: "control"}
 _WHAT = {0: "the address of the load", 1: "the address of the store", 2: "where control goes"}
-#: The SID's voice 3 readback and its mirrors, as ``inputs`` takes them.
-VOICE3 = I.VOICE3
 
 
 def _nested(value, kind):
@@ -518,7 +515,7 @@ def certify(
         learn: the calls the components are first learned over (``cover``'s ``first``).
         driven: whether to look for driven groups too (each costs runs made again).
         inputs: ``(lo, hi)`` address ranges (as ``exclude``) whose every load returns any
-            byte: never a feed, and listed apart as ``reads`` (:data:`VOICE3`, say).
+            byte: never a feed, and listed apart as ``reads``.
         machine: a :class:`~jennings.machine.Machine`, whose answered addresses are then
             inputs and whose cap is the cycle limit (``docs/devices.md``).
         segments: False to raise :class:`Segmenting` where segments would be searched.

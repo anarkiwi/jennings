@@ -77,7 +77,7 @@ from jennings.coverage import CoverageMPU, CoverageMap, EXEC, call, one_way
 
 mpu = CoverageMPU(pc=0x0800)          # drop-in MPU; mpu.cov survives reset()
 ...                                   # load code, mpu.step() / mpu.irq() / mpu.nmi()
-call(mpu, 0x1000, a=0, raster=64)     # run to RTS; $D012 = instructions // 64 & $FF before each
+call(mpu, 0x1000, a=0, counter=(0x0300, 64))  # run to RTS; $0300 = instructions // 64 & $FF before each
 cov = mpu.cov
 executed = (cov.flags & EXEC).nonzero()[0]
 one_way(cov, mpu.memory)              # {(branch pc, target never taken)}
@@ -128,9 +128,10 @@ handler for IRQ/NMI. `CoverageVM.vector_target` holds the last target taken thro
 pointer, the previous target of the next `chains` record. `save` writes one `.npz`;
 `CoverageMap.load` reads it back (files without the newer keys load with them empty).
 
-`call(mpu, addr, a=0, x=0, y=0, max_steps=1_000_000, raster=None)` pushes the sentinel
-`RETURN` and steps until it returns there; with `raster`, `$D012` holds
-`n // raster & $FF` before the `n`-th instruction, so raster polls in init code terminate.
+`call(mpu, addr, a=0, x=0, y=0, max_steps=1_000_000, counter=None)` pushes the sentinel
+`RETURN` and steps until it returns there; with `counter=(address, steps)`, the byte at
+`address` holds `n // steps & $FF` before the `n`-th instruction, so code polling a
+hardware counter there terminates. There is no default address: the caller names it.
 
 `jennings.coverage.cfg` holds the static flow helpers: `successors(mem, pc)`,
 `instruction_bytes(mem, starts)` (`bool[65536]` of every byte of the instructions starting
@@ -372,8 +373,9 @@ write_data(mpu.cov, [write_obligations(smc, "smc.txt", {0x1064: "seq_rd+1"}), "p
 
 ## Interrupts
 
-`analyze(..., vectors=VECTORS)` treats the vector bytes (default IRQ/BRK `$FFFE`, NMI
-`$FFFA`, KERNAL CINV `$0314`, CBINV `$0316`, NMINV `$0318`) like code bytes: they get cells
+`analyze(..., vectors=VECTORS)` treats the vector bytes (default the 6502's IRQ/BRK `$FFFE`
+and NMI `$FFFA`; RAM vectors an OS handler jumps through, the caller adds, e.g.
+`vectors=VECTORS + (0x0314, 0x0316, 0x0318)` for a C64's) like code bytes: they get cells
 with writers, values and class `ctrl` (no `value` obligations). A store to a vector byte is
 read against the flow-sensitive state: when its partner byte was written on the same path
 the overlay holds the full new vector; a first byte stays pending until the partner write,
@@ -381,7 +383,7 @@ a point where an interrupt may be taken (I may be 0), or the entry's exit, and t
 then seen is installed. A constant pair (image or constant stores only) becomes an analysed
 entry in interrupt context: I=1 and an interrupt frame whose RTI return exits. A
 data-dependent vector lands in `unresolved_transfers` at its writers. A vector's image value
-becomes a handler once it is analysed code, and a `JMP (ind)` through a vector (a KERNAL
+becomes a handler once it is analysed code, and a `JMP (ind)` through a vector (an OS
 stub) enters its targets as their own handlers.
 
 | `SmcMap` field | meaning |
@@ -1078,12 +1080,12 @@ certifies both ways and by segments alone and compares their claims.
 ### Inputs
 
 Some hardware gives a byte the program does not determine: the SID's voice 3 oscillator and
-envelope readback, `$D41B` and `$D41C`, mirrored every `$20` through `$D7FF`
-(`certificate.VOICE3`). Such an address is an *input*: every load of it may return any byte. It
+envelope readback, `$D41B` and `$D41C`, mirrored every `$20` through `$D7FF`. Such an address is an *input*: every load of it may return any byte. It
 is neither memory nor a reason to refuse a routine.
 
 ```python
-cert = V.certify(ram, play, 2_000_000, inputs=V.VOICE3)  # either route
+voice3 = tuple((a, a + 2) for a in range(0xD41B, 0xD800, 0x20))  # (lo, hi) ranges
+cert = V.certify(ram, play, 2_000_000, inputs=voice3)  # either route
 cert.reads                      # (pc, address) of every load of an input, not in cert.accesses
 got = V.verify(ram, cert)       # inputs=None: the certificate's; others fail as "input"
 got.ok, got.reads, got.reached, got.forks
@@ -1159,7 +1161,7 @@ stack page that is not an input as memory silently: the joint route lists it in 
 `assumed` otherwise.
 
 `python tools/break_check.py tools/breaks/inputs.toml` breaks each check above on purpose;
-`tools/cover_verify.py --inputs` certifies with `VOICE3` as inputs.
+`tools/cover_verify.py --inputs LO:HI` (repeatable, hex) certifies with those ranges as inputs.
 
 ### Counters and state nothing follows
 

@@ -1,6 +1,6 @@
 """Reads of inputs, each made again with every other byte (``docs/coverage.md``).
 
-An input is an address whose value the program does not determine (the SID's voice 3
+An input is an address whose value the program does not determine (a noise generator's
 readback): :func:`check` runs calls with every data load of one made again with each other
 byte, and :func:`dependent` names each read shown to reach more than volatile stores.
 """
@@ -19,7 +19,6 @@ from jennings.coverage import components as C
 from jennings.devices.mpu6502 import MAX_FORKS, Inputs
 
 __all__ = [
-    "VOICE3",
     "Dependent",
     "Reads",
     "check",
@@ -32,9 +31,6 @@ __all__ = [
     "tainted",
     "returned",
 ]
-
-#: The SID's voice 3 readback ``$D41B``-``$D41C`` and its mirrors to ``$D7FF``, as ranges.
-VOICE3 = tuple((a, a + 2) for a in range(0xD41B, 0xD800, 0x20))
 
 
 @dataclass(frozen=True)

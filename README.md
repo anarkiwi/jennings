@@ -72,8 +72,8 @@ measures each one's cycle and gives the calls that cover every access and edge i
 `jennings.coverage.certificate` records that claim and verifies it by replay, and where voices
 repeat each with its own period certifies them by segments of a call instead,
 and `certify(driven=True)` sets apart state nothing else follows (a pulse sweep) as driven
-groups checked by runs made again, and `certify(inputs=...)` takes hardware reads (the SID's
-voice 3) as any byte, each read made again with every other;
+groups checked by runs made again, and `certify(inputs=...)` takes hardware reads (`(lo, hi)`
+ranges the caller names) as any byte, each read made again with every other;
 `jennings.coverage.counters` finds the counters and the state nothing follows. See
 [docs/coverage.md](docs/coverage.md).
 
