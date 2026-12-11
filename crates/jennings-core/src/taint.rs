@@ -14,6 +14,7 @@ use crate::access::{Accesses, Remap};
 use crate::bus::Bus;
 use crate::census::{Census, Classes};
 use crate::cpu::Cpu;
+use crate::flat::{Digest, FlatMemory};
 use crate::flow_gen::FLOW;
 use crate::orbit::Keys;
 use crate::run::{run_to_rts, AddrSet, Stop};
@@ -1026,7 +1027,12 @@ pub fn value<B>(cpu: &Cpu, bus: &mut B, peek: &mut impl FnMut(&mut B, u16) -> u8
     if loc < REG {
         return peek(bus, loc as u16);
     }
-    match loc - REG {
+    reg_value(cpu, loc - REG)
+}
+
+/// The value of `PcodeVM` register index `r` in `cpu`; 0 for one the core does not hold.
+fn reg_value(cpu: &Cpu, r: u32) -> u8 {
+    match r {
         0 => cpu.a,
         1 => cpu.x,
         2 => cpu.y,
@@ -1081,11 +1087,58 @@ pub fn cells_digest<B>(
     peek: &mut impl FnMut(&mut B, u16) -> u8,
     cells: &[u32],
 ) -> u128 {
-    let (mut h0, mut h1) = (Fx(0x243F_6A88_85A3_08D3), Fx(0x1319_8A2E_0370_7344));
-    for (k, &c) in cells.iter().enumerate() {
-        let v = (k as u64) << 8 | value(cpu, bus, peek, c) as u64;
-        h0.add(v);
-        h1.add(v.rotate_left(29) ^ 0xA409_3822_299F_31D0);
+    let mut h = Digest::new();
+    let (chunks, rest) = cells.as_chunks::<16>();
+    let mut block = [0u8; 16];
+    for c in chunks {
+        for (b, &loc) in block.iter_mut().zip(c) {
+            *b = value(cpu, bus, peek, loc);
+        }
+        h.block(&block, 0);
     }
-    (h0.finish() as u128) << 64 | h1.finish() as u128
+    block = [0; 16];
+    for (b, &loc) in block.iter_mut().zip(rest) {
+        *b = value(cpu, bus, peek, loc);
+    }
+    h.block(&block, rest.len() as u64);
+    h.finish(cells.len() as u64)
+}
+
+/// `cells` as the runs of consecutive addresses and the registers among them, for a digest of
+/// their values read straight from RAM.
+pub struct CellSpans {
+    spans: Vec<(u32, u32)>,
+    regs: Vec<u32>,
+}
+
+impl CellSpans {
+    pub fn new(cells: &[u32]) -> Self {
+        let (mut spans, mut regs) = (Vec::<(u32, u32)>::new(), Vec::new());
+        for &c in cells {
+            if c >= REG {
+                regs.push(c - REG);
+            } else if let Some(last) = spans.last_mut().filter(|s| s.1 == c) {
+                last.1 += 1;
+            } else {
+                spans.push((c, c + 1));
+            }
+        }
+        CellSpans { spans, regs }
+    }
+
+    /// A 16-byte digest of the cells' values, the memory read from `ram` as plain RAM: equal
+    /// values give an equal digest.
+    pub fn digest(&self, cpu: &Cpu, ram: &FlatMemory) -> u128 {
+        let d = ram.digest(self.spans.iter().copied());
+        let mut h = Digest::new();
+        h.mix(d as u64, (d >> 64) as u64);
+        for r in self.regs.chunks(16) {
+            let mut block = [0u8; 16];
+            for (b, &r) in block.iter_mut().zip(r) {
+                *b = reg_value(cpu, r);
+            }
+            h.block(&block, r.len() as u64);
+        }
+        h.finish(self.regs.len() as u64)
+    }
 }

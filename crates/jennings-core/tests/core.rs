@@ -2,8 +2,8 @@ use std::cell::RefCell;
 
 use jennings_core::{
     access_key, cells_digest, learn, memo_orbit, orbit, periods, run_to_rts, run_until, trajectory,
-    Access, Accesses, AddrSet, Bus, Census, Cpu, End, FlatMemory, Grain, Hooks, Learn, NoHooks,
-    Period, Periodic, RamBus, Remap, Stop, Until, AS_IS, CONST, REG, ZERO,
+    Access, Accesses, AddrSet, Bus, CellSpans, Census, Cpu, End, FlatMemory, Grain, Hooks, Learn,
+    NoHooks, Period, Periodic, RamBus, Remap, Stop, Until, AS_IS, CONST, REG, ZERO,
 };
 
 fn ram(prog: &[(u16, &[u8])]) -> Box<[u8; 0x10000]> {
@@ -993,4 +993,25 @@ fn an_orbit_ends_at_a_call_that_does_not_return() {
     let o = memo_orbits(&third, 100, None, &none, None);
     assert_eq!((o.end, o.states), (End::Cycles, 3));
     assert!(o.edges.contains(&(0x1008 << 16 | 0x1008)));
+}
+
+#[test]
+fn cell_spans_digest_the_values_of_their_cells_alone() {
+    let (m, mut c) = (FlatMemory::new(), Cpu::new());
+    let cells = [0x10, 0x11, 0x12, 0x40, REG + 2, 0x41, 0xFFFF];
+    let sp = CellSpans::new(&cells);
+    let d = sp.digest(&c, &m);
+    m.set_ram(0x13, 1);
+    c.a = 5;
+    assert_eq!(sp.digest(&c, &m), d);
+    for (addr, v) in [(0x12, 1), (0x41, 1), (0xFFFF, 1)] {
+        m.set_ram(addr, v);
+        assert_ne!(sp.digest(&c, &m), d);
+        m.set_ram(addr, 0);
+    }
+    c.y = 1;
+    assert_ne!(sp.digest(&c, &m), d);
+    c.y = 0;
+    assert_eq!(sp.digest(&c, &m), d);
+    assert_ne!(CellSpans::new(&cells[..6]).digest(&c, &m), d);
 }

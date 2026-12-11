@@ -64,33 +64,11 @@ PROGRAM = {
 }
 
 
-def assemble(source: str, org: int) -> bytes:
-    """Two-pass assemble ``label: op operand`` lines; a bare-identifier operand is a label."""
-    asm = Assembler(MPU())
-    lines = [
-        (label.strip(), stmt.strip())
-        for label, _, stmt in (raw.strip().rpartition(":") for raw in source.strip().splitlines())
-    ]
-    labels = {}
-    for _pass in range(2):
-        pc, out = org, bytearray()
-        for label, stmt in lines:
-            if label:
-                labels[label] = pc
-            op, _, arg = stmt.partition(" ")
-            if arg.isidentifier():
-                arg = "$%04X" % labels.get(arg, pc)
-            code = bytes(asm.assemble(("%s %s" % (op, arg)).strip(), pc))
-            out += code
-            pc += len(code)
-    return bytes(out)
-
-
 def image() -> bytearray:
     """64 KiB with the program, IRQ vector, SID table and zp pointers; ``$01=$35``."""
     ram = bytearray(0x10000)
     for org, src in PROGRAM.items():
-        code = assemble(src, org)
+        code = Assembler(MPU()).assemble_program(src, org)[0]
         ram[org : org + len(code)] = code
     ram[0], ram[1] = 0x2F, 0x35
     ram[0xFFFE], ram[0xFFFF] = IRQ & 0xFF, IRQ >> 8
