@@ -18,10 +18,10 @@ use jennings_core::DevBus;
 use jennings_core::Raster;
 use jennings_core::{
     cells_digest, cut_calls_given, fetch_calls, memo_orbit, memo_orbit_fibre, orbit, periods,
-    run_to_rts, run_until, slot_calls, trajectory, value_calls, Access, Accesses, AddrSet, Bus,
-    CellSpans, Census, Change, Check, Cpu, End, Fetches, FlatBus, FlatMemory, Given, Grain, Graph,
-    Hooks, Learn, Opcodes, Periodic, Placed, RamBus, Remap, Segment, Slots, Stop, Trace, Until,
-    Valued, BASE, CONST, MAX_FORKS, MAX_SEGMENTS, REG,
+    run_to_rts, run_until, slot_calls, stored_calls, trajectory, value_calls, Access, Accesses,
+    AddrSet, Bus, CellSpans, Census, Change, Check, Cpu, End, Fetches, FlatBus, FlatMemory, Given,
+    Grain, Graph, Hooks, Learn, Opcodes, Periodic, Placed, RamBus, Remap, Segment, Slots, Stop,
+    Stored, Trace, Until, Valued, BASE, CONST, MAX_FORKS, MAX_SEGMENTS, REG,
 };
 use machine::PyMachine;
 use pyo3::buffer::PyBuffer;
@@ -1520,6 +1520,40 @@ impl Core {
         Ok(reason(r))
     }
 
+    /// `calls` more calls of `pc` with `acc` (each as `run_to_rts`), every value their writes
+    /// store to a byte of `stored` added to it (`jennings_core::stored_calls`), and where given
+    /// each added to `census`, which must have run as many calls as `stored`: "sp" unless a
+    /// call ended otherwise; with a census, a call that does not return ends the run.
+    #[pyo3(signature = (stored, pc, acc, max_cycles, calls, census=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn stored_calls<'py>(
+        &self,
+        py: Python<'py>,
+        stored: &Bound<'py, PyStored>,
+        pc: u16,
+        acc: i64,
+        max_cycles: u64,
+        calls: usize,
+        census: Option<&Bound<'py, PyCensus>>,
+    ) -> PyResult<&'static str> {
+        let mut s = stored.borrow_mut();
+        let st: &mut Stored = &mut s.0;
+        let mut cen = census.map(|c| c.borrow_mut());
+        if cen.as_ref().is_some_and(|c| c.0.calls() != st.calls) {
+            return Err(PyValueError::new_err(
+                "the census ran other calls than the observer",
+            ));
+        }
+        let cen: Option<&mut Census> = cen.as_mut().map(|c| &mut c.0);
+        let r = self.drive(py, true, |cpu, bus, stop| {
+            let stopped = || stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed);
+            on_ram!(bus, |b| stored_calls(
+                cpu, b, pc, acc as u8, max_cycles, calls, st, cen, stopped
+            ))
+        })?;
+        Ok(reason(r))
+    }
+
     /// Calls of `pc` with `acc` (each as `run_to_rts`) repeated until the state a call starts
     /// from (the 16-byte `digest` of RAM at `keep`, default all) was seen before, `limit` calls
     /// ran, or a call loads an address of `volatile`, jams, does not return within
@@ -2533,6 +2567,41 @@ impl PyValued {
     }
 }
 
+/// The values the bytes of `mask` (0/1 per address) hold over calls (`jennings_core::Stored`):
+/// each byte's value in `start` (a byte per address) and every value `Core.stored_calls` writes.
+#[pyclass(module = "jennings._core", name = "Stored")]
+pub struct PyStored(Stored);
+
+#[pymethods]
+impl PyStored {
+    #[new]
+    fn new(mask: &Bound<'_, PyAny>, start: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (mask, start) = (octets(mask)?, octets(start)?);
+        if mask.len() != 0x10000 || start.len() != 0x10000 {
+            return Err(PyValueError::new_err("mask and start are 64 KiB"));
+        }
+        let cells: AddrSet = (0..=0xFFFFu16).filter(|&a| mask[a as usize] != 0).collect();
+        Ok(PyStored(Stored::new(&cells, &start)))
+    }
+
+    /// Calls seen so far.
+    #[getter]
+    fn calls(&self) -> usize {
+        self.0.calls
+    }
+
+    /// `(cells, values)`: the bytes ascending as little-endian uint16, and per byte a
+    /// little-endian bitmap, a bit per value, of the values it has held.
+    fn values<'py>(&self, py: Python<'py>) -> (Bound<'py, PyBytes>, Bound<'py, PyBytes>) {
+        let cells: Vec<u8> = self.0.cells.iter().flat_map(|a| a.to_le_bytes()).collect();
+        let values: Vec<u8> = (self.0.values.iter())
+            .flatten()
+            .flat_map(|w| w.to_le_bytes())
+            .collect();
+        (PyBytes::new(py, &cells), PyBytes::new(py, &values))
+    }
+}
+
 /// ``periods(rows, subsets)``: per column list of ``subsets``, of the uint8 C- or
 /// Fortran-contiguous 2-D buffer ``rows`` on those columns, ``((preperiod, period), t)``: the
 /// first row equal there to an earlier one (None if none), and the first ``t`` from the
@@ -2682,6 +2751,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyCensus>()?;
     m.add_class::<PyCancel>()?;
     m.add_class::<PyValued>()?;
+    m.add_class::<PyStored>()?;
     m.add_class::<PyInputs>()?;
     m.add_class::<PyDigraph>()?;
     m.add_class::<PyMachine>()?;

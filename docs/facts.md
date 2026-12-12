@@ -190,6 +190,25 @@ state's repeat (`how` `closure`), and where that does not close within `limit` c
 certificate's accesses and edges, the cells left are `open`. Records hold `cells` (`{"addr":
 values}`), `cells_by` and `cells_open`.
 
+## Stored values
+
+`stored_values(image, pc, calls, mask, *, max_cycles, ran=None)` gives `{addr: values}`
+ascending for each byte of the bool [65536] `mask`: the value it holds in `image` and every
+value a write of `calls` calls of `pc` (`A = 0`, each as `run_to_rts`, whatever ends it) stores
+there: a store, a read-modify-write's store, a push, the return address a call pushes. A byte
+holds no value but these, so they are every value it held over the calls. The native core's
+`stored_calls` observes them in one pass, a 256-bit set per byte of the mask
+(`jennings._core.Stored`); `ran`, a `components.Calls` yet to run, has its census run along, and
+a call that does not return then ends the pass and fails the census, as in `valued`.
+
+`data_values(image, pc, cert, facts, volatile=(), *, max_cycles, calls=None)` gives `(values,
+open)` of the data bytes `facts` stores, the stack page, `volatile` and the bytes of its run
+instructions (`footprint`'s `code`) aside: those in the certificate's feed with their
+`stored_values` over its calls, and the others. The feed's values repeat from the
+certificate's last call and nothing outside the feed steers it, so its calls give every value
+a byte of it holds; a byte outside the feed is open. A store into a run instruction's bytes is
+a cell's (`cell_values`), never a data byte's.
+
 ## Scratch
 
 `scratch(image, pc, cert, facts, volatile)` gives `(dead, live)`: of the bytes `facts` both

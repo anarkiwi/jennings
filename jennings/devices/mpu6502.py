@@ -26,11 +26,13 @@ if NATIVE:
         Inputs,
         Learner,
         Remap,
+        Stored,
         Valued,
         periods_of,
     )
 else:  # pragma: no cover - sdist install without the native core
-    Cancel = Census = Core = Digraph = Inputs = Learner = Remap = Valued = periods_of = None
+    Cancel = Census = Core = Digraph = Inputs = Learner = Remap = Stored = Valued = None
+    periods_of = None
     REG = 0x10000
     CONST = 0x20000
     BASE = REG + 15
@@ -49,6 +51,7 @@ __all__ = [
     "Digraph",
     "Cancel",
     "Valued",
+    "Stored",
     "Inputs",
     "periods_of",
     "REG",
@@ -571,6 +574,14 @@ class NativeMPU(MPU):  # pylint: disable=too-many-public-methods
         :class:`Valued`'s fetches and pairs and, where given, added to a :class:`Census` that
         has run as many (``Core.value_calls``); ``"sp"`` unless the last ended otherwise."""
         return self._core.value_calls(valued, pc, acc, max_cycles, calls, census)
+
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
+    def stored_calls(self, stored, pc, acc, max_cycles, calls, census=None):
+        """Run ``calls`` calls of ``pc`` with ``acc`` (as :meth:`run_to_rts`), every value
+        their writes store to a byte of a :class:`Stored` added to it and, where given, each
+        added to a :class:`Census` that has run as many (``Core.stored_calls``); ``"sp"``
+        unless the last ended otherwise."""
+        return self._core.stored_calls(stored, pc, acc, max_cycles, calls, census)
 
     # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def class_accesses(self, census, pc, acc, max_cycles, classes):

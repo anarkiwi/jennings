@@ -1,6 +1,8 @@
+# pylint: disable=too-many-lines
 """Run facts of a repeatedly called entry from each start state, proven by the whole state's
 repeat or by a verified certificate with every load of an input range an input: accesses, edges,
-self-modified cell values, scratch bytes and access slots (docs/facts.md).
+self-modified cell values, data bytes' stored values, scratch bytes and access slots
+(docs/facts.md).
 """
 
 import dataclasses
@@ -20,7 +22,7 @@ from jennings.coverage.cfg import instruction_bytes, stored_first
 from jennings.coverage.entry import entered, stub
 from jennings.coverage.threads import _beside
 from jennings.decoding import LENGTH
-from jennings.devices.mpu6502 import Cancel, Valued
+from jennings.devices.mpu6502 import Cancel, Stored, Valued
 from jennings.isa import RMW_MNEMONICS
 from jennings.machine import cap
 from jennings.opcodes import OPCODES
@@ -937,17 +939,73 @@ def valued(image, pc, calls, mask, *, max_cycles=MAX_CYCLES, ran=None, pairs=Tru
     flat = _flat(image)
     cells = np.asarray(mask, np.uint8).tobytes()
     got = Valued(cells, flat, *FETCH_TABLES, flat, *SLOT_TABLES, pairs)
+    _pass(
+        flat,
+        calls,
+        ran,
+        max_cycles,
+        "values",
+        lambda m, n, cen: m.value_calls(got, pc, 0, max_cycles, n, cen),
+    )
+    return got
+
+
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def _pass(flat, calls, ran, max_cycles, desc, run):
+    """``run(machine, n, census)`` over `calls` calls from the flat image: on `ran`'s machine
+    with its census run along where `ran` is a :class:`~.components.Calls` yet to run plainly
+    (a call that does not return then fails it), else on a machine of its own without one."""
     plain = {"acc": 0, "max_cycles": max_cycles, "remap": None}
     if ran is None or ran.calls or ran.failed is not None or ran.kw != plain:
         m = C.machine(flat)
-        _replayed(lambda n: m.value_calls(got, pc, 0, max_cycles, n), calls, "values")
-        return got
-    m, cen = ran.machine, ran.census
+        _replayed(lambda n: run(m, n, None), calls, desc)
+        return
     try:
-        C.drive(lambda n: m.value_calls(got, pc, 0, max_cycles, n, cen), calls, "values")
+        C.drive(lambda n: run(ran.machine, n, ran.census), calls, desc)
     except RuntimeError as e:
         ran.failed = e
-    return got
+
+
+# pylint: disable-next=too-many-arguments
+def stored_values(image, pc, calls, mask, *, max_cycles=MAX_CYCLES, ran=None):
+    """``{addr: values}`` ascending: each byte of bool `mask` with the value it holds in the
+    flat `image` and every value a write of `calls` calls of entry `pc` from it stores there,
+    observed in one native pass (:class:`~jennings.devices.mpu6502.Stored`); `ran`, a
+    :class:`~.components.Calls` of the entry yet to run, has its census run along."""
+    flat = _flat(image)
+    got = Stored(np.asarray(mask, np.uint8).tobytes(), flat)
+    _pass(
+        flat,
+        calls,
+        ran,
+        max_cycles,
+        "stored",
+        lambda m, n, cen: m.stored_calls(got, pc, 0, max_cycles, n, cen),
+    )
+    cells, bits = got.values()
+    bits = np.unpackbits(np.frombuffer(bits, np.uint8), bitorder="little").reshape(-1, 256)
+    return {
+        a: tuple(np.flatnonzero(b).tolist())
+        for a, b in zip(np.frombuffer(cells, np.uint16).tolist(), bits)
+    }
+
+
+# pylint: disable-next=too-many-arguments
+def data_values(image, pc, cert, facts, volatile=(), *, max_cycles=MAX_CYCLES, calls=None):
+    """``(values, open)``: of the bytes the stores of `facts` take, the stack page, `volatile`
+    and the bytes of its run instructions in `image` aside, those in `cert`'s feed with every
+    value they hold over its calls (:func:`stored_values`, `calls` its `ran`), and the others
+    ascending."""
+    _, data, code = footprint(facts, image)
+    data &= ~code
+    for lo, hi in exclude(volatile):
+        data[lo:hi] = False
+    feed = np.zeros(0x10000, bool)
+    feed[[f for f in cert.feed if f < 0x10000]] = True
+    values = stored_values(
+        image, pc, int(cert.calls), data & feed, max_cycles=max_cycles, ran=calls
+    )
+    return values, np.flatnonzero(data & ~feed).tolist()
 
 
 def _cells(got, image, mask, feed):

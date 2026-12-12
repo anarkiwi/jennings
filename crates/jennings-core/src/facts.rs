@@ -1,6 +1,7 @@
 //! Replays of an entry's calls for `jennings.coverage.facts`: the bytes of chosen cells as
 //! each executed instruction fetches them ([`fetch_calls`]), each data access placed in its
-//! instruction ([`slot_calls`]), and both with a census in one pass ([`value_calls`]).
+//! instruction ([`slot_calls`]), both with a census in one pass ([`value_calls`]), and the
+//! values chosen bytes hold as the calls write them ([`stored_calls`]).
 
 use std::collections::BTreeSet;
 use std::mem::take;
@@ -455,6 +456,159 @@ pub fn value_calls<B: Bus, S: FnMut() -> bool>(
     stop
 }
 
+/// The values chosen bytes hold over calls: per byte, a set of byte values of the one it started
+/// with and every value a write of the calls stored to it.
+pub struct Stored {
+    index: Vec<u32>,
+    pub cells: Vec<u16>,
+    pub values: Vec<[u64; 4]>,
+    pub calls: usize,
+}
+
+impl Stored {
+    /// The bytes of `mask`, each holding its value in `start`, one byte per address.
+    pub fn new(mask: &AddrSet, start: &[u8]) -> Self {
+        assert_eq!(start.len(), 0x10000, "start is 64 KiB");
+        let cells: Vec<u16> = (0..=0xFFFFu16).filter(|&a| mask.contains(a)).collect();
+        let mut index = vec![u32::MAX; 0x10000];
+        for (i, &a) in cells.iter().enumerate() {
+            index[a as usize] = i as u32;
+        }
+        let mut s = Stored {
+            index,
+            values: vec![[0; 4]; cells.len()],
+            cells,
+            calls: 0,
+        };
+        for a in s.cells.clone() {
+            s.wrote(a, start[a as usize]);
+        }
+        s
+    }
+
+    #[inline(always)]
+    fn wrote(&mut self, a: u16, v: u8) {
+        let i = self.index[a as usize];
+        if i != u32::MAX {
+            self.values[i as usize][v as usize >> 6] |= 1 << (v & 63);
+        }
+    }
+
+    /// The values the byte `a` of the mask has held, ascending; None for a byte outside it.
+    pub fn held(&self, a: u16) -> Option<Vec<u8>> {
+        let i = self.index[a as usize];
+        (i != u32::MAX).then(|| {
+            let w = &self.values[i as usize];
+            (0..=255u8)
+                .filter(|&v| w[v as usize >> 6] >> (v & 63) & 1 != 0)
+                .collect()
+        })
+    }
+}
+
+/// `inner` with [`Stored`] noting every write: a data store, a read-modify-write's store, a
+/// push and the return address a call pushes.
+struct Storing<'a, B: Bus> {
+    inner: &'a mut B,
+    s: &'a mut Stored,
+}
+
+impl<B: Bus> Bus for Storing<'_, B> {
+    #[inline(always)]
+    fn read(&mut self, addr: u16) -> u8 {
+        self.inner.read(addr)
+    }
+
+    #[inline(always)]
+    fn write(&mut self, addr: u16, v: u8) {
+        self.s.wrote(addr, v);
+        self.inner.write(addr, v)
+    }
+
+    #[inline(always)]
+    fn fetch(&mut self, addr: u16) -> u8 {
+        self.inner.fetch(addr)
+    }
+
+    #[inline(always)]
+    fn load(&mut self, addr: u16) -> u8 {
+        self.inner.load(addr)
+    }
+
+    #[inline(always)]
+    fn store(&mut self, addr: u16, v: u8) {
+        self.s.wrote(addr, v);
+        self.inner.store(addr, v)
+    }
+
+    #[inline(always)]
+    fn stack_read(&mut self, addr: u16) -> u8 {
+        self.inner.stack_read(addr)
+    }
+
+    #[inline(always)]
+    fn stack_write(&mut self, addr: u16, v: u8) {
+        self.s.wrote(addr, v);
+        self.inner.stack_write(addr, v)
+    }
+
+    #[inline(always)]
+    fn sync(&mut self, cpu: &Cpu) {
+        self.inner.sync(cpu)
+    }
+
+    #[inline(always)]
+    fn target(&self, addr: u16) -> Option<i32> {
+        self.inner.target(addr)
+    }
+
+    #[inline(always)]
+    fn peek(&mut self, addr: u16) -> u8 {
+        self.inner.peek(addr)
+    }
+
+    #[inline(always)]
+    fn poke(&mut self, addr: u16, v: u8) {
+        self.inner.poke(addr, v)
+    }
+}
+
+/// `calls` calls of `pc` with `A = acc`, every value their writes store to a byte of `s`
+/// added to it, and where given each call added to `census` ([`Census::run`]); how the last
+/// ended. With a census a call that does not return ends the run, as it ends the census;
+/// without, each call runs whatever ended the one before, as [`fetch_calls`] runs them.
+#[allow(clippy::too_many_arguments)]
+pub fn stored_calls<B: Bus, S: FnMut() -> bool>(
+    cpu: &mut Cpu,
+    bus: &mut B,
+    pc: u16,
+    acc: u8,
+    max_cycles: u64,
+    calls: usize,
+    s: &mut Stored,
+    mut census: Option<&mut Census>,
+    mut stopped: S,
+) -> Stop {
+    let mut stop = Stop::Sp;
+    for _ in 0..calls {
+        let mut b = Storing { inner: bus, s };
+        stop = one(
+            cpu,
+            &mut b,
+            pc,
+            acc,
+            max_cycles,
+            census.as_deref_mut(),
+            &mut stopped,
+        );
+        s.calls += 1;
+        if stop == Stop::Stopped || (census.is_some() && stop != Stop::Sp) {
+            break;
+        }
+    }
+    stop
+}
+
 /// One call of `pc` with `A = acc` on `bus`, added to `census` where given.
 fn one<B: Bus>(
     cpu: &mut Cpu,
@@ -483,7 +637,66 @@ fn one<B: Bus>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Placed, Slots};
+    use super::{stored_calls, Placed, Slots, Stored};
+    use crate::census::Census;
+    use crate::cpu::Cpu;
+    use crate::run::{AddrSet, Stop};
+
+    /// INC $20 ; LDX #1 ; LDA #7 ; STA $30,X ; ASL $31 ; STA $1100 ; RTS, from $1000.
+    fn writer() -> Box<[u8; 0x10000]> {
+        let mut m = Box::new([0u8; 0x10000]);
+        let code = [
+            0xE6, 0x20, 0xA2, 0x01, 0xA9, 0x07, 0x95, 0x30, 0x06, 0x31, 0x8D, 0x00, 0x11, 0x60,
+        ];
+        m[0x1000..0x1000 + code.len()].copy_from_slice(&code);
+        m[0x20] = 5;
+        m
+    }
+
+    #[test]
+    fn stored_holds_the_start_value_and_every_value_written() {
+        let mask: AddrSet = [0x20, 0x31, 0x40, 0x1FE].into_iter().collect();
+        let m = writer();
+        let mut s = Stored::new(&mask, &m[..]);
+        let (mut cpu, mut bus) = (Cpu::new(), m.clone());
+        let stop = stored_calls(
+            &mut cpu,
+            &mut *bus,
+            0x1000,
+            0,
+            1000,
+            3,
+            &mut s,
+            None,
+            || false,
+        );
+        assert_eq!((stop, s.calls), (Stop::Sp, 3));
+        assert_eq!(s.cells, [0x20, 0x31, 0x40, 0x1FE]);
+        assert_eq!(s.held(0x20).unwrap(), [5, 6, 7, 8]);
+        assert_eq!(s.held(0x31).unwrap(), [0, 7, 14]);
+        assert_eq!(s.held(0x40).unwrap(), [0]);
+        assert_eq!(s.held(0x1FE).unwrap(), [0, 1]);
+        assert_eq!(s.held(0x1100), None);
+        assert_eq!(bus[0x1100], 7);
+    }
+
+    #[test]
+    fn a_census_runs_along_and_ends_at_a_call_that_does_not_return() {
+        let mask: AddrSet = [0x20].into_iter().collect();
+        let m = writer();
+        let mut s = Stored::new(&mask, &m[..]);
+        let mut census = Census::new(vec![]);
+        let (mut cpu, mut bus) = (Cpu::new(), m.clone());
+        let c = Some(&mut census);
+        let stop = stored_calls(&mut cpu, &mut *bus, 0x1000, 0, 1000, 4, &mut s, c, || false);
+        assert_eq!((stop, census.calls(), s.calls), (Stop::Sp, 4, 4));
+        assert_eq!(s.held(0x20).unwrap(), [5, 6, 7, 8, 9]);
+        bus[0x100D] = 0x02;
+        let c = Some(&mut census);
+        let stop = stored_calls(&mut cpu, &mut *bus, 0x1000, 0, 1000, 3, &mut s, c, || false);
+        assert_eq!((stop, s.calls), (Stop::Cycles, 5));
+        assert_eq!(s.held(0x20).unwrap(), [5, 6, 7, 8, 9, 10]);
+    }
 
     fn tables() -> Slots {
         let mut t = Slots {
