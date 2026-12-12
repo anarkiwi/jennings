@@ -213,6 +213,13 @@ finds the closures and the feed set both natively and by networkx's condensation
 search per tainted cell (as before the native graph), checking that they are equal;
 `--exclude LO:HI` (hex, repeatable) names the ranges, such as I/O, left out of the state.
 
+`stored_calls(stored, pc, acc, max_cycles, calls, census=None)` runs calls (each as
+`run_to_rts`) adding every value a write stores to a byte of a `Stored(mask, start)` (64 KiB
+of 0/1 and the 64 KiB the calls start from) to its 256-bit set, each byte's start value in it
+from the first; `stored.values()` gives the bytes ascending as little-endian uint16 and their
+32-byte little-endian sets. A `census` that has run as many calls has each call added as it
+runs, and a call that does not return then ends the run ([facts.md](facts.md#stored-values)).
+
 The core's `cut_calls(pc, acc, max_cycles, calls, cuts, remap=None, lead=0, free=None,
 values=None)` runs
 `lead` calls and then `calls` calls each cut into segments where it arrives at a PC of `cuts`,
