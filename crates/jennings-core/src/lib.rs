@@ -40,7 +40,8 @@ pub use census::Census;
 pub use cpu::Cpu;
 pub use device::{DevBus, Device, Machine};
 pub use facts::{
-    fetch_calls, slot_calls, value_calls, Fetches, Opcodes, Placed, Seen, Slots, Valued,
+    fetch_calls, slot_calls, stored_calls, value_calls, Fetches, Opcodes, Placed, Seen, Slots,
+    Stored, Valued,
 };
 pub use flat::{Access, FlatBus, FlatMemory, Hooks, NoHooks, RamBus, Raster};
 pub use graph::Graph;
