@@ -576,7 +576,6 @@ def _joint(state, pc, limit, how):
     keywords."""
     remap_id, spans, learn = how["remap_id"], how["spans"], how["learn"]
     kw = {k: how[k] for k in ("acc", "max_cycles", "remap")}
-    acc, max_cycles = kw["acc"], kw["max_cycles"]
     exclude = tuple(range(lo, hi) for lo, hi in spans)
     learned = min(learn, limit)
     comps = C.learn(state, pc, learned, exclude=exclude, **kw)
@@ -634,16 +633,23 @@ def _joint(state, pc, limit, how):
         if isinstance(cut, str):
             return ended(replace(_open(comps, ran), segments=cut))
         return ended(cut[0])
-    feed, masks = _feed_masks(comps)
+    return ended(_covered(state, pc, how, ran, comps, calls))
+
+
+def _covered(state, pc, how, ran, comps, calls):  # pylint: disable=too-many-arguments
+    """The :class:`Certificate` of `ran`'s cover point at `calls` calls of entry `pc` from
+    `state`, its feed and masks those of `comps`; ``how`` as :func:`_joint`'s."""
+    feed = tuple(sorted(comps.feed))
+    masks = {c: m for c, m in comps.masks.items() if c in comps.feed}
     preperiod = _first_repeat(C.masked(ran.rows(calls + 1, feed), feed, masks), calls)
     accesses, reads = I.split(_census_accesses(ran, calls), how["inputs"])
-    cert = Certificate(
+    return Certificate(
         state=state_digest(state),
         pc=pc,
-        acc=acc,
-        max_cycles=max_cycles,
-        exclude=spans,
-        remap=remap_id,
+        acc=how["acc"],
+        max_cycles=how["max_cycles"],
+        exclude=how["spans"],
+        remap=how["remap_id"],
         feed=feed,
         preperiod=preperiod,
         period=calls - preperiod,
@@ -653,13 +659,6 @@ def _joint(state, pc, limit, how):
         reads=reads,
         masks=tuple(sorted(masks.items())),
     )
-    return ended(cert)
-
-
-def _feed_masks(comps):
-    """``(feed, masks)``: the feed locations of ``comps`` ascending and ``{location: mask}`` of
-    those it masks."""
-    return tuple(sorted(comps.feed)), {c: m for c, m in comps.masks.items() if c in comps.feed}
 
 
 def _mismatch(state, cert, remap_id, inputs=None):
