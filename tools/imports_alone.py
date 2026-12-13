@@ -1,5 +1,5 @@
-"""imports_alone.py PACKAGE FORBIDDEN...: import every module of an installed PACKAGE and fail if
-any FORBIDDEN package is installed or was imported."""
+"""imports_alone.py PACKAGE FORBIDDEN...: import every module of an installed PACKAGE but its
+``__main__`` and fail if any FORBIDDEN package is installed or was imported."""
 
 import importlib
 import importlib.util
@@ -15,7 +15,9 @@ def main(argv=None):
         return 1
     root = importlib.import_module(package)
     names = [package] + [
-        m.name for m in pkgutil.walk_packages(root.__path__, package + ".") if m.name != package
+        m.name
+        for m in pkgutil.walk_packages(root.__path__, package + ".")
+        if m.name.rsplit(".", 1)[-1] != "__main__"
     ]
     for name in names:
         importlib.import_module(name)
