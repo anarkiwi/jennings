@@ -167,3 +167,19 @@ def test_data_values_bound_the_feed_and_leave_out_code():
     assert values == F.widened(held_py65(image, play, int(cert.calls), mask), cert.masks)
     assert values[syms["cnt"]] == tuple(range(256))
     assert ran.calls == cert.calls
+
+
+def test_data_values_in_the_shared_pass_are_those_of_their_own():
+    """Asked of a :class:`~jennings.coverage.facts.Passes` before its first pass, the stored
+    values are observed in that pass, with its census, and equal those of a pass of their own;
+    asked after, they take a pass of their own."""
+    image, play, _ = _writer()
+    cert, _ = F.certificate(image, play, VOLATILE)
+    facts = F.certify([image], play, VOLATILE, memo_limit=0)
+    alone = F.data_values(image, play, cert, facts, VOLATILE)
+    ran = C.Calls(image, play, max_cycles=F.MAX_CYCLES)
+    passes = F.Passes(image, play, cert, facts, calls=ran)
+    assert F.data_values(image, play, cert, facts, VOLATILE, passes=passes) == alone
+    assert ran.calls == cert.calls and len(passes.got) == 1
+    assert F.data_values(image, play, cert, facts, VOLATILE, passes=passes) == alone
+    assert passes.valued(int(cert.calls)).stored() is not None
