@@ -17,9 +17,13 @@ py65_memory = pytest.importorskip("py65.memory")
 
 pytestmark = pytest.mark.skipif(not NATIVE, reason="native core not built")
 
-#: Play writing by a read-modify-write, indexed, indirect, a push and into its own code.
+#: Play writing by a read-modify-write, indexed, indirect, a push and into its own code, which
+#: it also loads and branches on.
 WRITER = """
 play:
+    ldy patch+1
+    beq zero
+zero:
     inc cnt
     lda cnt
     and #3
@@ -147,19 +151,20 @@ def test_the_core_refuses_a_census_of_other_calls_and_bad_sizes():
     assert got.values() == (b"", b"")
 
 
-def test_data_values_bound_the_feed_and_leave_out_code():
+def test_data_values_bound_the_feed_and_the_code_play_loads():
     """The data bytes play stores, over its certificate's calls: those of the feed with
-    py65's values, the rest open, the operand play patches in neither, the census run along."""
+    py65's values, the rest open, the operand play patches among them as play loads it, the
+    census run along."""
     image, play, syms = _writer()
     cert, _ = F.certificate(image, play, VOLATILE)
     facts = F.certify([image], play, VOLATILE, memo_limit=0)
     ran = C.Calls(image, play, max_cycles=F.MAX_CYCLES)
     values, open_ = F.data_values(image, play, cert, facts, VOLATILE, calls=ran)
-    _, stored, code = F.footprint(facts, image)
-    assert stored[syms["patch"] + 1] and code[syms["patch"] + 1]
-    data = np.flatnonzero(stored & ~code & ~_mask((0x100, 0x200))).tolist()
+    loaded, stored, code = F.footprint(facts, image)
+    assert stored[syms["patch"] + 1] and code[syms["patch"] + 1] and loaded[syms["patch"] + 1]
+    data = np.flatnonzero(stored & (~code | loaded) & ~_mask((0x100, 0x200))).tolist()
     assert sorted([*values, *open_]) == data and set(values).isdisjoint(open_)
-    assert syms["patch"] + 1 not in values and syms["patch"] + 1 not in open_
+    assert syms["patch"] + 1 in values
     assert set(values) <= set(cert.feed) and not set(open_) & set(cert.feed)
     assert syms["cnt"] in values
     mask = _mask(*((a, a + 1) for a in values))

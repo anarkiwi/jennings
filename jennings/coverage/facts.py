@@ -1038,11 +1038,12 @@ def data_values(
     image, pc, cert, facts, volatile=(), *, max_cycles=MAX_CYCLES, calls=None, passes=None
 ):
     """``(values, open)``: of the bytes the stores of `facts` take, the stack page, `volatile`
-    and the bytes of its run instructions in `image` aside, those in `cert`'s feed with every
-    value they hold over its calls (:func:`stored_values`, `calls` its `ran`; in the first
-    pass of `passes`, a :class:`Passes`, where given), and the others ascending."""
-    _, data, code = footprint(facts, image)
-    data &= ~code
+    and the bytes of its run instructions in `image` no load of it reads aside, those in
+    `cert`'s feed with every value they hold over its calls (:func:`stored_values`, `calls`
+    its `ran`; in the first pass of `passes`, a :class:`Passes`, where given), and the others
+    ascending."""
+    loaded, data, code = footprint(facts, image)
+    data &= ~code | loaded
     for lo, hi in exclude(volatile):
         data[lo:hi] = False
     feed = np.zeros(0x10000, bool)

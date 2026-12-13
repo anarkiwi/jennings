@@ -203,11 +203,12 @@ a call that does not return then ends the pass and fails the census, as in `valu
 
 `data_values(image, pc, cert, facts, volatile=(), *, max_cycles, calls=None)` gives `(values,
 open)` of the data bytes `facts` stores, the stack page, `volatile` and the bytes of its run
-instructions (`footprint`'s `code`) aside: those in the certificate's feed with their
-`stored_values` over its calls, and the others. The feed's values repeat from the
+instructions (`footprint`'s `code`) no load reads aside: those in the certificate's feed with
+their `stored_values` over its calls, and the others. The feed's values repeat from the
 certificate's last call and nothing outside the feed steers it, so its calls give every value
 a byte of it holds; a byte outside the feed is open. A store into a run instruction's bytes is
-a cell's (`cell_values`), never a data byte's.
+a cell's (`cell_values`, the values it holds when fetched); where a load also reads it, a data
+byte's too, as its value when loaded may be one no fetch sees.
 
 ## Scratch
 
