@@ -11,8 +11,8 @@ from py65.utils.addressing import AddressParser  # -> from jennings.utils.addres
 ```
 
 Then replace the `py65` dependency with `jennings` in `pyproject.toml` /
-`requirements.txt`. jennings pulls `deity-informant` (a pure-Python, no-deps
-engine) transitively.
+`requirements.txt`. Its wheels carry the native core; an sdist builds it with a Rust
+toolchain.
 
 ## Behavioural differences
 
@@ -23,4 +23,7 @@ engine) transitively.
   `mpu.instruct` / `mpu.cycletime` to add illegals (e.g. a `patch_illegals()`
   helper) should be deleted — jennings has them built in, and mutating those
   tables has no effect on execution.
+- **Memory runs natively.** The MPU runs on a `NativeMemory`: a writable 64 KiB `bytearray`
+  is shared, so the caller sees the MPU's writes; a `list` (py65's default) is copied, so read
+  and write `mpu.memory` instead. An `ObservableMemory` keeps its observers.
 - **`py65.monitor` is not provided.**

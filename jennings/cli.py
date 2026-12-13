@@ -10,7 +10,7 @@ from jennings.devices.mpu6502 import MPU
 from jennings.disassembler import Disassembler
 from jennings.image import Image, parse_address, read_labels
 from jennings.isa import is_read, is_rmw, is_store, length, s8
-from jennings.memory import NATIVE, NativeMemory
+from jennings.memory import NativeMemory
 from jennings.utils.addressing import AddressParser
 
 __all__ = ["main"]
@@ -212,32 +212,6 @@ def _source(img, spans, starts, names):
     return "\n".join(["!cpu 6510"] + defs + body) + "\n"
 
 
-def _follow(img, args, ranges, labels, names):
-    """``(listing, code starts, external sources, names)`` of a recursive descent."""
-    try:
-        from jennings.coverage.listing import Listing  # pylint: disable=import-outside-toplevel
-    except ImportError as e:
-        raise CliError("--follow needs numpy: pip install jennings[coverage] (%s)" % e)
-    entries = [_num(e, labels) for e in args.entry] or [lo for lo, _, _ in ranges]
-    bounded = [(lo, hi - 1) for lo, hi, n in ranges if n is None and hi > lo]
-    inside = [(lo, hi - 1) for lo, hi in img.merged()]
-    names = dict(names)
-    while True:
-        listing = Listing.disassemble(
-            img.mem, entries, ranges=bounded, resolve=args.resolve, names=names, inside=inside
-        )
-        starts = set(listing.lines[:, 1].tolist())
-        external = {}
-        for a in starts:
-            t = _target(img.mem, a)
-            if t is not None and not img.inside(t):
-                external[a] = t
-        new = {t: "X%04X" % t for t in external.values() if t not in names}
-        if not new:
-            return listing, starts, external, names
-        names.update(new)
-
-
 def _labelled(img, ranges, names, starts=None):
     names = dict(names)
     span = [(lo, hi) for lo, hi, _ in ranges]
@@ -251,34 +225,11 @@ def _labelled(img, ranges, names, starts=None):
 
 def cmd_dis(img, args, labels, names):
     ranges = _ranges(args, img, labels, args.count)
-    if args.follow:
-        listing, starts, external, names = _follow(img, args, ranges, labels, names)
-    else:
-        starts, external = None, {}
-    if args.auto_labels or args.follow and args.source:
-        names = _labelled(img, ranges, names, starts)
+    if args.auto_labels:
+        names = _labelled(img, ranges, names)
     if args.source:
         spans = [(lo, hi) for lo, hi, n in ranges if n is None] or img.merged()
-        print(_source(img, spans, starts, names), end="")
-        return
-    if args.follow:
-        data = []
-        for line in list(filter(None, listing.source.splitlines())) + ["FFFF+"]:
-            a = int(line[:4], 16)
-            if ".byte" in line:
-                if data and data[-1][1] == a:
-                    data[-1][1] = a + line.count("$")
-                else:
-                    data.append([a, a + line.count("$")])
-                continue
-            for lo, hi in data:
-                for row in _dis_lines(
-                    img.mem, _rows(img.mem, lo, hi, None, (), names), None, names
-                ):
-                    print(_strip(row, not args.no_bytes))
-            data = []
-            if line != "FFFF+":
-                print(_strip(line + ("  ; external" if a in external else ""), not args.no_bytes))
+        print(_source(img, spans, None, names), end="")
         return
     dis = Disassembler(MPU(memory=img.mem), _Names(names))
     for i, (lo, hi, n) in enumerate(ranges):
@@ -328,12 +279,9 @@ def cmd_xref(img, args, labels, names):
     if not want:
         raise CliError("give ADDR or --range")
     spans = [(lo, hi, None) for lo, hi in img.merged()]
-    starts = None
-    if args.follow or args.entry:
-        _, starts, _, names = _follow(img, args, spans, labels, names)
     dis = Disassembler(MPU(memory=img.mem), _Names(names))
     for lo, hi, _ in spans:
-        for a, _, code in _rows(img.mem, lo, hi, starts=starts):
+        for a, _, code in _rows(img.mem, lo, hi):
             kind, t = _operand(img.mem, a) if code else (None, None)
             if kind and any(x <= t < y for x, y in want):
                 print("%04X  %-6s  %s" % (a, kind, dis.instruction_at(a)[1]))
@@ -393,8 +341,7 @@ def cmd_run(img, args, labels, names):
         _num("PLAY", labels)
     if not calls and not args.play:
         raise CliError("nothing to run: give --call, --init or --play")
-    native = args.engine == "native"
-    mem = NativeMemory(bytes(img.mem)) if native else bytearray(img.mem)
+    mem = NativeMemory(bytes(img.mem))
     mpu = MPU(memory=mem)
     dis = Disassembler(mpu, _Names(names)) if args.trace else None
     for name, pc, regs in calls:
@@ -448,15 +395,10 @@ def cmd_info(img, args, labels, names):
             print("%-8s$%04X" % (name, img.mem[at] | img.mem[at + 1] << 8))
 
 
-_ENGINE = "native" if NATIVE else "python"
-
-
 def _arg(*flags, **kw):
     return flags, kw
 
 
-_ENTRY = _arg("-e", "--entry", action="append", default=[], metavar="ADDR")
-_FOLLOW = _arg("-f", "--follow", action="store_true", help="recursive descent from entries")
 _RANGES = _arg("ranges", nargs="*", metavar="RANGE", help="LO:HI, LO-HI, LO+N or LO")
 _COMMANDS = {
     "dis": (
@@ -467,9 +409,6 @@ _COMMANDS = {
             _arg("-n", "--count", type=int, default=32, help="instructions for a bare LO"),
             _arg("--no-bytes", action="store_true"),
             _arg("--auto-labels", action="store_true", help="name branch/JMP/JSR targets"),
-            _FOLLOW,
-            _ENTRY,
-            _arg("--resolve", action="store_true", help="follow constant jump tables"),
             _arg("--source", action="store_true", help="emit ACME source"),
         ],
     ),
@@ -497,8 +436,6 @@ _COMMANDS = {
         [
             _arg("addresses", nargs="*", metavar="ADDR"),
             _arg("--range", action="append", default=[], metavar="LO:HI"),
-            _FOLLOW,
-            _ENTRY,
         ],
     ),
     "run": (
@@ -509,7 +446,6 @@ _COMMANDS = {
             _arg("--init", nargs="?", const="", metavar="A", help="call INIT with A (default 0)"),
             _arg("--play", type=int, default=0, metavar="N", help="call PLAY N times"),
             _arg("--max-cycles", type=int, default=1_000_000, help="per call"),
-            _arg("--engine", choices=("native", "python"), default=_ENGINE),
             _arg("--trace", action="store_true", help="print every instruction"),
             _arg("--dump", action="append", default=[], metavar="RANGE"),
         ],
@@ -531,7 +467,7 @@ def _parser():
         p = sub.add_parser(name, parents=[image], help=text, description=text)
         for flags, kw in spec:
             p.add_argument(*flags, **kw)
-        p.set_defaults(fn=fn, resolve=False)
+        p.set_defaults(fn=fn)
     p = sub.add_parser("asm", help="assemble statements (full sources: jennings-acme)")
     p.add_argument("source", help='e.g. "LDA #$01; STA $0300"')
     p.add_argument("--org", default="0")

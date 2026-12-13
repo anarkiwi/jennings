@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=64"]
-build-backend = "setuptools.build_meta"
+requires = ["maturin>=1.5,<2"]
+build-backend = "maturin"
 
 [project]
 name = "jennings"
-version = "0.37.0"
+version = "0.38.0"
 description = "py65-compatible 6502/6510 MPU, assembler, and disassembler with first-class NMOS illegal-opcode support."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -21,30 +21,19 @@ classifiers = [
     "Topic :: Software Development :: Disassemblers",
     "Topic :: System :: Emulators",
 ]
-dependencies = ["deity-informant>=0.64.0", "tqdm>=4.60"]
+dependencies = ["tqdm>=4.60"]
 
 [project.optional-dependencies]
-superopt = ["z3-solver>=4.12", "numpy>=1.23"]
-coverage = ["numpy>=1.23", "coverage>=7.4", "pyelftools>=0.31", "tqdm>=4.60", "networkx>=3.0"]
-cuda = ["z3-solver>=4.12", "numpy>=1.23", "cupy-cuda12x>=13"]
-dev = ["pytest", "pytest-xdist", "pytest-cov", "coverage>=7.4", "pyelftools>=0.31", "tqdm>=4.60", "build", "black", "pylint", "py65", "numpy", "z3-solver>=4.12", "networkx>=3.0", "pysayme>=0.6.0"]
+dev = ["pytest", "pytest-xdist", "pytest-cov", "coverage>=7.4", "build", "black", "pylint", "py65", "numpy", "pysayme>=0.6.0", "cloudchaymber>=0.2.0"]
 
 [project.scripts]
 jennings = "jennings.cli:main"
 jennings-acme = "jennings.acme:main"
 
-[project.entry-points.pytest11]
-jennings_cov6502 = "jennings.coverage.pytest_plugin"
-
 [project.urls]
 Homepage = "https://github.com/anarkiwi/jennings"
 Repository = "https://github.com/anarkiwi/jennings"
 
-[tool.setuptools.packages.find]
-include = ["jennings*"]
-
-# Wheels carry the native core: `maturin build --release` (CI) or `maturin develop`.
-# The sdist builds with setuptools above and installs the pure-Python engine only.
 [tool.maturin]
 manifest-path = "crates/jennings-py/Cargo.toml"
 module-name = "jennings._core"
@@ -54,7 +43,6 @@ features = ["pyo3/extension-module"]
 
 [tool.coverage.run]
 source = ["jennings"]
-omit = ["jennings/superopt/cuda.py"]
 
 [tool.pysayme]
 roots = ["jennings", "tests", "tools"]
@@ -62,8 +50,9 @@ behaviour = true
 strict-reasons = true
 strict-roots = true
 
-[tool.pysayme.allow]
-"tests/facts_reference.py:scratch -> jennings/coverage/facts.py:scratch" = { reason = "the call by call loop the class replay of scratch is tested against, kept apart on purpose", claim = "reference" }
+[tool.pysayme.exclude]
+"out/**" = "local build and run output, gitignored"
+"target/**" = "cargo build output, gitignored"
 
 [tool.black]
 line-length = 100

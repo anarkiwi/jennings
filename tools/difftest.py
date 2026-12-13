@@ -1,4 +1,4 @@
-"""Differential test: the native core against the Python engine, instruction by instruction.
+"""Differential test: the native core against the P-Code reference MPU, instruction by instruction.
 
 Each program is 64 KiB of byte soup over a banked page table, run under mutating
 watch callbacks, an all-address write logger and a raster model, with IRQ/NMI
@@ -16,6 +16,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field
 
 from jennings.devices.mpu6502 import MPU
+from reference import PcodeMPU
 from jennings.memory import NativeMemory, ObservableMemory
 
 #: The beam the raster model follows: cycles per line and lines.
@@ -86,7 +87,7 @@ class _Side:
             mem = ObservableMemory(subject=_Paged(self.ram, prog.overlays))
             mem.subscribe_to_read((CONTROL, COUNTER), self._raster)
         self.mem = mem
-        self.mpu = MPU(memory=mem)
+        self.mpu = MPU(memory=mem) if native else PcodeMPU(memory=mem)
         self.mpu.bus_dummies = False
         for base in READ_PAGES:
             mem.subscribe_to_read(range(base << 8, (base + 1) << 8), self._read_a)

@@ -28,9 +28,10 @@ WORKDIR /src
 ENV CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_STRIP=false
 COPY Cargo.toml Cargo.lock ./
 COPY crates/jennings-core/Cargo.toml crates/jennings-core/
+COPY crates/jennings-machine/Cargo.toml crates/jennings-machine/
 COPY crates/jennings-py/Cargo.toml crates/jennings-py/
-RUN mkdir -p crates/jennings-core/src crates/jennings-py/src \
-    && touch crates/jennings-core/src/lib.rs crates/jennings-py/src/lib.rs \
+RUN mkdir -p crates/jennings-core/src crates/jennings-machine/src crates/jennings-py/src \
+    && touch crates/jennings-core/src/lib.rs crates/jennings-machine/src/lib.rs crates/jennings-py/src/lib.rs \
     && cargo fetch --locked
 COPY pyproject.toml README.md LICENSE NOTICE ./
 COPY crates crates
@@ -40,6 +41,6 @@ RUN maturin build --release --locked -i python -o /wheels
 FROM pydeps AS profile
 COPY --from=build /wheels /wheels
 RUN pip install --no-cache-dir --no-deps /wheels/*.whl \
-    && python -c "import jennings.memory as m; assert m.NATIVE"
+    && python -c "import jennings._core"
 COPY tools tools
 ENV OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 RAYON_NUM_THREADS=2

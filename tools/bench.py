@@ -17,6 +17,7 @@ from tqdm import tqdm
 from jennings.assembler import Assembler
 from jennings.devices.mpu6502 import MPU
 from jennings.memory import NativeMemory
+from reference import PcodeMPU
 
 ORG, IRQ = 0x1000, 0x2000
 #: The I/O block, the beam counter and its control register (bit 8 in bit 7) in it.
@@ -94,8 +95,8 @@ def drive_run_until(mpu, total: int, period: int) -> None:
     mpu.run_until(max_cycles=total - 1, stop_on_jam=False, irq_period=period)
 
 
-def python_list():
-    mpu = MPU(memory=list(image()), pc=ORG)
+def reference_list():
+    mpu = PcodeMPU(memory=list(image()), pc=ORG)
     return mpu, drive_step
 
 
@@ -110,7 +111,7 @@ def native(observe: bool = False):
 
 
 BACKENDS = {
-    "(a) Python engine, list": python_list,
+    "(a) P-Code reference, list": reference_list,
     "(c) native step()": lambda: (native(), drive_step),
     "(d) native run_until": lambda: (native(), drive_run_until),
     "(d') native run_until + output-write observer": lambda: (native(True), drive_run_until),

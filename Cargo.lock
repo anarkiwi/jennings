@@ -3,19 +3,6 @@
 version = 4
 
 [[package]]
-name = "di-pcode"
-version = "0.76.0"
-source = "git+https://github.com/anarkiwi/deity-informant?rev=f99f2af508395bd84de2e86e7157a56116fe9d20#f99f2af508395bd84de2e86e7157a56116fe9d20"
-
-[[package]]
-name = "di-sem"
-version = "0.76.0"
-source = "git+https://github.com/anarkiwi/deity-informant?rev=f99f2af508395bd84de2e86e7157a56116fe9d20#f99f2af508395bd84de2e86e7157a56116fe9d20"
-dependencies = [
- "di-pcode",
-]
-
-[[package]]
 name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -23,16 +10,22 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "jennings-core"
-version = "0.37.0"
+version = "0.38.0"
+
+[[package]]
+name = "jennings-machine"
+version = "0.38.0"
 dependencies = [
- "di-sem",
+ "jennings-core",
+ "pyo3",
 ]
 
 [[package]]
 name = "jennings-py"
-version = "0.37.0"
+version = "0.38.0"
 dependencies = [
  "jennings-core",
+ "jennings-machine",
  "pyo3",
 ]
 

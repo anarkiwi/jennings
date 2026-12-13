@@ -2,7 +2,7 @@
 
 Maps every opcode byte to ``(mnemonic, mode)`` (all 151 legal + 105 NMOS illegal),
 with per-mode instruction lengths and the illegal-opcode set. This module is
-dependency-free so deity-informant's lifter can import it without a cycle.
+dependency-free so the lifters that use it import it without a cycle.
 """
 
 MODE_LEN = {
@@ -22,7 +22,7 @@ MODE_LEN = {
 }
 MEM_MODES = {"zp", "zpx", "zpy", "abs", "absx", "absy", "indx", "indy"}
 
-# deity-informant addressing-mode name -> py65 disassembler/assembler mode token.
+# Lifter addressing-mode name -> py65 disassembler/assembler mode token.
 MODE_TOKEN = {
     "imm": "imm",
     "zp": "zpg",
@@ -259,7 +259,7 @@ def _build_ops():
 
 
 OPCODES = _build_ops()
-OPS = OPCODES  # deity-informant compatibility alias
+OPS = OPCODES  # the lifters' name for it
 
 _ILLEGAL_COMBO = {
     "SLO",

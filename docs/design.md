@@ -1,22 +1,21 @@
 # Design
 
-jennings is a py65-compatible façade over the deity-informant execution engine.
+jennings is a py65-compatible façade over a native 6510 core whose opcode semantics are
+generated from cloudchaymber's P-Code ([native.md](native.md)).
 
 ## Layers
 
 - **`jennings.devices.mpu6502.MPU`** — presents py65's MPU attribute/method
-  surface (`a/x/y/sp/p/pc/memory/processorCycles`, `step/reset/irq/nmi`,
-  `ByteAt/WordAt`, the `disassemble/instruct/cycletime/extracycles` tables). It
-  holds a `deity_informant.PcodeVM` and calls `PcodeVM.step(pc, cache, lift)` for
-  each instruction. Registers are properties over `PcodeVM.reg`
-  (`0-3` = A/X/Y/SP; `8-14` = C/Z/I/D/B/V/N); `p` packs/unpacks those flags.
+  surface (`Py65`: `a/x/y/sp/p/pc/memory/processorCycles`, `step/reset/irq/nmi`,
+  `ByteAt/WordAt`, the `disassemble/instruct/cycletime/extracycles` tables) over the
+  native `Core`. Its memory is a `NativeMemory`; `native_memory` makes one of any other.
 - **`jennings.memory.ObservableMemory`** — original reimplementation of py65's
-  observer memory. The MPU points the engine's memory (`vm.mem`) directly at the
-  caller's object, so read/write observers (e.g. traps on a device's registers) fire on
-  engine accesses. `vm.volatile` is forced off, so reads are plain RAM.
+  observer memory. An MPU over one runs on `ObservableMemory.native()`, a `NativeMemory`
+  over its subject with its read/write observers (and any subscribed later), so traps on a
+  device's registers fire on the core's data accesses.
 - **`jennings.disassembler` / `jennings.assembler`** — original reimplementations
   that consume the MPU `disassemble` table. Because that table is populated from
-  deity-informant's `OPS` (all 256 opcodes), illegal mnemonics decode and
+  `jennings.opcodes.OPCODES` (all 256 opcodes), illegal mnemonics decode and
   assemble with no special-casing.
   `Assembler.assemble_program(text, origin)` takes `;`/newline separated statements
   with labels (`name:` alone or before a statement) and returns
@@ -30,12 +29,13 @@ jennings is a py65-compatible façade over the deity-informant execution engine.
   `ValueError`, a branch beyond -128..127 `OverflowError`. `assemble(statement, pc)`
   is unchanged and still wraps out-of-range branches like py65.
 
-## Why a façade
+## Why generated
 
-deity-informant's lifter + VM already execute all 256 opcodes byte- and
-cycle-exact (legal opcodes cross-checked against py65; illegals checked against their NMS
-decompositions). Reusing it — rather than porting 6502
-semantics a third time — keeps jennings small and inherits that validation.
+cloudchaymber's P-Code executes all 256 opcodes byte- and cycle-exact (legal opcodes
+cross-checked against py65; illegals against their NMS decompositions). Generating the core
+from it — rather than porting 6502 semantics a third time — keeps jennings small and
+inherits that validation; `tools/difftest.py` checks the core against the P-Code reference
+(`tools/reference.py`) instruction by instruction.
 
 ## JAM
 

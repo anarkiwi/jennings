@@ -31,26 +31,14 @@ label file the caller supplies.
 ## dis
 
 ```
-$ jennings dis seq.bin@1000 -D INIT=1000 -D PLAY=1003 -f -e INIT -e PLAY --resolve
-1000  4C 06 10  INIT:  JMP L1006
-1003  4C 72 11  PLAY:  JMP L1172
-1006  AA        L1006: TAX
-1007  BD E5 12         LDA $12e5,X
+$ jennings dis seq.bin@1000 1000+4 -D INIT=1000 -D PLAY=1003 --auto-labels
+1000  4C 06 10  INIT:  JMP $1006
+1003  4C 72 11  PLAY:  JMP $1172
 ```
 
-Linear by default, one block per range. `--no-bytes` drops the byte column,
-`--auto-labels` names branch/`JMP`/`JSR` targets inside the ranges `L%04X`. `-f/--follow`
-decodes by recursive descent (`jennings[coverage]`) from `-e/--entry ADDR`, else the range
-starts; unreached bytes in the ranges are `.byte` rows,
-printable runs commented with their text. `--resolve` follows computed jumps through
-constant tables. Targets outside the image are not descended into: they are named
-(`X%04X` unless known) and marked `; external`.
-
-```
-$ jennings dis dump.bin -f -e 600 --labels ports.lbl
-0552  20 00 E1         JSR XE100  ; external
-05B8                   .byte $50,$52,$4F,$54,$45,$43,$54,$45,$44  ; "PROTECTED"
-```
+Linear, one block per range. `--no-bytes` drops the byte column,
+`--auto-labels` names branch/`JMP`/`JSR` targets inside the ranges `L%04X`. A listing by
+recursive descent from entries is awhbitahl's (`awhbitahl dis`).
 
 `--source` emits ACME source (`!cpu 6510`, `* = $XXXX` per range, labels on their own
 lines, `!byte` data and opcodes ACME would encode differently) that `jennings-acme`
@@ -86,7 +74,7 @@ $ jennings xref dump.bin 7c00 --labels ports.lbl
 
 Instructions whose operand (indexed modes by their base) or branch target is an `ADDR`
 or within `--range LO:HI`, with the kind: `read`, `write`, `rmw`, `jump`, `call`,
-`branch` or `ref`. A linear sweep of the image, or only followed code with `-f`/`-e`.
+`branch` or `ref`. A linear sweep of the image.
 
 ## run
 
@@ -102,8 +90,7 @@ Calls the `INIT` label with `--init [A]` (A default 0), each
 `--call ADDR[:A[:X[:Y]]]` in order, then `PLAY` `--play N` times (with a progress bar),
 each to its `RTS` within `--max-cycles` (`(budget)` if it ran out). Then lists memory that
 changed as `LO:HI` ranges; `--dump RANGE` hex dumps after the run, `--trace` prints every
-instruction with the registers after it. `--engine {native,python}` defaults to the native
-core when it is installed.
+instruction with the registers after it.
 
 ## info
 

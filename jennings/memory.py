@@ -1,25 +1,17 @@
-"""Observable memory: a 64 KiB store with per-address read/write callbacks.
+"""Observable memory: a store of the address space with per-address read/write callbacks.
 
 py65-compatible ``ObservableMemory``: wrap a subject (list/bytearray/MPU memory)
 and register callbacks fired on access to specific addresses, e.g. to trap
 writes to a device's registers or synthesise its reads. ``NativeMemory`` is the native
-core's banked equivalent; an ``MPU`` over one runs the native core.
+core's banked equivalent, the memory every ``MPU`` runs on.
 """
 
 from collections import defaultdict
 
-try:
-    from jennings._core import NativeMemory
-except ImportError:  # pragma: no cover - sdist install without the native core
+# pylint: disable-next=import-error,no-name-in-module
+from jennings._core import NativeMemory
 
-    class NativeMemory:
-        def __new__(cls, *args, **kwargs):
-            raise ImportError("jennings was installed without its native core (_core)")
-
-
-NATIVE = NativeMemory.__module__ == "jennings._core"
-
-__all__ = ["ObservableMemory", "NativeMemory", "NATIVE"]
+__all__ = ["ObservableMemory", "NativeMemory"]
 
 
 class ObservableMemory:
@@ -30,6 +22,7 @@ class ObservableMemory:
         self._subject = subject
         self._read_subscribers = defaultdict(list)
         self._write_subscribers = defaultdict(list)
+        self._native = None
 
     def __setitem__(self, address, value):
         if isinstance(address, slice):
@@ -57,17 +50,38 @@ class ObservableMemory:
     def __getattr__(self, attribute):
         return getattr(self._subject, attribute)
 
-    def _subscribe(self, subscribers, address_range, callback):
+    def _subscribe(self, subscribers, address_range, callback, native):
+        address_range = list(address_range)
         for address in address_range:
             callbacks = subscribers[address & self.physMask]
             if callback not in callbacks:
                 callbacks.append(callback)
+        if self._native is not None:
+            getattr(self._native, native)(address_range, callback)
 
     def subscribe_to_write(self, address_range, callback):
-        self._subscribe(self._write_subscribers, address_range, callback)
+        self._subscribe(self._write_subscribers, address_range, callback, "subscribe_to_write")
 
     def subscribe_to_read(self, address_range, callback):
-        self._subscribe(self._read_subscribers, address_range, callback)
+        self._subscribe(self._read_subscribers, address_range, callback, "subscribe_to_read")
+
+    def native(self):
+        """The :class:`NativeMemory` an ``MPU`` runs this memory on: sharing a writable subject
+        of the whole address space, else holding a copy of it, with these observers and any
+        subscribed later."""
+        if self._native is None:
+            try:
+                mem = NativeMemory(self._subject, share=True)
+            except (TypeError, ValueError, BufferError):
+                mem = NativeMemory(bytes(self._subject[:0x10000]))
+            for addr, callbacks in self._read_subscribers.items():
+                for callback in callbacks:
+                    mem.subscribe_to_read([addr], callback)
+            for addr, callbacks in self._write_subscribers.items():
+                for callback in callbacks:
+                    mem.subscribe_to_write([addr], callback)
+            self._native = mem
+        return self._native
 
     def write(self, start_address, bytes):
         start_address &= self.physMask

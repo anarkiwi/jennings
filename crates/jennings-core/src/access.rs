@@ -309,7 +309,7 @@ pub struct Redirect<'a, B: Bus> {
 impl<B: Bus> Redirect<'_, B> {
     /// The bus whose accesses are redirected.
     #[inline(always)]
-    pub(crate) fn inner(&mut self) -> &mut B {
+    pub fn inner(&mut self) -> &mut B {
         self.inner
     }
 

@@ -6,9 +6,7 @@ import weakref
 import pytest
 
 from jennings.devices.mpu6502 import NativeMPU
-from jennings.memory import NATIVE, NativeMemory
-
-pytestmark = pytest.mark.skipif(not NATIVE, reason="native core not built")
+from jennings.memory import NativeMemory
 
 PORT = 0x01
 PROG = bytes([0xA5, PORT, 0x85, PORT, 0xE6, 0x10, 0x60])  # LDA $01; STA $01; INC $10; RTS

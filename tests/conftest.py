@@ -9,9 +9,9 @@ if str(ROOT) not in sys.path:
 
 import pytest  # noqa: E402  pylint: disable=wrong-import-position
 
-from jennings.memory import NATIVE, NativeMemory, ObservableMemory  # noqa: E402
+from jennings.memory import NativeMemory, ObservableMemory  # noqa: E402
 
-BACKENDS = ["python", "native"] if NATIVE else ["python"]
+BACKENDS = ["buffer", "native"]
 
 
 @pytest.fixture(params=BACKENDS)

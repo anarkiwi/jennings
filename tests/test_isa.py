@@ -5,7 +5,7 @@ import pytest
 
 from jennings import isa
 from jennings.devices.mpu6502 import MPU
-from jennings.memory import NATIVE, NativeMemory
+from jennings.memory import NativeMemory
 from jennings.opcodes import OPCODES
 
 LEGAL_STORES = {"STA", "STX", "STY"}
@@ -195,7 +195,6 @@ def _bases(img, pc, addrs):
     return [a if fixed is None else fixed for a in addrs]
 
 
-@pytest.mark.skipif(not NATIVE, reason="native core not built")
 def test_addresses_are_the_native_cores_accesses():
     """Every opcode from random states, page and zero-page edges included: the addresses
     are those the native core reads or writes (watch callbacks, which see every access

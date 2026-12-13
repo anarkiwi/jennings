@@ -1,7 +1,6 @@
 """jennings.MPU vs py65 across every legal opcode: the façade-wiring proof.
 
-Randomise A/X/Y/SP/P (D forced 0 -- jennings, like its deity-informant engine,
-does not model BCD) and all 64 KiB, single-step both cores from a fixed PC, and
+Randomise A/X/Y/SP/P (D forced 0: decimal mode has its own tests, test_decimal) and all of memory, single-step both cores from a fixed PC, and
 compare state, memory, next PC, and cycles. Illegals live in test_illegals.
 """
 
@@ -10,7 +9,7 @@ import pytest
 
 from jennings.devices.mpu6502 import MPU
 from helpers import load_regs, mk_p, regs
-from jennings.memory import NATIVE, NativeMemory, ObservableMemory
+from jennings.memory import NativeMemory, ObservableMemory
 from jennings.opcodes import OPCODES, MODE_LEN
 
 py65 = pytest.importorskip("py65.devices.mpu6502")
@@ -158,35 +157,37 @@ def test_repr(new_mem):
     assert "6510" in repr(MPU(memory=new_mem()))
 
 
-@pytest.mark.parametrize("dummies", [True, False])
-def test_bus_dummies_are_the_python_engines_to_clear(dummies):
-    """The Python engine also reads the unfixed address of a page-crossing indexed read and
-    writes a read-modify-write's operand twice, unless ``bus_dummies`` is cleared."""
+def test_an_observable_memory_runs_natively_with_its_observers():
+    """An ``ObservableMemory`` runs on a native memory over its subject: its observers, and
+    those subscribed later, see the data accesses, and its subject sees the stores."""
     seen = []
-    mem = ObservableMemory(subject=bytearray(0x10000))
+    subject = bytearray(0x10000)
+    mem = ObservableMemory(subject=subject)
     mem.subscribe_to_read(range(0x3000, 0x3101), lambda a: seen.append(("r", a)))
-    mem.subscribe_to_write(range(0x3000, 0x3101), lambda a, v: seen.append(("w", a)))
     mem[0x1000:0x1006] = [0xBD, 0xFF, 0x30, 0xFE, 0xFF, 0x30]
     mpu = MPU(memory=mem, pc=0x1000)
+    assert mpu.memory is mem.native()
+    mem.subscribe_to_write(range(0x3000, 0x3101), lambda a, v: seen.append(("w", a)))
     mpu.x = 1
-    mpu.bus_dummies = dummies
-    seen.clear()
     mpu.step()
     mpu.step()
-    data = [("r", 0x3100), ("r", 0x3100), ("w", 0x3100)]
-    both = [
-        ("r", 0x3000),
-        ("r", 0x3100),
-        ("r", 0x3000),
-        ("r", 0x3100),
-        ("w", 0x3100),
-        ("w", 0x3100),
-    ]
-    assert mpu.bus_dummies is dummies
-    assert seen == (both if dummies else data)
+    assert seen == [("r", 0x3100), ("r", 0x3100), ("w", 0x3100)]
+    assert subject[0x3100] == 1
 
 
-@pytest.mark.skipif(not NATIVE, reason="native core not built")
+def test_a_list_memory_runs_on_a_copy():
+    data = [0] * 0x10000
+    data[0:2] = [0xA9, 0x42]
+    mpu = MPU(memory=data)
+    mpu.step()
+    assert (mpu.a, mpu.pc) == (0x42, 2) and isinstance(mpu.memory, NativeMemory)
+    listed = ObservableMemory()
+    listed[0:2] = [0xA2, 0x07]
+    mpu = MPU(memory=listed)
+    mpu.step()
+    assert mpu.x == 7
+
+
 def test_the_native_core_makes_no_dummy_accesses():
     mpu = MPU(memory=NativeMemory())
     assert mpu.bus_dummies is False

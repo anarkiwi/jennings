@@ -20,7 +20,13 @@ pub enum Access {
 }
 
 /// A 128-bit digest of 16-byte blocks, two multiply-fold lanes wide.
-pub(crate) struct Digest(u64, u64);
+pub struct Digest(u64, u64);
+
+impl Default for Digest {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 const DIGEST_K: [u64; 4] = [
     0xA076_1D64_78BD_642F,
@@ -37,13 +43,13 @@ fn mum(a: u64, b: u64) -> u64 {
 
 impl Digest {
     #[inline(always)]
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Digest(DIGEST_K[0], DIGEST_K[1])
     }
 
     /// Fold in one block `(a, b)`.
     #[inline(always)]
-    pub(crate) fn mix(&mut self, a: u64, b: u64) {
+    pub fn mix(&mut self, a: u64, b: u64) {
         let k = DIGEST_K;
         self.0 = mum(a ^ k[2] ^ self.0, b ^ k[3]);
         self.1 = mum(a ^ k[1] ^ self.1, b.rotate_left(29) ^ k[0]);
@@ -51,7 +57,7 @@ impl Digest {
 
     /// Fold in `bytes` 16 at a time, the last block zero-padded and marked with its length.
     #[inline(always)]
-    pub(crate) fn bytes(&mut self, bytes: &[u8]) {
+    pub fn bytes(&mut self, bytes: &[u8]) {
         let (chunks, rest) = bytes.as_chunks::<16>();
         for c in chunks {
             self.block(c, 0);
@@ -63,7 +69,7 @@ impl Digest {
 
     /// Fold in the block `c`, `mark` folded into its high word.
     #[inline(always)]
-    pub(crate) fn block(&mut self, c: &[u8; 16], mark: u64) {
+    pub fn block(&mut self, c: &[u8; 16], mark: u64) {
         let (lo, hi) = c.split_at(8);
         let word = |w: &[u8]| u64::from_le_bytes(w.try_into().unwrap());
         self.mix(word(lo), word(hi) ^ mark);
@@ -71,7 +77,7 @@ impl Digest {
 
     /// The digest after `n`, the count of bytes folded in.
     #[inline(always)]
-    pub(crate) fn finish(mut self, n: u64) -> u128 {
+    pub fn finish(mut self, n: u64) -> u128 {
         self.mix(n, n.rotate_left(32));
         (mum(self.0, DIGEST_K[1]) as u128) << 64 | mum(self.1, DIGEST_K[2]) as u128
     }
@@ -196,6 +202,41 @@ impl Bits {
                     .for_each(|c| c.set(c.get() | flag));
             }
         }
+    }
+}
+
+/// The layout version [`FlatMemory::save_state`] writes first.
+const STATE_VERSION: u8 = 1;
+
+/// A cursor over a saved state.
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], &'static str> {
+        if self.0.len() < n {
+            return Err("a memory state cut short");
+        }
+        let (head, rest) = self.0.split_at(n);
+        self.0 = rest;
+        Ok(head)
+    }
+
+    fn u16(&mut self) -> Result<u16, &'static str> {
+        Ok(u16::from_le_bytes(
+            self.take(2)?.try_into().expect("2 bytes"),
+        ))
+    }
+
+    fn u32(&mut self) -> Result<u32, &'static str> {
+        Ok(u32::from_le_bytes(
+            self.take(4)?.try_into().expect("4 bytes"),
+        ))
+    }
+
+    fn u64(&mut self) -> Result<u64, &'static str> {
+        Ok(u64::from_le_bytes(
+            self.take(8)?.try_into().expect("8 bytes"),
+        ))
     }
 }
 
@@ -628,6 +669,98 @@ impl FlatMemory {
             h.bytes(&ram[lo..hi]);
         }
         h.finish(n)
+    }
+
+    /// Whether an address is watched or observed, or stack accesses are observed.
+    pub fn watched(&self) -> bool {
+        self.stack_obs.get()
+            || (0..256).any(|p| {
+                self.rsub.page_any(p)
+                    || self.wsub.page_any(p)
+                    || self.robs.page_any(p)
+                    || self.wobs.page_any(p)
+            })
+    }
+
+    /// The state a [`load_state`](Self::load_state) restores: RAM, the overlaid pages and
+    /// their images, the I/O blocks, the raster model, the raster's cycle count and the last
+    /// data load; watches and observers are the embedder's and not included.
+    pub fn save_state(&self) -> Vec<u8> {
+        let mut out = vec![STATE_VERSION];
+        out.extend(self.ram.iter().map(Cell::get));
+        let overlay = self.overlay.get();
+        out.extend(overlay.to_le_bytes());
+        out.extend(self.io.get().to_le_bytes());
+        for p in 0..16usize {
+            if overlay >> p & 1 != 0 {
+                out.extend(self.shadow[p << 12..(p + 1) << 12].iter().map(Cell::get));
+            }
+        }
+        match self.raster.get() {
+            Some(r) => {
+                out.push(1);
+                out.extend(r.counter.to_le_bytes());
+                out.extend(r.control.to_le_bytes());
+                out.push(r.high_bit);
+                out.extend(r.cycles_per_line.to_le_bytes());
+                out.extend(r.lines.to_le_bytes());
+            }
+            None => out.push(0),
+        }
+        out.extend(self.now().to_le_bytes());
+        match self.last_load() {
+            Some(a) => {
+                out.push(1);
+                out.extend(a.to_le_bytes());
+            }
+            None => out.push(0),
+        }
+        out
+    }
+
+    /// Restore a [`save_state`](Self::save_state), RAM in place; watches and observers are
+    /// kept. Errs on a state of another layout.
+    pub fn load_state(&self, state: &[u8]) -> Result<(), &'static str> {
+        let mut r = Reader(state);
+        if r.take(1)?[0] != STATE_VERSION {
+            return Err("a memory state of another version");
+        }
+        for (c, &b) in self.ram.iter().zip(r.take(0x10000)?) {
+            c.set(b);
+        }
+        let overlay = r.u16()?;
+        let io = r.u16()?;
+        for p in 0..16u8 {
+            if overlay >> p & 1 != 0 {
+                self.set_page(p, Some(r.take(0x1000)?));
+            } else {
+                self.set_page(p, None);
+            }
+        }
+        self.set_io(io);
+        let raster = match r.take(1)?[0] {
+            0 => None,
+            _ => Some(Raster {
+                counter: r.u16()?,
+                control: r.u16()?,
+                high_bit: r.take(1)?[0],
+                cycles_per_line: r.u32()?,
+                lines: r.u32()?,
+            }),
+        };
+        if raster.is_some_and(|m| m.cycles_per_line == 0 || m.lines == 0 || m.high_bit > 7) {
+            return Err("a raster model with a zero period or a high bit past 7");
+        }
+        self.set_raster(raster);
+        self.set_now(r.u64()?);
+        self.hot.last_load.set(match r.take(1)?[0] {
+            0 => None,
+            _ => Some(r.u16()?),
+        });
+        if !r.0.is_empty() {
+            return Err("a memory state with bytes past its end");
+        }
+        Ok(())
     }
 
     /// Whether no page is mapped (an image or I/O) and no address watched or observed, so

@@ -16,11 +16,9 @@ jobs:
       - name: Install
         run: pip install -e ".[dev]"
       - name: Format
-        run: black --check jennings/ tests/
+        run: black --check jennings/ tests/ tools/
       - name: Lint
         run: pylint jennings/
-      - name: Test
-        run: pytest tests/ -n auto
       - name: Duplicates
         run: pysayme check --behaviour
 
@@ -91,33 +89,23 @@ jobs:
           cache-to: type=gha,scope=native-${{ matrix.python }},mode=max
       - name: Test
         run: timeout 2700 docker run --rm --init jennings-native:${{ matrix.python }}
+      - name: Runtime imports
+        run: docker build --target runtime --build-arg PYTHON_VERSION=${{ matrix.python }} -f docker/native.Dockerfile .
 
   sdist:
     runs-on: ubuntu-latest
-    container: python:3.12-slim-trixie
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
       - name: Build sdist
         run: |
           pip install build
           python -m build --sdist
-      - name: Install without a Rust toolchain
+      # The sdist builds the native core; installed alone, no module may need a dev extra.
+      - name: Install and import without the dev extras
         run: |
-          if command -v cargo; then exit 1; fi
           python -m venv /tmp/venv
-          /tmp/venv/bin/pip install dist/*.tar.gz pytest py65 numpy
-      # Tests run from a copy without the in-tree package so imports resolve to the install.
-      - name: Test pure-Python install
-        run: |
-          mkdir /tmp/sd && cp -r tests /tmp/sd/
-          cd /tmp/sd
-          /tmp/venv/bin/python -c "
-          import jennings.memory as m
-          from jennings.devices.mpu6502 import MPU
-          assert not m.NATIVE
-          c = MPU()
-          c.memory[0:2] = [0xA9, 0x42]
-          c.step()
-          assert (c.a, c.pc) == (0x42, 2)
-          "
-          /tmp/venv/bin/pytest -q tests/test_mpu6502.py tests/test_memory.py
+          /tmp/venv/bin/pip install dist/*.tar.gz
+          cd /tmp && /tmp/venv/bin/python "$GITHUB_WORKSPACE/tools/imports_alone.py" jennings cloudchaymber
