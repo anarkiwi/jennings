@@ -8,3 +8,4 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+di-sem = { path = "/scratch/claude/anarkiwi/re/deity-informant/.claude/worktrees/di-liftime2/crates/di-sem" }

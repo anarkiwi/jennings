@@ -31,7 +31,7 @@ function of the values of the locations it reads before writing them:
 - memory bytes, by any access: opcode and operand fetches, data loads, stack pulls, vectors
   and the `JMP (ind)` pointer, and under a `Remap` the bytes its redirection decides by and
   the byte a redirected load takes;
-- registers and flags, read off the generated per-opcode data flow (`flow_gen.rs`) before each
+- registers and flags, read off the generated per-opcode data flow (`flow.rs`) before each
   instruction: a register an opcode may read is a read unless the unit wrote it first.
 
 Memory that no call has written so far is constant and is left out of keys. The first write
@@ -264,7 +264,7 @@ hashes then being equal, as equal states' hashes always are.
 - The memory is plain RAM: nothing mapped, watched or observed (`ValueError` otherwise), so a
   read gives the byte last written and nothing else changes. A `machine`'s devices answer
   their own addresses under the rules of [devices.md](devices.md).
-- The per-opcode register use derived from `flow_gen.rs` names every register an opcode may
+- The per-opcode register use derived from `flow.rs` names every register an opcode may
   read and exactly those it writes. `memo.rs` tests this against the generated core for every
   opcode: a register outside an opcode's reads changes nothing it does, and a register outside
   its writes is left as it was.

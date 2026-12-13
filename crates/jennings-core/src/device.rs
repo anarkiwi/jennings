@@ -1300,7 +1300,7 @@ impl<B: Bus> Bus for DevBus<'_, B> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::flow_gen::FLOW;
+    use crate::flow::FLOW;
     use crate::memo::{memo_orbit, Grain};
     use crate::orbit::{orbit, End, Orbit};
 
@@ -1821,7 +1821,7 @@ mod tests {
     fn the_table_makes_the_accesses_the_core_makes() {
         for op in 0..=255u8 {
             let (t, f) = (timing(op), &FLOW[op as usize]);
-            if t.n == 0 || !matches!(f.kind, crate::taint::Kind::Next) {
+            if t.n == 0 || !matches!(f.kind, crate::flow::Kind::Next) {
                 continue;
             }
             let data = f.load_addr.len() + f.store_addr.len();

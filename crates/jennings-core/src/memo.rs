@@ -19,10 +19,10 @@ mod fibre;
 use crate::access::{Accesses, Redirect, Remap};
 use crate::bus::Bus;
 use crate::cpu::Cpu;
-use crate::flow_gen::FLOW;
+use crate::flow::{Kind, FLOW};
 use crate::orbit::{End, Keys, Orbit};
 use crate::run::{returned, AddrSet, Stop};
-use crate::taint::{Fx, FxMap, FxSet, Kind, REG};
+use crate::taint::{Fx, FxMap, FxSet, REG};
 use fibre::{Fibre, Notes};
 
 const NONE: u32 = u32::MAX;

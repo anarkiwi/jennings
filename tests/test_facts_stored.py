@@ -163,5 +163,7 @@ def test_data_values_bound_the_feed_and_leave_out_code():
     assert set(values) <= set(cert.feed) and not set(open_) & set(cert.feed)
     assert syms["cnt"] in values
     mask = _mask(*((a, a + 1) for a in values))
-    assert values == held_py65(image, play, int(cert.calls), mask)
+    assert cert.masks == ((syms["cnt"], 0x03),)
+    assert values == F.widened(held_py65(image, play, int(cert.calls), mask), cert.masks)
+    assert values[syms["cnt"]] == tuple(range(256))
     assert ran.calls == cert.calls

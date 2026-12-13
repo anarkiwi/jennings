@@ -69,8 +69,9 @@ def test_a_counter_gating_another_is_a_control_dependence():
     assert comps.persistent == (a, b)
     assert a in comps.deps[b], "b advances only when a is 0: control, not data"
     assert comps.closures == (frozenset({a, b}),)
+    assert comps.masks == {b: 0}, "b is only stored as a value: none of its bits repeat"
     cyc = C.cycles(ram, PLAY, comps, 2000)
-    assert cyc.closures == {0: (0, 1024)}
+    assert cyc.closures == {0: (0, 4)}
     assert comps.feed == frozenset({a}) and C.cover_calls(ram, PLAY, comps, 2000)[0] == 4
 
 
@@ -183,8 +184,9 @@ def test_an_index_feeding_a_table_read_is_a_feeding_closure():
     assert comps.persistent == (idx, vib)
     assert comps.feed == frozenset({idx})
     assert comps.feeding == (comps.closures.index(frozenset({idx})),)
+    assert comps.masks == {vib: 0}
     cyc = C.cycles(ram, PLAY, comps, 600)
-    assert cyc.feed == (0, 4) and cyc.orbit == (0, 256)
+    assert cyc.feed == (0, 4) and cyc.orbit == (0, 4)
     calls, _ = C.cover_calls(ram, PLAY, comps, 600)
     assert calls == 4
     assert seen(ram, calls) == seen(ram, 2000)
@@ -272,8 +274,15 @@ m !byte 0
 """
 
 
+#: :data:`GATE` with ``n`` an index: every bit of it reaches an address.
+GATE_READ = """
+    ldx n
+    lda $0400,x
+""" + GATE
+
+
 def test_a_missed_dependence_is_a_conflict_that_widening_closes():
-    ram, s = image(GATE)
+    ram, s = image(GATE_READ)
     n, m = s["n"], s["m"]
     learned = C.learn(ram, PLAY, 8)
     assert learned.closures == (frozenset({n, m}),) and m in learned.deps[n]
@@ -284,7 +293,7 @@ def test_a_missed_dependence_is_a_conflict_that_widening_closes():
     wide = C.widen(missed, cyc)
     assert wide.closures == learned.closures and wide.feeding == (0,)
     calls, got = C.cover_calls(ram, PLAY, missed, 2000)
-    assert got.closures == learned.closures and calls == 4
+    assert got.closures == learned.closures and calls == 512
     blind = dataclasses.replace(missed, feed=frozenset({n}))
     assert "feed" in C.cycles(ram, PLAY, blind, 100).conflicts
     assert C.widen(blind, C.cycles(ram, PLAY, blind, 100)).feed == frozenset({n, m})

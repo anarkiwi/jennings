@@ -176,9 +176,11 @@ def test_a_feed_location_depending_on_state_outside_the_feed_set_is_not_autonomo
     ram, s, cert = certified(DRIVEN)
     assert cert.feed == (s["k"], s["j"]) and V.verify(ram, cert).ok
     acc, edges = T.seen(ram, 1)
+    assert cert.masks == ((s["j"], 0x0F),)
     alone = dataclasses.replace(
         cert,
         feed=(s["k"],),
+        masks=(),
         preperiod=0,
         period=1,
         accesses=V._accesses(np.array(sorted(acc))),

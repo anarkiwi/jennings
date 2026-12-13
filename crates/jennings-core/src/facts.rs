@@ -351,11 +351,13 @@ pub fn slot_calls<B: Bus, S: FnMut() -> bool>(
 }
 
 /// The observers of one pass over calls ([`value_calls`]): the fetches of cells kept per cell
-/// ([`Seen`]) and each call's data accesses placed for their pairs ([`Placed`], pairs only).
+/// ([`Seen`]), each call's data accesses placed for their pairs ([`Placed`], pairs only) and,
+/// where given, the values bytes hold ([`Stored`]).
 pub struct Valued {
     pub fetches: Fetches,
     pub seen: Seen,
     pub placed: Placed,
+    pub stored: Option<Stored>,
     pub calls: usize,
     pairs: bool,
     code: Vec<u8>,
@@ -383,6 +385,7 @@ impl Valued {
                 pairs_only: true,
                 ..Placed::default()
             },
+            stored: None,
             calls: 0,
             pairs,
             code,
@@ -410,49 +413,77 @@ pub fn value_calls<B: Bus, S: FnMut() -> bool>(
     mut stopped: S,
 ) -> Stop {
     let mut stop = Stop::Sp;
+    let mut stored = v.stored.take();
     for _ in 0..calls {
-        v.fetches.begin();
-        let mut f = Fetching {
-            inner: bus,
-            f: &mut v.fetches,
-            last: None,
-        };
-        stop = if v.pairs {
-            let mut a = Accesses::with_bases(&mut f, None);
-            a.log = take(&mut v.log);
-            a.bases = take(&mut v.bases);
-            let stop = one(
+        stop = match stored.as_mut() {
+            Some(s) => {
+                let mut b = Storing { inner: bus, s };
+                let stop = valued_call(
+                    cpu,
+                    &mut b,
+                    pc,
+                    acc,
+                    max_cycles,
+                    v,
+                    census.as_deref_mut(),
+                    &mut stopped,
+                );
+                s.calls += 1;
+                stop
+            }
+            None => valued_call(
                 cpu,
-                &mut a,
+                bus,
                 pc,
                 acc,
                 max_cycles,
+                v,
                 census.as_deref_mut(),
                 &mut stopped,
-            );
-            let (mut log, mut bases) = (take(&mut a.log), take(&mut a.bases));
-            v.placed.add(&log, &bases, &v.code, &v.slots);
-            log.clear();
-            bases.clear();
-            (v.log, v.bases) = (log, bases);
-            stop
-        } else {
-            one(
-                cpu,
-                &mut f,
-                pc,
-                acc,
-                max_cycles,
-                census.as_deref_mut(),
-                &mut stopped,
-            )
+            ),
         };
-        v.fetches.fold(&mut v.seen);
-        v.calls += 1;
         if stop == Stop::Stopped || (census.is_some() && stop != Stop::Sp) {
             break;
         }
     }
+    v.stored = stored;
+    stop
+}
+
+/// One call of [`value_calls`] on `bus`.
+#[allow(clippy::too_many_arguments)]
+fn valued_call<B: Bus>(
+    cpu: &mut Cpu,
+    bus: &mut B,
+    pc: u16,
+    acc: u8,
+    max_cycles: u64,
+    v: &mut Valued,
+    census: Option<&mut Census>,
+    stopped: &mut impl FnMut() -> bool,
+) -> Stop {
+    v.fetches.begin();
+    let mut f = Fetching {
+        inner: bus,
+        f: &mut v.fetches,
+        last: None,
+    };
+    let stop = if v.pairs {
+        let mut a = Accesses::with_bases(&mut f, None);
+        a.log = take(&mut v.log);
+        a.bases = take(&mut v.bases);
+        let stop = one(cpu, &mut a, pc, acc, max_cycles, census, stopped);
+        let (mut log, mut bases) = (take(&mut a.log), take(&mut a.bases));
+        v.placed.add(&log, &bases, &v.code, &v.slots);
+        log.clear();
+        bases.clear();
+        (v.log, v.bases) = (log, bases);
+        stop
+    } else {
+        one(cpu, &mut f, pc, acc, max_cycles, census, stopped)
+    };
+    v.fetches.fold(&mut v.seen);
+    v.calls += 1;
     stop
 }
 
