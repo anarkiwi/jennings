@@ -2168,29 +2168,32 @@ fn locations(cells: Vec<u32>) -> PyResult<Vec<u32>> {
 /// The dependence of a call's state on the state before it, gathered by `Core.learn`
 /// (`jennings_core::Learn`).
 ///
-/// ``Learner(control, written, explicit=False)``: ``control`` ``{pc: branches}``, the branches
-/// each instruction is directly control dependent on; ``written`` the memory a call may write
-/// (addresses and ``range``s), the rest taken as constant; ``explicit`` taints by data alone,
-/// a load's value apart from its address, a data load of a constant at ``pc`` as
-/// ``CONST + pc``.
+/// ``Learner(control, written, explicit=False, bits=False)``: ``control`` ``{pc: branches}``,
+/// the branches each instruction is directly control dependent on; ``written`` the memory a
+/// call may write (addresses and ``range``s), the rest taken as constant; ``explicit`` taints
+/// by data alone, a load's value apart from its address, a data load of a constant at ``pc``
+/// as ``CONST + pc``; ``bits`` tracks which bits of each source each bit depends on
+/// (``Learn::with_bits``).
 #[pyclass(module = "jennings._core", name = "Learner")]
 pub struct PyLearner(Learn);
 
 #[pymethods]
 impl PyLearner {
     #[new]
-    #[pyo3(signature = (control, written, explicit=false))]
+    #[pyo3(signature = (control, written, explicit=false, bits=false))]
     fn new(
         control: HashMap<u16, Vec<u16>>,
         written: &Bound<'_, PyAny>,
         explicit: bool,
+        bits: bool,
     ) -> PyResult<Self> {
         let mut w = AddrSet::default();
         for (lo, hi) in spans(written)? {
             w.insert_range(lo, hi);
         }
         let control: Vec<(u16, Vec<u16>)> = control.into_iter().collect();
-        Ok(PyLearner(Learn::new(&control, w, explicit)))
+        let l = Learn::new(&control, w, explicit);
+        Ok(PyLearner(if bits { l.with_bits() } else { l }))
     }
 
     /// Calls learned from so far.
@@ -2215,7 +2218,10 @@ impl PyLearner {
     /// ``loc << 32 | src`` over every data store to memory ``loc``, ``src`` tainting its byte,
     /// its address, or the conditions it is stored under; uint16 PCs that ended a call; uint16
     /// addresses some call wrote; uint32 registers ``persistent`` may hold that some call
-    /// reads before writing; uint32 registers some call wrote.
+    /// reads before writing; uint32 registers some call wrote. With ``bits``, ``"bit_sites"``
+    /// uint64 ``(pc << 2 | kind) << 26 | loc << 8 | bits``, the bits of ``loc`` tainting a site
+    /// of kind 0-2; ``"bit_deps"`` uint64 ``loc << 32 | src`` ascending and ``"bit_rows"`` per key
+    /// a uint64 8x8 matrix, row ``i`` the bits of ``src`` bit ``i`` of ``loc`` depends on.
     fn learned<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let l = self.0.learned();
         let d = PyDict::new(py);
@@ -2235,6 +2241,9 @@ impl PyLearner {
         d.set_item("registers_read", PyBytes::new(py, &le32(&l.registers_read)))?;
         let regs = le32(&l.registers_written);
         d.set_item("registers_written", PyBytes::new(py, &regs))?;
+        d.set_item("bit_sites", PyBytes::new(py, &le64(&l.bit_sites)))?;
+        d.set_item("bit_deps", PyBytes::new(py, &le64(&l.bit_deps)))?;
+        d.set_item("bit_rows", PyBytes::new(py, &le64(&l.bit_rows)))?;
         Ok(d)
     }
 }
@@ -2527,6 +2536,18 @@ impl PyValued {
         self.0.calls
     }
 
+    /// Note too, from the next call on, every value the bytes of the 64 KiB `mask` hold,
+    /// starting from those of the 64 KiB `start` (as a `Stored` in the same pass).
+    fn store(&mut self, mask: &Bound<'_, PyAny>, start: &Bound<'_, PyAny>) -> PyResult<()> {
+        self.0.stored = Some(PyStored::new(mask, start)?.0);
+        Ok(())
+    }
+
+    /// The `Stored.values` of what `store` asked for; None where it was not.
+    fn stored<'py>(&self, py: Python<'py>) -> Option<(Bound<'py, PyBytes>, Bound<'py, PyBytes>)> {
+        self.0.stored.as_ref().map(|s| stored_values(py, s))
+    }
+
     /// `(cells, values, fetched, other)`: the cells ascending as little-endian uint16, per cell
     /// a 32-byte little-endian bitmap of the values it held when fetched, whether it was
     /// fetched and whether some fetch formed no address or transfer, one byte each.
@@ -2593,13 +2614,18 @@ impl PyStored {
     /// `(cells, values)`: the bytes ascending as little-endian uint16, and per byte a
     /// little-endian bitmap, a bit per value, of the values it has held.
     fn values<'py>(&self, py: Python<'py>) -> (Bound<'py, PyBytes>, Bound<'py, PyBytes>) {
-        let cells: Vec<u8> = self.0.cells.iter().flat_map(|a| a.to_le_bytes()).collect();
-        let values: Vec<u8> = (self.0.values.iter())
-            .flatten()
-            .flat_map(|w| w.to_le_bytes())
-            .collect();
-        (PyBytes::new(py, &cells), PyBytes::new(py, &values))
+        stored_values(py, &self.0)
     }
+}
+
+/// `Stored.values` of `s`.
+fn stored_values<'py>(py: Python<'py>, s: &Stored) -> (Bound<'py, PyBytes>, Bound<'py, PyBytes>) {
+    let cells: Vec<u8> = s.cells.iter().flat_map(|a| a.to_le_bytes()).collect();
+    let values: Vec<u8> = (s.values.iter())
+        .flatten()
+        .flat_map(|w| w.to_le_bytes())
+        .collect();
+    (PyBytes::new(py, &cells), PyBytes::new(py, &values))
 }
 
 /// ``periods(rows, subsets)``: per column list of ``subsets``, of the uint8 C- or

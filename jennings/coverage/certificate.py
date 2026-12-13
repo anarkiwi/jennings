@@ -101,6 +101,9 @@ class Certificate(_Claim):
         edges: ``(pc, next)`` of consecutive instructions within a call, ascending.
         inputs: ``(lo, hi)`` ranges whose every load returns any byte, as from hardware.
         reads: ``(pc, address)`` of the loads of ``inputs``, ascending: not in ``accesses``.
+        masks: ``(location, mask)`` of the feed locations of which only the bits of ``mask``
+            take part in the repeat (no address, control transfer or such bit of a feed
+            location depends on the others), ascending; every bit of the rest does.
     """
 
     state: str
@@ -116,6 +119,7 @@ class Certificate(_Claim):
     edges: tuple = field(repr=False)
     inputs: tuple = ()
     reads: tuple = field(default=(), repr=False)
+    masks: tuple = ()
 
     @property
     def calls(self):
@@ -367,7 +371,7 @@ def _census_accesses(ran, calls):
 
 def _open(comps, ran):
     """:class:`Open` of ``comps`` on the entries ``ran`` recorded."""
-    rows = np.ascontiguousarray(ran.rows(None, comps.persistent))
+    rows = C.masked(ran.rows(None, comps.persistent), comps.persistent, comps.masks)
     col = {c: i for i, c in enumerate(comps.persistent)}
     g = C.Graph(comps.deps, comps.feed)
     nodes = range(len(g))
@@ -572,7 +576,6 @@ def _joint(state, pc, limit, how):
     keywords."""
     remap_id, spans, learn = how["remap_id"], how["spans"], how["learn"]
     kw = {k: how[k] for k in ("acc", "max_cycles", "remap")}
-    acc, max_cycles = kw["acc"], kw["max_cycles"]
     exclude = tuple(range(lo, hi) for lo, hi in spans)
     learned = min(learn, limit)
     comps = C.learn(state, pc, learned, exclude=exclude, **kw)
@@ -599,14 +602,19 @@ def _joint(state, pc, limit, how):
                 return None
             bound = min(limit, 2 * bound)
             repeats[0] = (
-                ran.repeat(comps.feed, bound, learned) is not None or ran.failed is not None
+                ran.repeat(comps.feed, bound, learned, comps.masks) is not None
+                or ran.failed is not None
             )
         if repeats[0]:
             raise S.Refused("budget", "the feed locations repeat within %d calls" % bound)
         return int(_SPEND * bound)
 
     cut = None
-    if bound < limit and ran.repeat(comps.feed, bound, learned) is None and ran.failed is None:
+    if (
+        bound < limit
+        and ran.repeat(comps.feed, bound, learned, comps.masks) is None
+        and ran.failed is None
+    ):
         cut = segmented(afford)
         if isinstance(cut, tuple) and S.never_repeats(cut[1], comps.feed, limit):
             return ended(cut[0])
@@ -625,16 +633,23 @@ def _joint(state, pc, limit, how):
         if isinstance(cut, str):
             return ended(replace(_open(comps, ran), segments=cut))
         return ended(cut[0])
+    return ended(_covered(state, pc, how, ran, comps, calls))
+
+
+def _covered(state, pc, how, ran, comps, calls):  # pylint: disable=too-many-arguments
+    """The :class:`Certificate` of `ran`'s cover point at `calls` calls of entry `pc` from
+    `state`, its feed and masks those of `comps`; ``how`` as :func:`_joint`'s."""
     feed = tuple(sorted(comps.feed))
-    preperiod = _first_repeat(ran.rows(calls + 1, feed), calls)
+    masks = {c: m for c, m in comps.masks.items() if c in comps.feed}
+    preperiod = _first_repeat(C.masked(ran.rows(calls + 1, feed), feed, masks), calls)
     accesses, reads = I.split(_census_accesses(ran, calls), how["inputs"])
-    cert = Certificate(
+    return Certificate(
         state=state_digest(state),
         pc=pc,
-        acc=acc,
-        max_cycles=max_cycles,
-        exclude=spans,
-        remap=remap_id,
+        acc=how["acc"],
+        max_cycles=how["max_cycles"],
+        exclude=how["spans"],
+        remap=how["remap_id"],
         feed=feed,
         preperiod=preperiod,
         period=calls - preperiod,
@@ -642,8 +657,8 @@ def _joint(state, pc, limit, how):
         edges=_edges(np.unique(ran.seen("edges", calls)[0])),
         inputs=how["inputs"],
         reads=reads,
+        masks=tuple(sorted(masks.items())),
     )
-    return ended(cert)
 
 
 def _mismatch(state, cert, remap_id, inputs=None):
@@ -667,6 +682,8 @@ def _mismatch(state, cert, remap_id, inputs=None):
         return _driven_mismatch(cert)
     if cert.preperiod < 0 or cert.period < 1:
         return "a preperiod is at least 0 and a period at least 1"
+    if any(loc not in cert.feed or not 0 <= m < 0xFF for loc, m in cert.masks):
+        return "a mask is of a feed location and leaves some bit out"
     return None
 
 
@@ -726,6 +743,35 @@ def _outside(got, cert, written):
     )
 
 
+def _bits_outside(got, cert, kind):
+    """Where a feed location's bits outside its mask reach what ``cert`` leans on, in the
+    bit-tracking learner's ``got``: ``"sites"`` ``(pc << 2 | kind, loc)`` of an address or
+    control site, ``"deps"`` ``(loc, src)`` of a feed location ``loc``'s masked bits."""
+    mask = dict(cert.masks)
+    if not mask:
+        return []
+    if kind == "sites":
+        s = np.frombuffer(got["bit_sites"], np.uint64).astype(np.int64)
+        key, loc, bits = s >> 26, (s >> 8) & 0x3FFFF, s & 0xFF
+        held = np.array([mask.get(c, 0xFF) for c in loc.tolist()], np.int64)
+        at = (key & 3 != 3) & (bits & ~held != 0)
+        return list(zip(key[at].tolist(), loc[at].tolist()))
+    keys = np.frombuffer(got["bit_deps"], np.uint64).astype(np.int64)
+    rows = np.frombuffer(got["bit_rows"], np.uint64).tolist()
+    feed, out = set(cert.feed), []
+    for dst, src, m in zip((keys >> 32).tolist(), (keys & 0xFFFFFFFF).tolist(), rows):
+        if dst not in feed or src not in feed:
+            continue
+        want = mask.get(dst, 0xFF)
+        bits = 0
+        for i in range(8):
+            if want >> i & 1:
+                bits |= m >> (8 * i) & 0xFF
+        if bits & ~mask.get(src, 0xFF) & 0xFF:
+            out.append((dst, src))
+    return out
+
+
 def _replay(state, cert, remap):
     """``(failure, accesses, edges)`` of the certified calls: their data access and edge keys.
 
@@ -738,6 +784,7 @@ def _replay(state, cert, remap):
     if end not in ("open", "closed", "cycles"):
         return ("replay", "call %d ended as %r" % (states - 1, end)), acc, edges
     stop, rows = C.machine(state).trajectory(*args, cert.calls + 1, held, remap)
+    rows = C.masked(np.asarray(rows, np.uint8), held, dict(cert.masks))
     if stop != "sp":
         return ("replay", "call %d ended at %r, not its RTS" % (len(rows) - 1, stop)), acc, edges
     differ = np.flatnonzero(rows[cert.preperiod] != rows[cert.calls])
@@ -887,6 +934,7 @@ def verify(
     ):
         return Verdict(False, "replay", "the tainted calls are not the calls replayed", **found)
     sites, deps, assumed = _outside(got, cert, wrote)
+    sites, deps = sites + _bits_outside(got, cert, "sites"), deps + _bits_outside(got, cert, "deps")
     loads = np.union1d(np.asarray(assumed, np.int64), I.loads_of(acc, _volatile(cert.exclude)))
     found["assumed"] = tuple(loads[~C.excluded(loads, cert.inputs)].tolist())
     if cert.inputs and (I.loads_of(acc, cert.inputs).size or I.tainted(got, cert.inputs)):

@@ -608,7 +608,7 @@ def _valued(state, pc, cert, acc, volatile, run, ran=None):
     """The record entries of a state's cell values, scratch bytes and slots, its accesses
     `acc`, `run` the keywords of :func:`certify` the replays take, `ran` the calls' census."""
     mine = Facts(acc, _executed(pc, cert.edges))
-    passes = Passes(state, pc, cert, mine, **run)
+    passes = Passes(state, pc, cert, mine, **run, calls=ran)
     placed = slot_values(state, pc, cert, mine, **run, calls=ran, passes=passes)
     got, how, left = cell_values(state, pc, cert, mine, **run, passes=passes)
     dead, live = scratch(state, pc, cert, mine, volatile, max_cycles=run["max_cycles"], calls=ran)
@@ -618,14 +618,27 @@ def _valued(state, pc, cert, acc, volatile, run, ran=None):
 class Passes:
     """The passes the value stages of a certificate share: :func:`valued` passes, one per
     number of calls where one observes what each stage asks of it, and the closure of its
-    calls (:func:`_closed`), each run when first asked."""
+    calls (:func:`_closed`), each run when first asked. The first pass over the certificate's
+    calls runs the census of `calls` (a :class:`~.components.Calls` yet to run) along, and
+    notes the values the bytes :meth:`stored` asks for hold."""
 
     # pylint: disable-next=too-many-arguments
-    def __init__(self, image, pc, cert, facts, *, limit=LIMIT, max_cycles=MAX_CYCLES, inputs=()):
+    def __init__(
+        self,
+        image,
+        pc,
+        cert,
+        facts,
+        *,
+        limit=LIMIT,
+        max_cycles=MAX_CYCLES,
+        inputs=(),
+        calls=None,
+    ):
         _, stored, code = footprint(facts, image)
         self.image, self.pc, self.cert, self.mask = image, pc, cert, code & stored
         self.run = {"limit": limit, "max_cycles": max_cycles, "inputs": inputs}
-        self.got, self.shut = {}, []
+        self.got, self.shut, self.ran, self.store = {}, [], calls, None
 
     def valued(self, calls, cells=True, pairs=True):
         """A :class:`~jennings.devices.mpu6502.Valued` of the first `calls` calls with the
@@ -635,9 +648,30 @@ class Passes:
                 return got
         mask = self.mask if cells else np.zeros(0x10000, bool)
         cycles = self.run["max_cycles"]
-        got = valued(self.image, self.pc, calls, mask, max_cycles=cycles, pairs=pairs)
+        first = calls == int(self.cert.calls) and not any(n == calls for n, _, _ in self.got)
+        store = self.store if first else None
+        got = valued(
+            self.image,
+            self.pc,
+            calls,
+            mask,
+            max_cycles=cycles,
+            pairs=pairs,
+            ran=self.ran if first else None,
+            stored=store,
+        )
         self.got[(calls, cells, pairs)] = got
         return got
+
+    def stored(self, mask):
+        """:func:`stored_values` of bool `mask` over the certificate's calls, observed in the
+        first pass over them where it has yet to run."""
+        calls = int(self.cert.calls)
+        if not any(n == calls for n, _, _ in self.got):
+            self.store = mask
+            return _stored_of(self.valued(calls).stored())
+        cycles = self.run["max_cycles"]
+        return stored_values(self.image, self.pc, calls, mask, max_cycles=cycles, ran=self.ran)
 
     def open_cells(self):
         """Whether the certificate's calls leave a cell open (:func:`cell_values`)."""
@@ -921,6 +955,7 @@ def cell_values(
         passes = Passes(image, pc, cert, facts, limit=limit, max_cycles=max_cycles, inputs=inputs)
     mask = passes.mask
     values, open_ = _cells(passes.valued(int(cert.calls)), image, mask, cert.feed)
+    values = {a: list(v) for a, v in widened(values, getattr(cert, "masks", ())).items()}
     if not open_:
         return values, "certificate", []
     shut = passes.closed()
@@ -931,14 +966,17 @@ def cell_values(
 
 
 # pylint: disable-next=too-many-arguments
-def valued(image, pc, calls, mask, *, max_cycles=MAX_CYCLES, ran=None, pairs=True):
+def valued(image, pc, calls, mask, *, max_cycles=MAX_CYCLES, ran=None, pairs=True, stored=None):
     """The :class:`~jennings.devices.mpu6502.Valued` of one pass over `calls` calls of entry
-    `pc` from the flat `image`: the fetches of the cells of bool `mask` and, with `pairs`, every
-    call's pairs; `ran`, a :class:`~.components.Calls` of the entry yet to run, has its census
-    run along."""
+    `pc` from the flat `image`: the fetches of the cells of bool `mask`, with `pairs` every
+    call's pairs and, where given, the values the bytes of bool `stored` hold
+    (:func:`stored_values`); `ran`, a :class:`~.components.Calls` of the entry yet to run, has
+    its census run along."""
     flat = _flat(image)
     cells = np.asarray(mask, np.uint8).tobytes()
     got = Valued(cells, flat, *FETCH_TABLES, flat, *SLOT_TABLES, pairs)
+    if stored is not None:
+        got.store(np.asarray(stored, np.uint8).tobytes(), flat)
     _pass(
         flat,
         calls,
@@ -982,7 +1020,12 @@ def stored_values(image, pc, calls, mask, *, max_cycles=MAX_CYCLES, ran=None):
         "stored",
         lambda m, n, cen: m.stored_calls(got, pc, 0, max_cycles, n, cen),
     )
-    cells, bits = got.values()
+    return _stored_of(got.values())
+
+
+def _stored_of(got):
+    """``{addr: values}`` of the ``(cells, values)`` of a native ``Stored``."""
+    cells, bits = got
     bits = np.unpackbits(np.frombuffer(bits, np.uint8), bitorder="little").reshape(-1, 256)
     return {
         a: tuple(np.flatnonzero(b).tolist())
@@ -991,21 +1034,39 @@ def stored_values(image, pc, calls, mask, *, max_cycles=MAX_CYCLES, ran=None):
 
 
 # pylint: disable-next=too-many-arguments
-def data_values(image, pc, cert, facts, volatile=(), *, max_cycles=MAX_CYCLES, calls=None):
+def data_values(
+    image, pc, cert, facts, volatile=(), *, max_cycles=MAX_CYCLES, calls=None, passes=None
+):
     """``(values, open)``: of the bytes the stores of `facts` take, the stack page, `volatile`
-    and the bytes of its run instructions in `image` aside, those in `cert`'s feed with every
-    value they hold over its calls (:func:`stored_values`, `calls` its `ran`), and the others
+    and the bytes of its run instructions in `image` no load of it reads aside, those in
+    `cert`'s feed with every value they hold over its calls (:func:`stored_values`, `calls`
+    its `ran`; in the first pass of `passes`, a :class:`Passes`, where given), and the others
     ascending."""
-    _, data, code = footprint(facts, image)
-    data &= ~code
+    loaded, data, code = footprint(facts, image)
+    data &= ~code | loaded
     for lo, hi in exclude(volatile):
         data[lo:hi] = False
     feed = np.zeros(0x10000, bool)
     feed[[f for f in cert.feed if f < 0x10000]] = True
-    values = stored_values(
-        image, pc, int(cert.calls), data & feed, max_cycles=max_cycles, ran=calls
-    )
-    return values, np.flatnonzero(data & ~feed).tolist()
+    if passes is None:
+        values = stored_values(
+            image, pc, int(cert.calls), data & feed, max_cycles=max_cycles, ran=calls
+        )
+    else:
+        values = passes.stored(data & feed)
+    return widened(values, getattr(cert, "masks", ())), np.flatnonzero(data & ~feed).tolist()
+
+
+def widened(values, masks):
+    """``values`` (``{addr: values}``) with each of ``masks``' locations (``(loc, mask)``,
+    only the bits of ``mask`` certified) holding every byte that agrees with one of its values
+    on those bits: the calls bound no other bit."""
+    out = dict(values)
+    for loc, mask in masks:
+        if loc in out:
+            seen = {v & mask for v in out[loc]}
+            out[loc] = tuple(v for v in range(256) if v & mask in seen)
+    return out
 
 
 def _cells(got, image, mask, feed):

@@ -1,4 +1,4 @@
-"""What ``gen_cpu.py`` and ``gen_flow.py`` share: the ``--check`` command line."""
+"""The ``--check`` command line of the generators (``gen_cpu.py``)."""
 
 from __future__ import annotations
 

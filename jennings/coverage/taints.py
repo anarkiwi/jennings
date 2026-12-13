@@ -25,6 +25,16 @@ LEARNED = {
 }
 
 
+def _or_by_key(keys, rows):
+    """``(keys, rows)``: the distinct ``keys`` ascending, each with the OR of its ``rows``."""
+    if not keys.size:
+        return keys, rows
+    order = np.argsort(keys, kind="stable")
+    keys, rows = keys[order], rows[order]
+    start = np.flatnonzero(np.diff(keys.astype(np.int64), prepend=-1))
+    return keys[start], np.bitwise_or.reduceat(rows, start)
+
+
 class Learned:  # pylint: disable=too-few-public-methods
     """The union of learners' results, as one learner's over all their calls.
 
@@ -39,6 +49,13 @@ class Learned:  # pylint: disable=too-few-public-methods
             for k, t in LEARNED.items()
         }
         got["persistent"] = np.intersect1d(got["registers_read"], got["registers_written"])
+        got["bit_sites"] = np.unique(
+            np.concatenate([np.frombuffer(p.get("bit_sites", b""), np.uint64) for p in parts])
+        )
+        got["bit_deps"], got["bit_rows"] = _or_by_key(
+            np.concatenate([np.frombuffer(p.get("bit_deps", b""), np.uint64) for p in parts]),
+            np.concatenate([np.frombuffer(p.get("bit_rows", b""), np.uint64) for p in parts]),
+        )
         self._got = {k: v.tobytes() for k, v in got.items()}
 
     def learned(self):
@@ -66,7 +83,8 @@ def taint_calls(state, cert, written, remap):
                 progress.update(n)
 
         def taint(k):
-            learner, m = Learner({}, written), starts[k]
+            learner = Learner({}, written, bits=bool(getattr(cert, "masks", ())))
+            m = starts[k]
             C.drive(lambda n: m.learn(learner, *args, n, remap), cuts[k + 1] - cuts[k], "", update)
             return learner.learned()
 
@@ -106,7 +124,8 @@ def taint_classes(state, cert, written, remap, census=None, replayed=None):
     cen = classes_of(state, cert, remap) if census is None else census
     if cen.calls != cert.calls or (replayed is not None and not agrees(cen, cert.calls, *replayed)):
         return None
-    again, learner, m = cen.prefix(cen.calls), Learner({}, written), C.machine(state)
+    again, m = cen.prefix(cen.calls), C.machine(state)
+    learner = Learner({}, written, bits=bool(getattr(cert, "masks", ())))
     args = (cert.pc, cert.acc, cert.max_cycles)
     for cls in tqdm(
         range(cen.classes), desc="verify", unit="class", disable=cen.classes <= C.CHUNK

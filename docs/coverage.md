@@ -516,9 +516,9 @@ the edges over its calls with each call's last instruction leading to the exit (
 then has a `Learner` taint each class's first call, which taints every location (64 KiB of
 memory and the registers, `REG + index`) with the entry locations its value came from:
 
-- data, per instruction, from `tools/gen_flow.py`'s table: `dataflow.flow` read once per
-  opcode on symbolic registers, operand bytes and accesses, so it follows the same lifted
-  P-Code the core is generated from. A load depends on its address and the byte it reads,
+- data, per instruction, from deity-informant's `di-sem` table (`flow.rs`): each opcode's
+  dependences on symbolic registers, operand bytes and accesses, from the same lifter
+  templates the core is generated from. A load depends on its address and the byte it reads,
   a store's byte on the value stored; `PHA`/`PLA` flow through the stack page, `JSR`/`RTS`/
   `RTI`/`BRK` through their frames;
 - control: every output of an instruction also takes the conditions of the branches it is
@@ -694,6 +694,7 @@ returns that repeat and those feed locations. The `Certificate` holds only the c
 | `exclude` | `(lo, hi)` address ranges taken to hold no state between calls |
 | `remap` | `remap_digest` of the `Remap`'s tables and pointer opcodes, None without one |
 | `feed` | the locations every address and control transfer is a function of |
+| `masks` | `(location, mask)` of the feed locations of which only the bits of `mask` reach an address, a control transfer or a feed bit that does; the others are whole |
 | `preperiod`, `period` | the feed locations at the entry of call `preperiod` are those at the entry of call `preperiod + period`; `calls` is their sum |
 | `accesses` | `{(pc, LOAD or STORE): addresses}` of the data accesses of those calls, as each instruction names them (before any remap) |
 | `edges` | `(pc, next)` of consecutive instructions within one of those calls |
@@ -708,10 +709,10 @@ condition that fails (`failed`, with `detail`):
 |---|---|
 | `input` | the state's digest and the remap's are the certificate's, the period at least 1 |
 | `replay` | every call returns (`trajectory` stops at each RTS, `orbit` sees no jam) |
-| `repeat` | the feed locations, SP and B at the entries of calls `preperiod` and `preperiod + period` are equal byte for byte (`trajectory` rows), and `orbit` hashing those locations finds no repeat before |
+| `repeat` | the feed locations (each under its mask), SP and B at the entries of calls `preperiod` and `preperiod + period` are equal (`trajectory` rows), and `orbit` hashing those locations finds no repeat before |
 | `accesses`, `edges` | every data access and edge `orbit` records over the calls is in the certificate |
-| `address`, `control` | no state outside the feed set taints the address of a data load or store, or a control transfer (a branch's condition and offset, a jump's target, a return's frame, an opcode byte) |
-| `autonomy` | no state outside the feed set taints a feed location's (or SP's or B's) end-of-call value |
+| `address`, `control` | no state outside the feed set, nor a bit of a feed location outside its mask, taints the address of a data load or store, or a control transfer (a branch's condition and offset, a jump's target, a return's frame, an opcode byte) |
+| `autonomy` | no state outside the feed set, nor a bit outside a mask, taints a feed location's (or SP's or B's) end-of-call value within its mask |
 | `inputs` | every load of an input reaches only stores to volatile addresses ([inputs](#inputs)) |
 
 The taint is a `Learner` with no control dependence over every one of the calls, started from
@@ -738,14 +739,27 @@ update is skipped under a branch is covered by that branch's condition being in 
 set. Call `preperiod + period` equals call `preperiod` at entry, so by induction every later
 call repeats one of the `period` before it, and writes no address they did not.
 
+**Masks.** The learner taints bits as well as bytes (`Learner(bits=True)`): each location's
+bits carry the input bits they came from, by the bit rules of deity-informant's `di-sem`
+(an `AND` with a constant keeps its bits, an addition carries only upward, a shift moves
+bits, a comparison or flag reaches every bit of its inputs), and every address, control
+transfer and end-of-call value names the bits of each location it depends on.
+`components.bit_masks` takes the least fixed point of the bits addresses and control
+transfers read, through those dependences; a feed location whose mask leaves bits out
+repeats on its masked bits (`Calls.repeat` with `masks`). A counter incremented every call
+but read as `AND #$07` repeats every 8 calls; a shift register whose low bit feeds the carry
+keeps every bit, since each bit reaches the low bit in turn. The proof above holds with
+"equal" read as equal under the masks: every address, transfer and masked feed bit is a
+function of masked feed bits, which verify checks bit by bit (`_bits_outside`). The values
+a masked location holds over the calls bound only its masked bits (`facts.widened`).
+
 What is assumed, not checked:
 
 - the routine has no input but those given as `inputs` ([inputs](#inputs)): a call is
   `run_to_rts` on flat RAM with `A = acc` (and `remap`), so other I/O registers read back what
   was stored and nothing changes between calls;
-- the native core is the machine, and `flow_gen.rs` names every input of each opcode's
-  outputs and addresses (`tools/gen_flow.py` reads both off the P-Code the core is generated
-  from);
+- the native core is the machine, and `flow.rs` (deity-informant's `di-sem`) names every
+  input of each opcode's outputs and addresses, and every input bit of each output bit;
 - locations in `exclude` (by default the stack page; the caller adds its I/O ranges) carry
   no state from call to call. `Verdict.assumed` is every such location the claim leans on; where it is empty the
   exclusion assumed nothing. The return frame `run_to_rts` pushes is rewritten at each call
@@ -815,7 +829,7 @@ each starting at the same PC, so segment `n` is the same code in every call.
 
 A segment's *feed* is every location some run of it reads before writing: memory by any
 access (opcode and operand fetches, data, stack, vectors, the source of a remapped read),
-registers and flags as `flow_gen.rs` names each opcode's reads, and what the driver reads to
+registers and flags as `flow.rs` names each opcode's reads, and what the driver reads to
 tell that the call has returned: SP before each instruction, and `BASE`, the SP the call was
 entered with (location `REG + 15`, stored by the first segment of each call, which also
 pushes the return and sets A). A run is a function of the values its feed holds when it
@@ -1111,7 +1125,7 @@ At the return, X, Y and each flag (N, V, Z, C, D, I, each its own location) held
 kept apart (`Check::returns`) and are `state` only where some *run* reads that register before
 writing it: a whole call, or in a cut call each segment's run from its start (the check's own
 runs, and every run of a segment's feed, runs made again with free values or tuples among
-them). The registers each run reads are those `flow_gen.rs` names for each opcode.
+them). The registers each run reads are those `flow.rs` names for each opcode.
 
 Where the runs made again leave a volatile address otherwise, the read *reaches* it
 (`Verdict.reached`); a read that reaches an address some call loads is dependent (`reached`). Of

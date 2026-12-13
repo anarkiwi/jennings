@@ -7,7 +7,7 @@
 use crate::access::Remap;
 use crate::bus::Bus;
 use crate::cpu::Cpu;
-use crate::flow_gen::FLOW;
+use crate::flow::FLOW;
 use crate::orbit::Keys;
 use crate::run::{AddrSet, Stop};
 use crate::taint::{

@@ -20,8 +20,7 @@ pub mod device;
 mod cpu_gen;
 pub mod facts;
 pub mod flat;
-#[rustfmt::skip]
-mod flow_gen;
+mod flow;
 pub mod graph;
 pub mod inputs;
 pub mod kept;

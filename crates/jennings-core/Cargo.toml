@@ -8,3 +8,4 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+di-sem = { git = "https://github.com/anarkiwi/deity-informant", rev = "f99f2af508395bd84de2e86e7157a56116fe9d20" }

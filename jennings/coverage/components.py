@@ -50,6 +50,8 @@ __all__ = [
     "drive",
     "edge_pairs",
     "excluded",
+    "masked",
+    "bit_masks",
     "spans",
 ]
 
@@ -90,6 +92,9 @@ class Components:
             byte a data store there stores (:data:`VALUE`).
         calls: the calls learned from.
         exits: the instructions that ended a call.
+        masks: each persistent location's bits some site or such bits of a location depend on,
+            where not every bit (:func:`bit_masks`); a location's other bits take no part in a
+            repeat.
     """
 
     persistent: tuple
@@ -101,6 +106,7 @@ class Components:
     sites: dict = field(repr=False)
     calls: int = 0
     exits: tuple = field(default=(), repr=False)
+    masks: dict = field(default_factory=dict, repr=False)
 
 
 @dataclass(frozen=True)
@@ -356,11 +362,12 @@ class Calls:
         """Whether these calls record every one of ``cells``."""
         return set(cells) <= set(self.cells)
 
-    def repeat(self, cells, limit, start=1):
+    def repeat(self, cells, limit, start=1, masks=None):
         """The calls before the first entry at which the ``cells`` (of these calls' cells)
-        repeat an earlier entry (its preperiod plus period; 1 for no cells), running on from
-        ``start`` calls, doubling, to the ``limit + 1`` that show a repeat within ``limit``;
-        None where none does. A call that fails stops the run there (:attr:`failed`)."""
+        repeat an earlier entry (its preperiod plus period; 1 for no cells), each cell's bits
+        outside its mask of ``masks`` aside (:func:`masked`), running on from ``start`` calls,
+        doubling, to the ``limit + 1`` that show a repeat within ``limit``; None where none
+        does. A call that fails stops the run there (:attr:`failed`)."""
         col = {c: i for i, c in enumerate(self.cells)}
         cols = sorted(col[c] for c in cells)
         n = min(max(start, 1), limit + 1)
@@ -369,7 +376,8 @@ class Calls:
                 self.run(max(n, self.calls))
             except RuntimeError:
                 pass
-            first = periods_of(self.rows(), [cols])[0][0] if cols else (0, 1)
+            rows = masked(self.rows(), self.cells, masks)
+            first = periods_of(rows, [cols])[0][0] if cols else (0, 1)
             if first is not None and sum(first) < self.calls:
                 return sum(first)
             if self.failed is not None or self.calls > limit:
@@ -435,6 +443,44 @@ def control(state, pc, calls, *, acc=0, max_cycles=MAX_CYCLES, remap=None):
     return _prefix(cen, calls)[:2]
 
 
+def masked(rows, cells, masks):
+    """uint8 ``rows`` (a column per one of ``cells``) with each column's bits outside its
+    location's mask of ``masks`` (``{loc: mask}``, every bit where absent) cleared."""
+    if not masks:
+        return rows
+    m = np.array([masks.get(c, 0xFF) for c in cells], np.uint8)
+    return np.ascontiguousarray(rows & m)
+
+
+def bit_masks(got, cells):
+    """``{loc: mask}`` of the ``cells`` of a bit-tracking ``Learner`` result ``got`` whose
+    mask is not every bit: the bits some address or control site depends on, with every bit
+    of a location an end-of-call value's such bits depend on, to a fixed point."""
+    s = np.frombuffer(got.get("bit_sites", b""), np.uint64).astype(np.int64)
+    s = s[(s >> 26) & 3 != 3]
+    need = {}
+    for loc, bits in zip(((s >> 8) & 0x3FFFF).tolist(), (s & 0xFF).tolist()):
+        need[loc] = need.get(loc, 0) | bits
+    keys = np.frombuffer(got.get("bit_deps", b""), np.uint64).astype(np.int64)
+    rows = np.frombuffer(got.get("bit_rows", b""), np.uint64)
+    deps = {}
+    for dst, src, m in zip((keys >> 32).tolist(), (keys & 0xFFFFFFFF).tolist(), rows.tolist()):
+        deps.setdefault(dst, []).append((src, m))
+    todo = list(need)
+    while todo:
+        dst = todo.pop()
+        mask = need[dst]
+        for src, m in deps.get(dst, ()):
+            bits = 0
+            for i in range(8):
+                if mask >> i & 1:
+                    bits |= m >> (8 * i) & 0xFF
+            if bits & ~need.get(src, 0):
+                need[src] = need.get(src, 0) | bits
+                todo.append(src)
+    return {c: need.get(c, 0) for c in cells if need.get(c, 0) != 0xFF}
+
+
 def _by_loc(raw):
     """``{loc: set(src)}`` of uint64 ``loc << 32 | src`` bytes."""
     d = np.frombuffer(raw, np.uint64)
@@ -466,7 +512,7 @@ def _learn_on(state, pc, cen, calls, explicit_, kw, run=None):
     saw every edge, exit and written address they do, as relearning them all would."""
     cd, written, seen = _prefix(cen, calls)
     if run is None or run.seen != seen:
-        run = _Run(Learner(cd, written, explicit_), machine(state), seen)
+        run = _Run(Learner(cd, written, explicit_, bits=not explicit_), machine(state), seen)
     acc, max_cycles, remap = kw["acc"], kw["max_cycles"], kw["remap"]
     learner, m = run.learner, run.machine
     drive(
@@ -504,6 +550,7 @@ def _components(got, calls, exclude):
         sites=_sites(got),
         calls=calls,
         exits=tuple(np.frombuffer(got.get("exits", b""), np.uint16).tolist()),
+        masks=bit_masks(got, persistent),
     )
     tainted = _tainted(comps)
     return replace(comps, feed=g.ancestors(tainted), feeding=_feeding(cls, tainted))
@@ -593,7 +640,7 @@ def cycles(state, pc, comps, limit, *, acc=0, max_cycles=MAX_CYCLES, remap=None,
         rows = trajectory(
             state, pc, comps.persistent, limit, acc=acc, max_cycles=max_cycles, remap=remap
         )
-    return _measure(np.asarray(rows, np.uint8), comps)
+    return _measure(masked(np.asarray(rows, np.uint8), comps.persistent, comps.masks), comps)
 
 
 def widen(comps, cyc):
@@ -612,8 +659,9 @@ def widen(comps, cyc):
 
 
 def _autonomous(rows, comps):
-    """``(cycles, comps)``: ``comps`` widened until no closure conflicts on ``rows``."""
-    known = {}
+    """``(cycles, comps)``: ``comps`` widened until no closure conflicts on ``rows``, each
+    column's bits outside its location's mask aside."""
+    rows, known = masked(rows, comps.persistent, comps.masks), {}
     while True:
         cyc = _measure(rows, comps, known)
         if not cyc.conflicts:
@@ -699,11 +747,11 @@ def cover(
     learned, seen = min(first, limit), set()
     comps = comps or learn(state, pc, learned, exclude=exclude, **kw)
     while True:
-        seen.add((comps.feed, learned))
+        seen.add((comps.feed, frozenset(comps.masks.items()), learned))
         ran = start(comps.persistent) if start is not None else None
         start = None
         ran = ran or Calls(state, pc, comps.persistent, **kw)
-        calls = ran.repeat(comps.feed, limit, learned)
+        calls = ran.repeat(comps.feed, limit, learned, comps.masks)
         if ran.failed is not None:
             raise ran.failed
         if calls is None or not comps.persistent:
@@ -718,8 +766,8 @@ def cover(
             learned = min(limit, max(8 * learned, 2 * calls))
             comps = learn(state, pc, learned, exclude=exclude, **kw)
             continue
-        if n == calls and wider.feed == comps.feed:
+        if n == calls and wider.feed == comps.feed and wider.masks == comps.masks:
             return calls, comps, ran
         learned, comps = max(learned, wider.calls), wider
-        if (comps.feed, learned) in seen:
+        if (comps.feed, frozenset(comps.masks.items()), learned) in seen:
             raise RuntimeError("the feed locations do not settle within %d calls" % limit)
