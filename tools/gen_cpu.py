@@ -140,7 +140,7 @@ class _Op:
         return (
             [
                 "// %s %s" % (self.mn, self.mode),
-                "#[inline(always)]",
+                "#[inline(never)]",
                 "fn op_%02x<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {" % self.op,
                 "    bus.sync(s);",
             ]

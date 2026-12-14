@@ -693,12 +693,8 @@ impl FlatMemory {
     /// Whether an address is watched or observed, or stack accesses are observed.
     pub fn watched(&self) -> bool {
         self.stack_obs.get()
-            || (0..256).any(|p| {
-                self.rsub.page_any(p)
-                    || self.wsub.page_any(p)
-                    || self.robs.page_any(p)
-                    || self.wobs.page_any(p)
-            })
+            || self.rpage.iter().any(|f| f.get() & (R_SUB | R_OBS) != 0)
+            || self.wpage.iter().any(|f| f.get() & (W_SUB | W_OBS) != 0)
     }
 
     /// The watches and observers a [`load_watches`](Self::load_watches) restores: the
@@ -792,7 +788,7 @@ impl FlatMemory {
         for p in 0..16u8 {
             if overlay >> p & 1 != 0 {
                 self.set_page(p, Some(r.take(0x1000)?));
-            } else {
+            } else if self.page_mapped(p) {
                 self.set_page(p, None);
             }
         }
