@@ -16,15 +16,16 @@ mod machine;
 use jennings_core::DevBus;
 use jennings_core::Raster;
 use jennings_core::{
-    run_to_rts, run_until, Access, Accesses, AddrSet, Bus, Cpu, FlatBus, FlatMemory, Hooks,
-    Periodic, RamBus, Remap, Stop, Trace, Until, CPU_STATE,
+    run_to_rts, run_until, Accesses, AddrSet, Bus, Cpu, FlatBus, FlatMemory, Periodic, RamBus,
+    Remap, Stop, Trace, Until, CPU_STATE,
 };
+use jennings_machine::hooks::{PyHooks, Subs, Subscribers};
 use machine::PyMachine;
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::ffi;
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyRange, PyRangeMethods, PySlice};
+use pyo3::types::{PyBytes, PyRange, PyRangeMethods, PySlice, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
 const NO_IRQ: u64 = u64::MAX;
@@ -111,14 +112,6 @@ impl Drop for Claim<'_> {
     }
 }
 
-#[derive(Default)]
-struct Subs {
-    read: HashMap<u16, Vec<Py<PyAny>>>,
-    write: HashMap<u16, Vec<Py<PyAny>>>,
-    on_load: Option<Py<PyAny>>,
-    on_store: Option<Py<PyAny>>,
-}
-
 /// 64 KiB banked memory for the native core (`jennings.memory.NativeMemory`).
 ///
 /// py65-style ``mem[addr]``/``mem[a:b]`` read through the page table and the
@@ -146,18 +139,14 @@ impl Memory {
     }
 
     fn callbacks(&self, py: Python<'_>, addr: u16, read: bool) -> Vec<Py<PyAny>> {
-        let s = self.subs(py);
-        let map = if read { &s.read } else { &s.write };
-        map.get(&addr)
-            .map(|v| v.iter().map(|c| c.clone_ref(py)).collect())
-            .unwrap_or_default()
+        self.subs(py).callbacks(py, addr, read)
     }
 
     fn host<R>(&self, f: impl FnOnce(&mut PyHooks) -> R) -> PyResult<R> {
         self.owner.check()?;
         let mut h = PyHooks::new(self, None);
         let r = f(&mut h);
-        h.err.map_or(Ok(r), Err)
+        h.take_err().map_or(Ok(r), Err)
     }
 
     fn index(addr: i64) -> u16 {
@@ -444,6 +433,18 @@ impl Memory {
         Ok(())
     }
 
+    /// ``(watches, read, write, on_load, on_store)``: the watched and observed addresses
+    /// (``FlatMemory::save_watches``), the read and write callbacks by address and the data
+    /// access observers, for another extension to drive this memory with
+    /// (``jennings_machine::hooks::Subs::from_py``); None when nothing is watched or observed.
+    fn hooks<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.owner.check()?;
+        if !self.flat.watched() {
+            return Ok(None);
+        }
+        self.subs(py).to_py(py, &self.flat).map(Some)
+    }
+
     /// Address of the most recent data LOAD by the CPU; None before the first.
     #[getter]
     fn last_load(&self) -> Option<u16> {
@@ -562,99 +563,9 @@ impl Memory {
     }
 }
 
-/// [`Hooks`] calling the Python callbacks; the first exception stops the run.
-struct PyHooks<'a> {
-    m: &'a Memory,
-    stop: Option<&'a AtomicBool>,
-    err: Option<PyErr>,
-}
-
-impl<'a> PyHooks<'a> {
-    fn new(m: &'a Memory, stop: Option<&'a AtomicBool>) -> Self {
-        PyHooks { m, stop, err: None }
-    }
-
-    fn fail(&mut self, e: PyErr) {
-        self.err.get_or_insert(e);
-        if let Some(s) = self.stop {
-            s.store(true, Ordering::Relaxed);
-        }
-    }
-
-    fn result(&mut self, py: Python<'_>, r: PyResult<Py<PyAny>>) -> Option<u8> {
-        match r.and_then(|r| r.extract::<Option<i64>>(py)) {
-            Ok(v) => v.map(|v| v as u8),
-            Err(e) => {
-                self.fail(e);
-                None
-            }
-        }
-    }
-}
-
-impl Hooks for PyHooks<'_> {
-    fn read_hit(&mut self, _mem: &FlatMemory, addr: u16, _access: Access) -> Option<u8> {
-        if self.err.is_some() {
-            return None;
-        }
-        Python::attach(|py| {
-            let mut out = None;
-            for cb in self.m.callbacks(py, addr, true) {
-                let r = cb.call1(py, (addr,));
-                if let Some(v) = self.result(py, r) {
-                    out = Some(v);
-                }
-                if self.err.is_some() {
-                    break;
-                }
-            }
-            out
-        })
-    }
-
-    fn write_hit(&mut self, _mem: &FlatMemory, addr: u16, v: u8, _access: Access) -> u8 {
-        if self.err.is_some() {
-            return v;
-        }
-        Python::attach(|py| {
-            let mut v = v;
-            for cb in self.m.callbacks(py, addr, false) {
-                let r = cb.call1(py, (addr, v));
-                if let Some(x) = self.result(py, r) {
-                    v = x;
-                }
-                if self.err.is_some() {
-                    break;
-                }
-            }
-            v
-        })
-    }
-
-    fn observe_load(&mut self, _mem: &FlatMemory, addr: u16) {
-        if self.err.is_none() {
-            Python::attach(|py| {
-                if let Some(cb) = self.m.subs(py).on_load.as_ref().map(|c| c.clone_ref(py)) {
-                    let r = cb.call1(py, (addr,)).map(|_| ());
-                    if let Err(e) = r {
-                        self.fail(e);
-                    }
-                }
-            })
-        }
-    }
-
-    fn observe_store(&mut self, _mem: &FlatMemory, addr: u16, v: u8) {
-        if self.err.is_none() {
-            Python::attach(|py| {
-                if let Some(cb) = self.m.subs(py).on_store.as_ref().map(|c| c.clone_ref(py)) {
-                    let r = cb.call1(py, (addr, v)).map(|_| ());
-                    if let Err(e) = r {
-                        self.fail(e);
-                    }
-                }
-            })
-        }
+impl Subscribers for Memory {
+    fn subs(&self, py: Python<'_>) -> &Subs {
+        Memory::subs(self, py)
     }
 }
 
@@ -800,7 +711,7 @@ impl Core {
                 f(cpu, &mut bus, &core.hot.stop)
             };
             mem.flat.set_now(cpu.cycles);
-            (r, hooks.err)
+            (r, hooks.take_err())
         };
         let (r, err) = if detach { py.detach(run) } else { run() };
         err.map_or(Ok(r), Err)
@@ -1028,19 +939,15 @@ impl Core {
         self.hot.stop.store(v, Ordering::Relaxed)
     }
 
-    /// The registers and memory as bytes, for another extension to drive a copy of this core
-    /// on (``jennings_core::Cpu::save_state`` then ``FlatMemory::save_state``); refused while
-    /// the core runs or while an address of its memory is watched or observed.
-    fn save_state<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+    /// The registers and memory as bytes (``Cpu::save_state`` then
+    /// ``FlatMemory::save_state_with``), without the RAM unless ``ram``: for another extension
+    /// to drive this core's state, the RAM through the memory's buffer; refused while it runs.
+    #[pyo3(signature = (ram=true))]
+    fn save_state<'py>(&self, py: Python<'py>, ram: bool) -> PyResult<Bound<'py, PyBytes>> {
         let mut out = self.regs_mut()?.save_state();
         let mem = self.mem.get();
         mem.owner.check()?;
-        if mem.flat.watched() {
-            return Err(PyValueError::new_err(
-                "a memory with watched or observed addresses has no state apart from its hooks",
-            ));
-        }
-        out.extend(mem.flat.save_state());
+        out.extend(mem.flat.save_state_with(ram));
         Ok(PyBytes::new(py, &out))
     }
 

@@ -179,6 +179,16 @@ impl Bits {
         self.0[page * 4..page * 4 + 4].iter().any(|w| w.get() != 0)
     }
 
+    fn save(&self, out: &mut Vec<u8>) {
+        out.extend(self.0.iter().flat_map(|w| w.get().to_le_bytes()));
+    }
+
+    fn load(&self, words: &[u8]) {
+        for (w, b) in self.0.iter().zip(words.as_chunks::<8>().0) {
+            w.set(u64::from_le_bytes(*b));
+        }
+    }
+
     /// Replace the set with the union of half-open `ranges`, keeping `flag` in `pages`
     /// equal to [`Bits::page_any`]: only flagged pages are cleared.
     fn replace(
@@ -205,8 +215,17 @@ impl Bits {
     }
 }
 
+/// The bytes of one address bitmap in [`FlatMemory::save_watches`].
+const BITMAP: usize = 0x10000 / 8;
+
+/// The length of a [`FlatMemory::save_watches`].
+pub const WATCHES: usize = 4 * BITMAP + 1;
+
 /// The layout version [`FlatMemory::save_state`] writes first.
 const STATE_VERSION: u8 = 1;
+
+/// The version [`FlatMemory::save_state_with`] writes first for a state without RAM.
+const LAYOUT_VERSION: u8 = 2;
 
 /// A cursor over a saved state.
 struct Reader<'a>(&'a [u8]);
@@ -674,20 +693,53 @@ impl FlatMemory {
     /// Whether an address is watched or observed, or stack accesses are observed.
     pub fn watched(&self) -> bool {
         self.stack_obs.get()
-            || (0..256).any(|p| {
-                self.rsub.page_any(p)
-                    || self.wsub.page_any(p)
-                    || self.robs.page_any(p)
-                    || self.wobs.page_any(p)
-            })
+            || self.rpage.iter().any(|f| f.get() & (R_SUB | R_OBS) != 0)
+            || self.wpage.iter().any(|f| f.get() & (W_SUB | W_OBS) != 0)
+    }
+
+    /// The watches and observers a [`load_watches`](Self::load_watches) restores: the
+    /// read-watched, write-watched, load-observed and store-observed addresses as bitmaps,
+    /// then whether stack accesses are observed.
+    pub fn save_watches(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(WATCHES);
+        for b in [&self.rsub, &self.wsub, &self.robs, &self.wobs] {
+            b.save(&mut out);
+        }
+        out.push(self.stack_obs.get() as u8);
+        out
+    }
+
+    /// Replace the watches and observers with a [`save_watches`](Self::save_watches).
+    pub fn load_watches(&self, state: &[u8]) -> Result<(), &'static str> {
+        if state.len() != WATCHES {
+            return Err("watches of another layout");
+        }
+        let (maps, stack) = state.split_at(WATCHES - 1);
+        for (b, words) in [&self.rsub, &self.wsub, &self.robs, &self.wobs]
+            .into_iter()
+            .zip(maps.as_chunks::<BITMAP>().0)
+        {
+            b.load(words);
+        }
+        self.stack_obs.set(stack[0] != 0);
+        (0..256).for_each(|p| self.refresh(p));
+        Ok(())
     }
 
     /// The state a [`load_state`](Self::load_state) restores: RAM, the overlaid pages and
     /// their images, the I/O blocks, the raster model, the raster's cycle count and the last
     /// data load; watches and observers are the embedder's and not included.
     pub fn save_state(&self) -> Vec<u8> {
-        let mut out = vec![STATE_VERSION];
-        out.extend(self.ram.iter().map(Cell::get));
+        self.save_state_with(true)
+    }
+
+    /// A [`save_state`](Self::save_state), without the RAM unless `ram`: for an embedder
+    /// driving this memory's RAM in place ([`with_shared_ram`](Self::with_shared_ram)).
+    pub fn save_state_with(&self, ram: bool) -> Vec<u8> {
+        let mut out = vec![if ram { STATE_VERSION } else { LAYOUT_VERSION }];
+        if ram {
+            out.extend(self.ram.iter().map(Cell::get));
+        }
         let overlay = self.overlay.get();
         out.extend(overlay.to_le_bytes());
         out.extend(self.io.get().to_le_bytes());
@@ -718,22 +770,25 @@ impl FlatMemory {
         out
     }
 
-    /// Restore a [`save_state`](Self::save_state), RAM in place; watches and observers are
-    /// kept. Errs on a state of another layout.
+    /// Restore a [`save_state_with`](Self::save_state_with), RAM in place when it has RAM;
+    /// watches and observers are kept. Errs on a state of another layout.
     pub fn load_state(&self, state: &[u8]) -> Result<(), &'static str> {
         let mut r = Reader(state);
-        if r.take(1)?[0] != STATE_VERSION {
-            return Err("a memory state of another version");
-        }
-        for (c, &b) in self.ram.iter().zip(r.take(0x10000)?) {
-            c.set(b);
+        match r.take(1)?[0] {
+            STATE_VERSION => {
+                for (c, &b) in self.ram.iter().zip(r.take(0x10000)?) {
+                    c.set(b);
+                }
+            }
+            LAYOUT_VERSION => {}
+            _ => return Err("a memory state of another version"),
         }
         let overlay = r.u16()?;
         let io = r.u16()?;
         for p in 0..16u8 {
             if overlay >> p & 1 != 0 {
                 self.set_page(p, Some(r.take(0x1000)?));
-            } else {
+            } else if self.page_mapped(p) {
                 self.set_page(p, None);
             }
         }
@@ -876,7 +931,44 @@ impl Bus for RamBus<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::Recip;
+    use super::{FlatMemory, Recip, WATCHES};
+
+    #[test]
+    fn watches_round_trip_and_rearm_their_pages() {
+        let m = FlatMemory::new();
+        assert!(!m.watched() && m.save_watches() == vec![0; WATCHES]);
+        m.watch_read(0xD41B, true);
+        m.watch_write(0x0010, true);
+        m.observe_loads([(0x80, 0x88)]);
+        m.observe_stores([(0x2000, 0x2100)]);
+        m.observe_stack(true);
+        let w = m.save_watches();
+        let other = FlatMemory::new();
+        other.load_watches(&w).unwrap();
+        assert!(other.watched() && !other.plain() && other.save_watches() == w);
+        other.load_watches(&vec![0; WATCHES]).unwrap();
+        assert!(!other.watched() && other.plain());
+        assert!(other.load_watches(&w[1..]).is_err());
+    }
+
+    #[test]
+    fn a_state_without_ram_restores_the_layout_and_leaves_the_ram() {
+        let m = FlatMemory::new();
+        m.set_ram(0x1234, 0x56);
+        m.set_page(0xE, Some(&[0xEA; 0x1000]));
+        m.set_io(1 << 0xD);
+        let layout = m.save_state_with(false);
+        assert_eq!(layout.len() + 0x10000, m.save_state().len());
+        let other = FlatMemory::new();
+        other.set_ram(0x1234, 0x99);
+        other.load_state(&layout).unwrap();
+        assert_eq!(other.ram(0x1234), 0x99);
+        other.set_ram(0x1234, 0x56);
+        assert_eq!(other.save_state(), m.save_state());
+        let mut bad = layout.clone();
+        bad[0] = 0;
+        assert!(other.load_state(&bad).is_err());
+    }
 
     #[test]
     fn recip_matches_division() {

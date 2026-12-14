@@ -4,7 +4,7 @@ use crate::bus::Bus;
 use crate::cpu::{cross, Cpu};
 
 // BRK impl
-#[inline(always)]
+#[inline(never)]
 fn op_00<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     (s.sp, s.pc) = s.brk(bus, pc.wrapping_add(2));
@@ -13,7 +13,7 @@ fn op_00<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ORA indx
-#[inline(always)]
+#[inline(never)]
 fn op_01<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -40,7 +40,7 @@ fn op_01<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // JAM impl
-#[inline(always)]
+#[inline(never)]
 fn op_02<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.jam(pc);
@@ -48,7 +48,7 @@ fn op_02<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SLO indx
-#[inline(always)]
+#[inline(never)]
 fn op_03<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -81,7 +81,7 @@ fn op_03<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP zp
-#[inline(always)]
+#[inline(never)]
 fn op_04<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -91,7 +91,7 @@ fn op_04<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ORA zp
-#[inline(always)]
+#[inline(never)]
 fn op_05<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -108,7 +108,7 @@ fn op_05<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ASL zp
-#[inline(always)]
+#[inline(never)]
 fn op_06<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -129,7 +129,7 @@ fn op_06<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SLO zp
-#[inline(always)]
+#[inline(never)]
 fn op_07<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -152,7 +152,7 @@ fn op_07<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // PHP impl
-#[inline(always)]
+#[inline(never)]
 fn op_08<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let u0: u32 = (0x30u32 | (s.c as u32)) & 0xff;
@@ -176,7 +176,7 @@ fn op_08<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ORA imm
-#[inline(always)]
+#[inline(never)]
 fn op_09<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -192,7 +192,7 @@ fn op_09<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ASL acc
-#[inline(always)]
+#[inline(never)]
 fn op_0a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let u0: u32 = ((s.a as u32) & 0x80u32) & 0xff;
@@ -212,7 +212,7 @@ fn op_0a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ANC imm
-#[inline(always)]
+#[inline(never)]
 fn op_0b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -231,7 +231,7 @@ fn op_0b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP abs
-#[inline(always)]
+#[inline(never)]
 fn op_0c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -243,7 +243,7 @@ fn op_0c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ORA abs
-#[inline(always)]
+#[inline(never)]
 fn op_0d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -262,7 +262,7 @@ fn op_0d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ASL abs
-#[inline(always)]
+#[inline(never)]
 fn op_0e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -285,7 +285,7 @@ fn op_0e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SLO abs
-#[inline(always)]
+#[inline(never)]
 fn op_0f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -310,7 +310,7 @@ fn op_0f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // BPL rel
-#[inline(always)]
+#[inline(never)]
 fn op_10<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -318,7 +318,7 @@ fn op_10<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ORA indy
-#[inline(always)]
+#[inline(never)]
 fn op_11<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -346,7 +346,7 @@ fn op_11<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // JAM impl
-#[inline(always)]
+#[inline(never)]
 fn op_12<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.jam(pc);
@@ -354,7 +354,7 @@ fn op_12<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SLO indy
-#[inline(always)]
+#[inline(never)]
 fn op_13<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -387,7 +387,7 @@ fn op_13<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP zpx
-#[inline(always)]
+#[inline(never)]
 fn op_14<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -399,7 +399,7 @@ fn op_14<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ORA zpx
-#[inline(always)]
+#[inline(never)]
 fn op_15<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -418,7 +418,7 @@ fn op_15<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ASL zpx
-#[inline(always)]
+#[inline(never)]
 fn op_16<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -441,7 +441,7 @@ fn op_16<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SLO zpx
-#[inline(always)]
+#[inline(never)]
 fn op_17<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -466,7 +466,7 @@ fn op_17<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // CLC impl
-#[inline(always)]
+#[inline(never)]
 fn op_18<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let r0_c: u32 = ((0x0u32) as u8) as u32;
@@ -476,7 +476,7 @@ fn op_18<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ORA absy
-#[inline(always)]
+#[inline(never)]
 fn op_19<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -501,7 +501,7 @@ fn op_19<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP impl
-#[inline(always)]
+#[inline(never)]
 fn op_1a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.pc = pc.wrapping_add(1);
@@ -509,7 +509,7 @@ fn op_1a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SLO absy
-#[inline(always)]
+#[inline(never)]
 fn op_1b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -539,7 +539,7 @@ fn op_1b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP absx
-#[inline(always)]
+#[inline(never)]
 fn op_1c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -557,7 +557,7 @@ fn op_1c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ORA absx
-#[inline(always)]
+#[inline(never)]
 fn op_1d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -582,7 +582,7 @@ fn op_1d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ASL absx
-#[inline(always)]
+#[inline(never)]
 fn op_1e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -610,7 +610,7 @@ fn op_1e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SLO absx
-#[inline(always)]
+#[inline(never)]
 fn op_1f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -640,7 +640,7 @@ fn op_1f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // JSR abs
-#[inline(always)]
+#[inline(never)]
 fn op_20<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -651,7 +651,7 @@ fn op_20<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // AND indx
-#[inline(always)]
+#[inline(never)]
 fn op_21<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -678,7 +678,7 @@ fn op_21<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // JAM impl
-#[inline(always)]
+#[inline(never)]
 fn op_22<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.jam(pc);
@@ -686,7 +686,7 @@ fn op_22<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // RLA indx
-#[inline(always)]
+#[inline(never)]
 fn op_23<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -721,7 +721,7 @@ fn op_23<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // BIT zp
-#[inline(always)]
+#[inline(never)]
 fn op_24<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -740,7 +740,7 @@ fn op_24<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // AND zp
-#[inline(always)]
+#[inline(never)]
 fn op_25<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -757,7 +757,7 @@ fn op_25<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ROL zp
-#[inline(always)]
+#[inline(never)]
 fn op_26<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -780,7 +780,7 @@ fn op_26<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // RLA zp
-#[inline(always)]
+#[inline(never)]
 fn op_27<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -805,7 +805,7 @@ fn op_27<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // PLP impl
-#[inline(always)]
+#[inline(never)]
 fn op_28<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let r0_sp: u32 = ((((s.sp as u32) + 0x1u32) & 0xff) as u8) as u32;
@@ -835,7 +835,7 @@ fn op_28<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // AND imm
-#[inline(always)]
+#[inline(never)]
 fn op_29<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -851,7 +851,7 @@ fn op_29<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ROL acc
-#[inline(always)]
+#[inline(never)]
 fn op_2a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let u0: u32 = (s.c as u32);
@@ -873,7 +873,7 @@ fn op_2a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ANC imm
-#[inline(always)]
+#[inline(never)]
 fn op_2b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -892,7 +892,7 @@ fn op_2b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // BIT abs
-#[inline(always)]
+#[inline(never)]
 fn op_2c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -913,7 +913,7 @@ fn op_2c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // AND abs
-#[inline(always)]
+#[inline(never)]
 fn op_2d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -932,7 +932,7 @@ fn op_2d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ROL abs
-#[inline(always)]
+#[inline(never)]
 fn op_2e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -957,7 +957,7 @@ fn op_2e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // RLA abs
-#[inline(always)]
+#[inline(never)]
 fn op_2f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -984,7 +984,7 @@ fn op_2f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // BMI rel
-#[inline(always)]
+#[inline(never)]
 fn op_30<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -992,7 +992,7 @@ fn op_30<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // AND indy
-#[inline(always)]
+#[inline(never)]
 fn op_31<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1020,7 +1020,7 @@ fn op_31<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // JAM impl
-#[inline(always)]
+#[inline(never)]
 fn op_32<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.jam(pc);
@@ -1028,7 +1028,7 @@ fn op_32<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // RLA indy
-#[inline(always)]
+#[inline(never)]
 fn op_33<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1063,7 +1063,7 @@ fn op_33<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP zpx
-#[inline(always)]
+#[inline(never)]
 fn op_34<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1075,7 +1075,7 @@ fn op_34<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // AND zpx
-#[inline(always)]
+#[inline(never)]
 fn op_35<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1094,7 +1094,7 @@ fn op_35<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ROL zpx
-#[inline(always)]
+#[inline(never)]
 fn op_36<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1119,7 +1119,7 @@ fn op_36<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // RLA zpx
-#[inline(always)]
+#[inline(never)]
 fn op_37<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1146,7 +1146,7 @@ fn op_37<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SEC impl
-#[inline(always)]
+#[inline(never)]
 fn op_38<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let r0_c: u32 = ((0x1u32) as u8) as u32;
@@ -1156,7 +1156,7 @@ fn op_38<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // AND absy
-#[inline(always)]
+#[inline(never)]
 fn op_39<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1181,7 +1181,7 @@ fn op_39<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP impl
-#[inline(always)]
+#[inline(never)]
 fn op_3a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.pc = pc.wrapping_add(1);
@@ -1189,7 +1189,7 @@ fn op_3a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // RLA absy
-#[inline(always)]
+#[inline(never)]
 fn op_3b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1221,7 +1221,7 @@ fn op_3b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP absx
-#[inline(always)]
+#[inline(never)]
 fn op_3c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1239,7 +1239,7 @@ fn op_3c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // AND absx
-#[inline(always)]
+#[inline(never)]
 fn op_3d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1264,7 +1264,7 @@ fn op_3d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ROL absx
-#[inline(always)]
+#[inline(never)]
 fn op_3e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1294,7 +1294,7 @@ fn op_3e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // RLA absx
-#[inline(always)]
+#[inline(never)]
 fn op_3f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1326,7 +1326,7 @@ fn op_3f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // RTI impl
-#[inline(always)]
+#[inline(never)]
 fn op_40<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let p: u8;
@@ -1336,7 +1336,7 @@ fn op_40<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // EOR indx
-#[inline(always)]
+#[inline(never)]
 fn op_41<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1363,7 +1363,7 @@ fn op_41<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // JAM impl
-#[inline(always)]
+#[inline(never)]
 fn op_42<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.jam(pc);
@@ -1371,7 +1371,7 @@ fn op_42<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SRE indx
-#[inline(always)]
+#[inline(never)]
 fn op_43<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1403,7 +1403,7 @@ fn op_43<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP zp
-#[inline(always)]
+#[inline(never)]
 fn op_44<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1413,7 +1413,7 @@ fn op_44<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // EOR zp
-#[inline(always)]
+#[inline(never)]
 fn op_45<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1430,7 +1430,7 @@ fn op_45<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LSR zp
-#[inline(always)]
+#[inline(never)]
 fn op_46<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1450,7 +1450,7 @@ fn op_46<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SRE zp
-#[inline(always)]
+#[inline(never)]
 fn op_47<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1472,7 +1472,7 @@ fn op_47<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // PHA impl
-#[inline(always)]
+#[inline(never)]
 fn op_48<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let u2: u32 = (s.sp as u32);
@@ -1485,7 +1485,7 @@ fn op_48<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // EOR imm
-#[inline(always)]
+#[inline(never)]
 fn op_49<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1501,7 +1501,7 @@ fn op_49<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LSR acc
-#[inline(always)]
+#[inline(never)]
 fn op_4a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let u0: u32 = ((s.a as u32) & 0x1u32) & 0xff;
@@ -1520,7 +1520,7 @@ fn op_4a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ALR imm
-#[inline(always)]
+#[inline(never)]
 fn op_4b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1540,7 +1540,7 @@ fn op_4b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // JMP abs
-#[inline(always)]
+#[inline(never)]
 fn op_4c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1551,7 +1551,7 @@ fn op_4c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // EOR abs
-#[inline(always)]
+#[inline(never)]
 fn op_4d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1570,7 +1570,7 @@ fn op_4d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LSR abs
-#[inline(always)]
+#[inline(never)]
 fn op_4e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1592,7 +1592,7 @@ fn op_4e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SRE abs
-#[inline(always)]
+#[inline(never)]
 fn op_4f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1616,7 +1616,7 @@ fn op_4f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // BVC rel
-#[inline(always)]
+#[inline(never)]
 fn op_50<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1624,7 +1624,7 @@ fn op_50<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // EOR indy
-#[inline(always)]
+#[inline(never)]
 fn op_51<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1652,7 +1652,7 @@ fn op_51<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // JAM impl
-#[inline(always)]
+#[inline(never)]
 fn op_52<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.jam(pc);
@@ -1660,7 +1660,7 @@ fn op_52<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SRE indy
-#[inline(always)]
+#[inline(never)]
 fn op_53<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1692,7 +1692,7 @@ fn op_53<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP zpx
-#[inline(always)]
+#[inline(never)]
 fn op_54<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1704,7 +1704,7 @@ fn op_54<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // EOR zpx
-#[inline(always)]
+#[inline(never)]
 fn op_55<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1723,7 +1723,7 @@ fn op_55<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LSR zpx
-#[inline(always)]
+#[inline(never)]
 fn op_56<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1745,7 +1745,7 @@ fn op_56<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SRE zpx
-#[inline(always)]
+#[inline(never)]
 fn op_57<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1769,7 +1769,7 @@ fn op_57<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // CLI impl
-#[inline(always)]
+#[inline(never)]
 fn op_58<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let r0_i: u32 = ((0x0u32) as u8) as u32;
@@ -1779,7 +1779,7 @@ fn op_58<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // EOR absy
-#[inline(always)]
+#[inline(never)]
 fn op_59<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1804,7 +1804,7 @@ fn op_59<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP impl
-#[inline(always)]
+#[inline(never)]
 fn op_5a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.pc = pc.wrapping_add(1);
@@ -1812,7 +1812,7 @@ fn op_5a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SRE absy
-#[inline(always)]
+#[inline(never)]
 fn op_5b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1841,7 +1841,7 @@ fn op_5b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP absx
-#[inline(always)]
+#[inline(never)]
 fn op_5c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1859,7 +1859,7 @@ fn op_5c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // EOR absx
-#[inline(always)]
+#[inline(never)]
 fn op_5d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1884,7 +1884,7 @@ fn op_5d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LSR absx
-#[inline(always)]
+#[inline(never)]
 fn op_5e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1911,7 +1911,7 @@ fn op_5e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SRE absx
-#[inline(always)]
+#[inline(never)]
 fn op_5f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -1940,7 +1940,7 @@ fn op_5f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // RTS impl
-#[inline(always)]
+#[inline(never)]
 fn op_60<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     (s.sp, s.pc) = s.rts(bus);
@@ -1948,7 +1948,7 @@ fn op_60<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ADC indx
-#[inline(always)]
+#[inline(never)]
 fn op_61<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -2022,7 +2022,7 @@ fn op_61<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // JAM impl
-#[inline(always)]
+#[inline(never)]
 fn op_62<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.jam(pc);
@@ -2030,7 +2030,7 @@ fn op_62<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // RRA indx
-#[inline(always)]
+#[inline(never)]
 fn op_63<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -2111,7 +2111,7 @@ fn op_63<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP zp
-#[inline(always)]
+#[inline(never)]
 fn op_64<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -2121,7 +2121,7 @@ fn op_64<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ADC zp
-#[inline(always)]
+#[inline(never)]
 fn op_65<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -2185,7 +2185,7 @@ fn op_65<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ROR zp
-#[inline(always)]
+#[inline(never)]
 fn op_66<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -2208,7 +2208,7 @@ fn op_66<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // RRA zp
-#[inline(always)]
+#[inline(never)]
 fn op_67<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -2279,7 +2279,7 @@ fn op_67<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // PLA impl
-#[inline(always)]
+#[inline(never)]
 fn op_68<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let r0_sp: u32 = ((((s.sp as u32) + 0x1u32) & 0xff) as u8) as u32;
@@ -2299,7 +2299,7 @@ fn op_68<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ADC imm
-#[inline(always)]
+#[inline(never)]
 fn op_69<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -2362,7 +2362,7 @@ fn op_69<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ROR acc
-#[inline(always)]
+#[inline(never)]
 fn op_6a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let u0: u32 = (s.c as u32);
@@ -2384,7 +2384,7 @@ fn op_6a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ARR imm
-#[inline(always)]
+#[inline(never)]
 fn op_6b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -2434,7 +2434,7 @@ fn op_6b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // JMP ind
-#[inline(always)]
+#[inline(never)]
 fn op_6c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -2445,7 +2445,7 @@ fn op_6c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ADC abs
-#[inline(always)]
+#[inline(never)]
 fn op_6d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -2511,7 +2511,7 @@ fn op_6d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ROR abs
-#[inline(always)]
+#[inline(never)]
 fn op_6e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -2536,7 +2536,7 @@ fn op_6e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // RRA abs
-#[inline(always)]
+#[inline(never)]
 fn op_6f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -2609,7 +2609,7 @@ fn op_6f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // BVS rel
-#[inline(always)]
+#[inline(never)]
 fn op_70<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -2617,7 +2617,7 @@ fn op_70<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ADC indy
-#[inline(always)]
+#[inline(never)]
 fn op_71<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -2692,7 +2692,7 @@ fn op_71<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // JAM impl
-#[inline(always)]
+#[inline(never)]
 fn op_72<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.jam(pc);
@@ -2700,7 +2700,7 @@ fn op_72<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // RRA indy
-#[inline(always)]
+#[inline(never)]
 fn op_73<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -2781,7 +2781,7 @@ fn op_73<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP zpx
-#[inline(always)]
+#[inline(never)]
 fn op_74<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -2793,7 +2793,7 @@ fn op_74<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ADC zpx
-#[inline(always)]
+#[inline(never)]
 fn op_75<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -2859,7 +2859,7 @@ fn op_75<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ROR zpx
-#[inline(always)]
+#[inline(never)]
 fn op_76<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -2884,7 +2884,7 @@ fn op_76<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // RRA zpx
-#[inline(always)]
+#[inline(never)]
 fn op_77<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -2957,7 +2957,7 @@ fn op_77<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SEI impl
-#[inline(always)]
+#[inline(never)]
 fn op_78<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let r0_i: u32 = ((0x1u32) as u8) as u32;
@@ -2967,7 +2967,7 @@ fn op_78<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ADC absy
-#[inline(always)]
+#[inline(never)]
 fn op_79<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3039,7 +3039,7 @@ fn op_79<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP impl
-#[inline(always)]
+#[inline(never)]
 fn op_7a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.pc = pc.wrapping_add(1);
@@ -3047,7 +3047,7 @@ fn op_7a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // RRA absy
-#[inline(always)]
+#[inline(never)]
 fn op_7b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3125,7 +3125,7 @@ fn op_7b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP absx
-#[inline(always)]
+#[inline(never)]
 fn op_7c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3143,7 +3143,7 @@ fn op_7c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ADC absx
-#[inline(always)]
+#[inline(never)]
 fn op_7d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3215,7 +3215,7 @@ fn op_7d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ROR absx
-#[inline(always)]
+#[inline(never)]
 fn op_7e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3245,7 +3245,7 @@ fn op_7e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // RRA absx
-#[inline(always)]
+#[inline(never)]
 fn op_7f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3323,7 +3323,7 @@ fn op_7f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP imm
-#[inline(always)]
+#[inline(never)]
 fn op_80<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3332,7 +3332,7 @@ fn op_80<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // STA indx
-#[inline(always)]
+#[inline(never)]
 fn op_81<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3352,7 +3352,7 @@ fn op_81<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP imm
-#[inline(always)]
+#[inline(never)]
 fn op_82<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3361,7 +3361,7 @@ fn op_82<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SAX indx
-#[inline(always)]
+#[inline(never)]
 fn op_83<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3382,7 +3382,7 @@ fn op_83<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // STY zp
-#[inline(always)]
+#[inline(never)]
 fn op_84<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3392,7 +3392,7 @@ fn op_84<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // STA zp
-#[inline(always)]
+#[inline(never)]
 fn op_85<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3402,7 +3402,7 @@ fn op_85<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // STX zp
-#[inline(always)]
+#[inline(never)]
 fn op_86<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3412,7 +3412,7 @@ fn op_86<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SAX zp
-#[inline(always)]
+#[inline(never)]
 fn op_87<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3423,7 +3423,7 @@ fn op_87<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // DEY impl
-#[inline(always)]
+#[inline(never)]
 fn op_88<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let r0_y: u32 = (((s.y as u32).wrapping_sub(0x1u32) & 0xff) as u8) as u32;
@@ -3438,7 +3438,7 @@ fn op_88<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP imm
-#[inline(always)]
+#[inline(never)]
 fn op_89<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3447,7 +3447,7 @@ fn op_89<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // TXA impl
-#[inline(always)]
+#[inline(never)]
 fn op_8a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let r0_a: u32 = (((s.x as u32)) as u8) as u32;
@@ -3462,7 +3462,7 @@ fn op_8a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ANE imm
-#[inline(always)]
+#[inline(never)]
 fn op_8b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3480,7 +3480,7 @@ fn op_8b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // STY abs
-#[inline(always)]
+#[inline(never)]
 fn op_8c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3492,7 +3492,7 @@ fn op_8c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // STA abs
-#[inline(always)]
+#[inline(never)]
 fn op_8d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3504,7 +3504,7 @@ fn op_8d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // STX abs
-#[inline(always)]
+#[inline(never)]
 fn op_8e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3516,7 +3516,7 @@ fn op_8e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SAX abs
-#[inline(always)]
+#[inline(never)]
 fn op_8f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3529,7 +3529,7 @@ fn op_8f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // BCC rel
-#[inline(always)]
+#[inline(never)]
 fn op_90<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3537,7 +3537,7 @@ fn op_90<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // STA indy
-#[inline(always)]
+#[inline(never)]
 fn op_91<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3557,7 +3557,7 @@ fn op_91<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // JAM impl
-#[inline(always)]
+#[inline(never)]
 fn op_92<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.jam(pc);
@@ -3565,7 +3565,7 @@ fn op_92<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SHA indy
-#[inline(always)]
+#[inline(never)]
 fn op_93<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3597,7 +3597,7 @@ fn op_93<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // STY zpx
-#[inline(always)]
+#[inline(never)]
 fn op_94<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3609,7 +3609,7 @@ fn op_94<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // STA zpx
-#[inline(always)]
+#[inline(never)]
 fn op_95<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3621,7 +3621,7 @@ fn op_95<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // STX zpy
-#[inline(always)]
+#[inline(never)]
 fn op_96<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3633,7 +3633,7 @@ fn op_96<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SAX zpy
-#[inline(always)]
+#[inline(never)]
 fn op_97<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3646,7 +3646,7 @@ fn op_97<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // TYA impl
-#[inline(always)]
+#[inline(never)]
 fn op_98<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let r0_a: u32 = (((s.y as u32)) as u8) as u32;
@@ -3661,7 +3661,7 @@ fn op_98<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // STA absy
-#[inline(always)]
+#[inline(never)]
 fn op_99<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3678,7 +3678,7 @@ fn op_99<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // TXS impl
-#[inline(always)]
+#[inline(never)]
 fn op_9a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let r0_sp: u32 = (((s.x as u32)) as u8) as u32;
@@ -3688,7 +3688,7 @@ fn op_9a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // TAS absy
-#[inline(always)]
+#[inline(never)]
 fn op_9b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3717,7 +3717,7 @@ fn op_9b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SHY absx
-#[inline(always)]
+#[inline(never)]
 fn op_9c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3744,7 +3744,7 @@ fn op_9c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // STA absx
-#[inline(always)]
+#[inline(never)]
 fn op_9d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3761,7 +3761,7 @@ fn op_9d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SHX absy
-#[inline(always)]
+#[inline(never)]
 fn op_9e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3788,7 +3788,7 @@ fn op_9e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SHA absy
-#[inline(always)]
+#[inline(never)]
 fn op_9f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3816,7 +3816,7 @@ fn op_9f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LDY imm
-#[inline(always)]
+#[inline(never)]
 fn op_a0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3832,7 +3832,7 @@ fn op_a0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LDA indx
-#[inline(always)]
+#[inline(never)]
 fn op_a1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3859,7 +3859,7 @@ fn op_a1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LDX imm
-#[inline(always)]
+#[inline(never)]
 fn op_a2<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3875,7 +3875,7 @@ fn op_a2<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LAX indx
-#[inline(always)]
+#[inline(never)]
 fn op_a3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3904,7 +3904,7 @@ fn op_a3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LDY zp
-#[inline(always)]
+#[inline(never)]
 fn op_a4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3921,7 +3921,7 @@ fn op_a4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LDA zp
-#[inline(always)]
+#[inline(never)]
 fn op_a5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3938,7 +3938,7 @@ fn op_a5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LDX zp
-#[inline(always)]
+#[inline(never)]
 fn op_a6<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3955,7 +3955,7 @@ fn op_a6<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LAX zp
-#[inline(always)]
+#[inline(never)]
 fn op_a7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -3974,7 +3974,7 @@ fn op_a7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // TAY impl
-#[inline(always)]
+#[inline(never)]
 fn op_a8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let r0_y: u32 = (((s.a as u32)) as u8) as u32;
@@ -3989,7 +3989,7 @@ fn op_a8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LDA imm
-#[inline(always)]
+#[inline(never)]
 fn op_a9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4005,7 +4005,7 @@ fn op_a9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // TAX impl
-#[inline(always)]
+#[inline(never)]
 fn op_aa<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let r0_x: u32 = (((s.a as u32)) as u8) as u32;
@@ -4020,7 +4020,7 @@ fn op_aa<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LXA imm
-#[inline(always)]
+#[inline(never)]
 fn op_ab<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4040,7 +4040,7 @@ fn op_ab<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LDY abs
-#[inline(always)]
+#[inline(never)]
 fn op_ac<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4059,7 +4059,7 @@ fn op_ac<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LDA abs
-#[inline(always)]
+#[inline(never)]
 fn op_ad<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4078,7 +4078,7 @@ fn op_ad<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LDX abs
-#[inline(always)]
+#[inline(never)]
 fn op_ae<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4097,7 +4097,7 @@ fn op_ae<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LAX abs
-#[inline(always)]
+#[inline(never)]
 fn op_af<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4118,7 +4118,7 @@ fn op_af<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // BCS rel
-#[inline(always)]
+#[inline(never)]
 fn op_b0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4126,7 +4126,7 @@ fn op_b0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LDA indy
-#[inline(always)]
+#[inline(never)]
 fn op_b1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4154,7 +4154,7 @@ fn op_b1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // JAM impl
-#[inline(always)]
+#[inline(never)]
 fn op_b2<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.jam(pc);
@@ -4162,7 +4162,7 @@ fn op_b2<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LAX indy
-#[inline(always)]
+#[inline(never)]
 fn op_b3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4192,7 +4192,7 @@ fn op_b3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LDY zpx
-#[inline(always)]
+#[inline(never)]
 fn op_b4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4211,7 +4211,7 @@ fn op_b4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LDA zpx
-#[inline(always)]
+#[inline(never)]
 fn op_b5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4230,7 +4230,7 @@ fn op_b5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LDX zpy
-#[inline(always)]
+#[inline(never)]
 fn op_b6<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4249,7 +4249,7 @@ fn op_b6<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LAX zpy
-#[inline(always)]
+#[inline(never)]
 fn op_b7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4270,7 +4270,7 @@ fn op_b7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // CLV impl
-#[inline(always)]
+#[inline(never)]
 fn op_b8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let r0_v: u32 = ((0x0u32) as u8) as u32;
@@ -4280,7 +4280,7 @@ fn op_b8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LDA absy
-#[inline(always)]
+#[inline(never)]
 fn op_b9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4305,7 +4305,7 @@ fn op_b9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // TSX impl
-#[inline(always)]
+#[inline(never)]
 fn op_ba<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let r0_x: u32 = (((s.sp as u32)) as u8) as u32;
@@ -4320,7 +4320,7 @@ fn op_ba<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LAS absy
-#[inline(always)]
+#[inline(never)]
 fn op_bb<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4350,7 +4350,7 @@ fn op_bb<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LDY absx
-#[inline(always)]
+#[inline(never)]
 fn op_bc<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4375,7 +4375,7 @@ fn op_bc<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LDA absx
-#[inline(always)]
+#[inline(never)]
 fn op_bd<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4400,7 +4400,7 @@ fn op_bd<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LDX absy
-#[inline(always)]
+#[inline(never)]
 fn op_be<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4425,7 +4425,7 @@ fn op_be<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // LAX absy
-#[inline(always)]
+#[inline(never)]
 fn op_bf<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4452,7 +4452,7 @@ fn op_bf<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // CPY imm
-#[inline(always)]
+#[inline(never)]
 fn op_c0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4469,7 +4469,7 @@ fn op_c0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // CMP indx
-#[inline(always)]
+#[inline(never)]
 fn op_c1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4497,7 +4497,7 @@ fn op_c1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP imm
-#[inline(always)]
+#[inline(never)]
 fn op_c2<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4506,7 +4506,7 @@ fn op_c2<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // DCP indx
-#[inline(always)]
+#[inline(never)]
 fn op_c3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4536,7 +4536,7 @@ fn op_c3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // CPY zp
-#[inline(always)]
+#[inline(never)]
 fn op_c4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4554,7 +4554,7 @@ fn op_c4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // CMP zp
-#[inline(always)]
+#[inline(never)]
 fn op_c5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4572,7 +4572,7 @@ fn op_c5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // DEC zp
-#[inline(always)]
+#[inline(never)]
 fn op_c6<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4589,7 +4589,7 @@ fn op_c6<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // DCP zp
-#[inline(always)]
+#[inline(never)]
 fn op_c7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4609,7 +4609,7 @@ fn op_c7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // INY impl
-#[inline(always)]
+#[inline(never)]
 fn op_c8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let r0_y: u32 = ((((s.y as u32) + 0x1u32) & 0xff) as u8) as u32;
@@ -4624,7 +4624,7 @@ fn op_c8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // CMP imm
-#[inline(always)]
+#[inline(never)]
 fn op_c9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4641,7 +4641,7 @@ fn op_c9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // DEX impl
-#[inline(always)]
+#[inline(never)]
 fn op_ca<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let r0_x: u32 = (((s.x as u32).wrapping_sub(0x1u32) & 0xff) as u8) as u32;
@@ -4656,7 +4656,7 @@ fn op_ca<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SBX imm
-#[inline(always)]
+#[inline(never)]
 fn op_cb<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4675,7 +4675,7 @@ fn op_cb<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // CPY abs
-#[inline(always)]
+#[inline(never)]
 fn op_cc<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4695,7 +4695,7 @@ fn op_cc<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // CMP abs
-#[inline(always)]
+#[inline(never)]
 fn op_cd<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4715,7 +4715,7 @@ fn op_cd<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // DEC abs
-#[inline(always)]
+#[inline(never)]
 fn op_ce<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4734,7 +4734,7 @@ fn op_ce<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // DCP abs
-#[inline(always)]
+#[inline(never)]
 fn op_cf<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4756,7 +4756,7 @@ fn op_cf<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // BNE rel
-#[inline(always)]
+#[inline(never)]
 fn op_d0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4764,7 +4764,7 @@ fn op_d0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // CMP indy
-#[inline(always)]
+#[inline(never)]
 fn op_d1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4793,7 +4793,7 @@ fn op_d1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // JAM impl
-#[inline(always)]
+#[inline(never)]
 fn op_d2<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.jam(pc);
@@ -4801,7 +4801,7 @@ fn op_d2<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // DCP indy
-#[inline(always)]
+#[inline(never)]
 fn op_d3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4831,7 +4831,7 @@ fn op_d3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP zpx
-#[inline(always)]
+#[inline(never)]
 fn op_d4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4843,7 +4843,7 @@ fn op_d4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // CMP zpx
-#[inline(always)]
+#[inline(never)]
 fn op_d5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4863,7 +4863,7 @@ fn op_d5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // DEC zpx
-#[inline(always)]
+#[inline(never)]
 fn op_d6<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4882,7 +4882,7 @@ fn op_d6<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // DCP zpx
-#[inline(always)]
+#[inline(never)]
 fn op_d7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4904,7 +4904,7 @@ fn op_d7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // CLD impl
-#[inline(always)]
+#[inline(never)]
 fn op_d8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let r0_d: u32 = ((0x0u32) as u8) as u32;
@@ -4914,7 +4914,7 @@ fn op_d8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // CMP absy
-#[inline(always)]
+#[inline(never)]
 fn op_d9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4940,7 +4940,7 @@ fn op_d9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP impl
-#[inline(always)]
+#[inline(never)]
 fn op_da<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.pc = pc.wrapping_add(1);
@@ -4948,7 +4948,7 @@ fn op_da<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // DCP absy
-#[inline(always)]
+#[inline(never)]
 fn op_db<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4975,7 +4975,7 @@ fn op_db<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP absx
-#[inline(always)]
+#[inline(never)]
 fn op_dc<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -4993,7 +4993,7 @@ fn op_dc<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // CMP absx
-#[inline(always)]
+#[inline(never)]
 fn op_dd<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5019,7 +5019,7 @@ fn op_dd<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // DEC absx
-#[inline(always)]
+#[inline(never)]
 fn op_de<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5043,7 +5043,7 @@ fn op_de<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // DCP absx
-#[inline(always)]
+#[inline(never)]
 fn op_df<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5070,7 +5070,7 @@ fn op_df<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // CPX imm
-#[inline(always)]
+#[inline(never)]
 fn op_e0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5087,7 +5087,7 @@ fn op_e0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SBC indx
-#[inline(always)]
+#[inline(never)]
 fn op_e1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5155,7 +5155,7 @@ fn op_e1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP imm
-#[inline(always)]
+#[inline(never)]
 fn op_e2<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5164,7 +5164,7 @@ fn op_e2<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ISC indx
-#[inline(always)]
+#[inline(never)]
 fn op_e3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5234,7 +5234,7 @@ fn op_e3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // CPX zp
-#[inline(always)]
+#[inline(never)]
 fn op_e4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5252,7 +5252,7 @@ fn op_e4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SBC zp
-#[inline(always)]
+#[inline(never)]
 fn op_e5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5310,7 +5310,7 @@ fn op_e5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // INC zp
-#[inline(always)]
+#[inline(never)]
 fn op_e6<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5327,7 +5327,7 @@ fn op_e6<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ISC zp
-#[inline(always)]
+#[inline(never)]
 fn op_e7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5387,7 +5387,7 @@ fn op_e7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // INX impl
-#[inline(always)]
+#[inline(never)]
 fn op_e8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let r0_x: u32 = ((((s.x as u32) + 0x1u32) & 0xff) as u8) as u32;
@@ -5402,7 +5402,7 @@ fn op_e8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SBC imm
-#[inline(always)]
+#[inline(never)]
 fn op_e9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5459,7 +5459,7 @@ fn op_e9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP impl
-#[inline(always)]
+#[inline(never)]
 fn op_ea<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.pc = pc.wrapping_add(1);
@@ -5467,7 +5467,7 @@ fn op_ea<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SBC imm
-#[inline(always)]
+#[inline(never)]
 fn op_eb<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5524,7 +5524,7 @@ fn op_eb<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // CPX abs
-#[inline(always)]
+#[inline(never)]
 fn op_ec<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5544,7 +5544,7 @@ fn op_ec<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SBC abs
-#[inline(always)]
+#[inline(never)]
 fn op_ed<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5604,7 +5604,7 @@ fn op_ed<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // INC abs
-#[inline(always)]
+#[inline(never)]
 fn op_ee<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5623,7 +5623,7 @@ fn op_ee<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ISC abs
-#[inline(always)]
+#[inline(never)]
 fn op_ef<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5685,7 +5685,7 @@ fn op_ef<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // BEQ rel
-#[inline(always)]
+#[inline(never)]
 fn op_f0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5693,7 +5693,7 @@ fn op_f0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SBC indy
-#[inline(always)]
+#[inline(never)]
 fn op_f1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5762,7 +5762,7 @@ fn op_f1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // JAM impl
-#[inline(always)]
+#[inline(never)]
 fn op_f2<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.jam(pc);
@@ -5770,7 +5770,7 @@ fn op_f2<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ISC indy
-#[inline(always)]
+#[inline(never)]
 fn op_f3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5840,7 +5840,7 @@ fn op_f3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP zpx
-#[inline(always)]
+#[inline(never)]
 fn op_f4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5852,7 +5852,7 @@ fn op_f4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SBC zpx
-#[inline(always)]
+#[inline(never)]
 fn op_f5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5912,7 +5912,7 @@ fn op_f5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // INC zpx
-#[inline(always)]
+#[inline(never)]
 fn op_f6<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5931,7 +5931,7 @@ fn op_f6<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ISC zpx
-#[inline(always)]
+#[inline(never)]
 fn op_f7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -5993,7 +5993,7 @@ fn op_f7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SED impl
-#[inline(always)]
+#[inline(never)]
 fn op_f8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let r0_d: u32 = ((0x1u32) as u8) as u32;
@@ -6003,7 +6003,7 @@ fn op_f8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SBC absy
-#[inline(always)]
+#[inline(never)]
 fn op_f9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -6069,7 +6069,7 @@ fn op_f9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP impl
-#[inline(always)]
+#[inline(never)]
 fn op_fa<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.pc = pc.wrapping_add(1);
@@ -6077,7 +6077,7 @@ fn op_fa<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ISC absy
-#[inline(always)]
+#[inline(never)]
 fn op_fb<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -6144,7 +6144,7 @@ fn op_fb<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // NOP absx
-#[inline(always)]
+#[inline(never)]
 fn op_fc<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -6162,7 +6162,7 @@ fn op_fc<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // SBC absx
-#[inline(always)]
+#[inline(never)]
 fn op_fd<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -6228,7 +6228,7 @@ fn op_fd<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // INC absx
-#[inline(always)]
+#[inline(never)]
 fn op_fe<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
@@ -6252,7 +6252,7 @@ fn op_fe<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 }
 
 // ISC absx
-#[inline(always)]
+#[inline(never)]
 fn op_ff<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;

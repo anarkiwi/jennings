@@ -2,6 +2,8 @@
 //! a fresh [`Machine`] for each run: `jennings._core.Machine`'s, and any other extension's
 //! that drives jennings machines.
 
+pub mod hooks;
+
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex};
 
