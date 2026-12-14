@@ -25,3 +25,28 @@ def test_sha_indy_has_no_operand_bound_h_plus_1():
 
 def test_check_flags_a_stale_file(monkeypatch):
     check_flags_a_stale_file(gen_cpu, monkeypatch, "missing-stale.rs")
+
+
+def test_alu_parts_are_built_once_and_never_touch_the_bus():
+    src = gen_cpu.OUT.read_text()
+    alus = [part.split("\n}\n")[0] for part in src.split("\nfn alu_")[1:]]
+    assert alus
+    for alu in alus:
+        assert "bus" not in alu and alu.index("(s: &mut Cpu") == 2
+
+
+def test_split_alu_passes_what_the_tail_reads_before_defining():
+    head, params, alu = split_example()
+    assert head == ["let u0: u32 = bus.load(b1 as u16) as u32;"]
+    assert params == ["u0", "b1"]
+    assert alu[-1] == "s.a = u1 as u8;"
+
+
+def split_example():
+    return gen_cpu.split_alu(
+        [
+            "let u0: u32 = bus.load(b1 as u16) as u32;",
+            "let u1: u32 = (u0 + b1) & 0xff;",
+            "s.a = u1 as u8;",
+        ]
+    )

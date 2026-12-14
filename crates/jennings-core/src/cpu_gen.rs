@@ -12,6 +12,18 @@ fn op_00<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     7
 }
 
+/// ORA indx: its work after its last bus access.
+#[inline]
+fn alu_01(s: &mut Cpu, u16: u32) {
+    let r11_a: u32 = ((((s.a as u32) | u16) & 0xff) as u8) as u32;
+    let r12_z: u32 = (((r11_a == 0x0u32) as u32) as u8) as u32;
+    let u17: u32 = (r11_a & 0x80u32) & 0xff;
+    let r14_n: u32 = (((u17 != 0x0u32) as u32) as u8) as u32;
+    s.a = r11_a as u8;
+    s.z = r12_z as u8;
+    s.n = r14_n as u8;
+}
+
 // ORA indx
 #[inline(always)]
 fn op_01<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
@@ -28,13 +40,7 @@ fn op_01<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u14: u32 = u2;
     let u8: u32 = (u10 | u14) & 0xffff;
     let u16: u32 = bus.load(u8 as u16) as u32;
-    let r11_a: u32 = ((((s.a as u32) | u16) & 0xff) as u8) as u32;
-    let r12_z: u32 = (((r11_a == 0x0u32) as u32) as u8) as u32;
-    let u17: u32 = (r11_a & 0x80u32) & 0xff;
-    let r14_n: u32 = (((u17 != 0x0u32) as u32) as u8) as u32;
-    s.a = r11_a as u8;
-    s.z = r12_z as u8;
-    s.n = r14_n as u8;
+    alu_01(s, u16);
     s.pc = pc.wrapping_add(2);
     6
 }
@@ -45,6 +51,19 @@ fn op_02<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.jam(pc);
     2
+}
+
+/// SLO indx: its work after its last bus access.
+#[inline]
+fn alu_03(s: &mut Cpu, u18: u32, r13_c: u32) {
+    let r17_a: u32 = ((((s.a as u32) | u18) & 0xff) as u8) as u32;
+    let r18_z: u32 = (((r17_a == 0x0u32) as u32) as u8) as u32;
+    let u20: u32 = (r17_a & 0x80u32) & 0xff;
+    let r20_n: u32 = (((u20 != 0x0u32) as u32) as u8) as u32;
+    s.c = r13_c as u8;
+    s.a = r17_a as u8;
+    s.z = r18_z as u8;
+    s.n = r20_n as u8;
 }
 
 // SLO indx
@@ -68,14 +87,7 @@ fn op_03<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u19: u32 = (u16 << 0x1u32) & 0xff;
     let u18: u32 = (u19 & 0xffu32) & 0xff;
     bus.store(u8 as u16, u18 as u8);
-    let r17_a: u32 = ((((s.a as u32) | u18) & 0xff) as u8) as u32;
-    let r18_z: u32 = (((r17_a == 0x0u32) as u32) as u8) as u32;
-    let u20: u32 = (r17_a & 0x80u32) & 0xff;
-    let r20_n: u32 = (((u20 != 0x0u32) as u32) as u8) as u32;
-    s.c = r13_c as u8;
-    s.a = r17_a as u8;
-    s.z = r18_z as u8;
-    s.n = r20_n as u8;
+    alu_03(s, u18, r13_c);
     s.pc = pc.wrapping_add(2);
     8
 }
@@ -90,12 +102,9 @@ fn op_04<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     3
 }
 
-// ORA zp
-#[inline(always)]
-fn op_05<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u0: u32 = bus.load(b1 as u16) as u32;
+/// ORA zp: its work after its last bus access.
+#[inline]
+fn alu_05(s: &mut Cpu, u0: u32) {
     let r1_a: u32 = ((((s.a as u32) | u0) & 0xff) as u8) as u32;
     let r2_z: u32 = (((r1_a == 0x0u32) as u32) as u8) as u32;
     let u1: u32 = (r1_a & 0x80u32) & 0xff;
@@ -103,8 +112,28 @@ fn op_05<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r1_a as u8;
     s.z = r2_z as u8;
     s.n = r4_n as u8;
+}
+
+// ORA zp
+#[inline(always)]
+fn op_05<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u0: u32 = bus.load(b1 as u16) as u32;
+    alu_05(s, u0);
     s.pc = pc.wrapping_add(2);
     3
+}
+
+/// ASL zp: its work after its last bus access.
+#[inline]
+fn alu_06(s: &mut Cpu, u2: u32, r3_c: u32) {
+    let r7_z: u32 = (((u2 == 0x0u32) as u32) as u8) as u32;
+    let u4: u32 = (u2 & 0x80u32) & 0xff;
+    let r9_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
+    s.c = r3_c as u8;
+    s.z = r7_z as u8;
+    s.n = r9_n as u8;
 }
 
 // ASL zp
@@ -118,14 +147,22 @@ fn op_06<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u3: u32 = (u0 << 0x1u32) & 0xff;
     let u2: u32 = (u3 & 0xffu32) & 0xff;
     bus.store(b1 as u16, u2 as u8);
-    let r7_z: u32 = (((u2 == 0x0u32) as u32) as u8) as u32;
-    let u4: u32 = (u2 & 0x80u32) & 0xff;
-    let r9_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
-    s.c = r3_c as u8;
-    s.z = r7_z as u8;
-    s.n = r9_n as u8;
+    alu_06(s, u2, r3_c);
     s.pc = pc.wrapping_add(2);
     5
+}
+
+/// SLO zp: its work after its last bus access.
+#[inline]
+fn alu_07(s: &mut Cpu, u2: u32, r3_c: u32) {
+    let r7_a: u32 = ((((s.a as u32) | u2) & 0xff) as u8) as u32;
+    let r8_z: u32 = (((r7_a == 0x0u32) as u32) as u8) as u32;
+    let u4: u32 = (r7_a & 0x80u32) & 0xff;
+    let r10_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
+    s.c = r3_c as u8;
+    s.a = r7_a as u8;
+    s.z = r8_z as u8;
+    s.n = r10_n as u8;
 }
 
 // SLO zp
@@ -139,16 +176,16 @@ fn op_07<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u3: u32 = (u0 << 0x1u32) & 0xff;
     let u2: u32 = (u3 & 0xffu32) & 0xff;
     bus.store(b1 as u16, u2 as u8);
-    let r7_a: u32 = ((((s.a as u32) | u2) & 0xff) as u8) as u32;
-    let r8_z: u32 = (((r7_a == 0x0u32) as u32) as u8) as u32;
-    let u4: u32 = (r7_a & 0x80u32) & 0xff;
-    let r10_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
-    s.c = r3_c as u8;
-    s.a = r7_a as u8;
-    s.z = r8_z as u8;
-    s.n = r10_n as u8;
+    alu_07(s, u2, r3_c);
     s.pc = pc.wrapping_add(2);
     5
+}
+
+/// PHP impl: its work after its last bus access.
+#[inline]
+fn alu_08(s: &mut Cpu) {
+    let r14_sp: u32 = (((s.sp as u32).wrapping_sub(0x1u32) & 0xff) as u8) as u32;
+    s.sp = r14_sp as u8;
 }
 
 // PHP impl
@@ -169,17 +206,14 @@ fn op_08<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u13: u32 = (s.sp as u32);
     let u11: u32 = (u13 | 0x100u32) & 0xffff;
     bus.stack_write(u11 as u16, u9 as u8);
-    let r14_sp: u32 = (((s.sp as u32).wrapping_sub(0x1u32) & 0xff) as u8) as u32;
-    s.sp = r14_sp as u8;
+    alu_08(s);
     s.pc = pc.wrapping_add(1);
     3
 }
 
-// ORA imm
-#[inline(always)]
-fn op_09<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+/// ORA imm: its work after its last bus access.
+#[inline]
+fn alu_09(s: &mut Cpu, b1: u32) {
     let r0_a: u32 = ((((s.a as u32) | b1) & 0xff) as u8) as u32;
     let r1_z: u32 = (((r0_a == 0x0u32) as u32) as u8) as u32;
     let u0: u32 = (r0_a & 0x80u32) & 0xff;
@@ -187,14 +221,21 @@ fn op_09<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r0_a as u8;
     s.z = r1_z as u8;
     s.n = r3_n as u8;
+}
+
+// ORA imm
+#[inline(always)]
+fn op_09<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    alu_09(s, b1);
     s.pc = pc.wrapping_add(2);
     2
 }
 
-// ASL acc
-#[inline(always)]
-fn op_0a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
+/// ASL acc: its work after its last bus access.
+#[inline]
+fn alu_0a(s: &mut Cpu) {
     let u0: u32 = ((s.a as u32) & 0x80u32) & 0xff;
     let r1_c: u32 = (((u0 != 0x0u32) as u32) as u8) as u32;
     let u2: u32 = ((s.a as u32) << 0x1u32) & 0xff;
@@ -207,15 +248,20 @@ fn op_0a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r4_a as u8;
     s.z = r5_z as u8;
     s.n = r7_n as u8;
+}
+
+// ASL acc
+#[inline(always)]
+fn op_0a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    alu_0a(s);
     s.pc = pc.wrapping_add(1);
     2
 }
 
-// ANC imm
-#[inline(always)]
-fn op_0b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+/// ANC imm: its work after its last bus access.
+#[inline]
+fn alu_0b(s: &mut Cpu, b1: u32) {
     let r0_a: u32 = ((((s.a as u32) & b1) & 0xff) as u8) as u32;
     let r1_z: u32 = (((r0_a == 0x0u32) as u32) as u8) as u32;
     let u0: u32 = (r0_a & 0x80u32) & 0xff;
@@ -226,6 +272,14 @@ fn op_0b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.z = r1_z as u8;
     s.n = r3_n as u8;
     s.c = r5_c as u8;
+}
+
+// ANC imm
+#[inline(always)]
+fn op_0b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    alu_0b(s, b1);
     s.pc = pc.wrapping_add(2);
     2
 }
@@ -242,6 +296,18 @@ fn op_0c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     4
 }
 
+/// ORA abs: its work after its last bus access.
+#[inline]
+fn alu_0d(s: &mut Cpu, u0: u32) {
+    let r1_a: u32 = ((((s.a as u32) | u0) & 0xff) as u8) as u32;
+    let r2_z: u32 = (((r1_a == 0x0u32) as u32) as u8) as u32;
+    let u1: u32 = (r1_a & 0x80u32) & 0xff;
+    let r4_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
+    s.a = r1_a as u8;
+    s.z = r2_z as u8;
+    s.n = r4_n as u8;
+}
+
 // ORA abs
 #[inline(always)]
 fn op_0d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
@@ -250,15 +316,20 @@ fn op_0d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
     let w = b1 | (b2 << 8);
     let u0: u32 = bus.load(w as u16) as u32;
-    let r1_a: u32 = ((((s.a as u32) | u0) & 0xff) as u8) as u32;
-    let r2_z: u32 = (((r1_a == 0x0u32) as u32) as u8) as u32;
-    let u1: u32 = (r1_a & 0x80u32) & 0xff;
-    let r4_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
-    s.a = r1_a as u8;
-    s.z = r2_z as u8;
-    s.n = r4_n as u8;
+    alu_0d(s, u0);
     s.pc = pc.wrapping_add(3);
     4
+}
+
+/// ASL abs: its work after its last bus access.
+#[inline]
+fn alu_0e(s: &mut Cpu, u2: u32, r3_c: u32) {
+    let r7_z: u32 = (((u2 == 0x0u32) as u32) as u8) as u32;
+    let u4: u32 = (u2 & 0x80u32) & 0xff;
+    let r9_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
+    s.c = r3_c as u8;
+    s.z = r7_z as u8;
+    s.n = r9_n as u8;
 }
 
 // ASL abs
@@ -274,14 +345,22 @@ fn op_0e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u3: u32 = (u0 << 0x1u32) & 0xff;
     let u2: u32 = (u3 & 0xffu32) & 0xff;
     bus.store(w as u16, u2 as u8);
-    let r7_z: u32 = (((u2 == 0x0u32) as u32) as u8) as u32;
-    let u4: u32 = (u2 & 0x80u32) & 0xff;
-    let r9_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
-    s.c = r3_c as u8;
-    s.z = r7_z as u8;
-    s.n = r9_n as u8;
+    alu_0e(s, u2, r3_c);
     s.pc = pc.wrapping_add(3);
     6
+}
+
+/// SLO abs: its work after its last bus access.
+#[inline]
+fn alu_0f(s: &mut Cpu, u2: u32, r3_c: u32) {
+    let r7_a: u32 = ((((s.a as u32) | u2) & 0xff) as u8) as u32;
+    let r8_z: u32 = (((r7_a == 0x0u32) as u32) as u8) as u32;
+    let u4: u32 = (r7_a & 0x80u32) & 0xff;
+    let r10_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
+    s.c = r3_c as u8;
+    s.a = r7_a as u8;
+    s.z = r8_z as u8;
+    s.n = r10_n as u8;
 }
 
 // SLO abs
@@ -297,14 +376,7 @@ fn op_0f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u3: u32 = (u0 << 0x1u32) & 0xff;
     let u2: u32 = (u3 & 0xffu32) & 0xff;
     bus.store(w as u16, u2 as u8);
-    let r7_a: u32 = ((((s.a as u32) | u2) & 0xff) as u8) as u32;
-    let r8_z: u32 = (((r7_a == 0x0u32) as u32) as u8) as u32;
-    let u4: u32 = (r7_a & 0x80u32) & 0xff;
-    let r10_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
-    s.c = r3_c as u8;
-    s.a = r7_a as u8;
-    s.z = r8_z as u8;
-    s.n = r10_n as u8;
+    alu_0f(s, u2, r3_c);
     s.pc = pc.wrapping_add(3);
     6
 }
@@ -315,6 +387,18 @@ fn op_10<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
     2 + s.branch(s.n == 0, pc, b1)
+}
+
+/// ORA indy: its work after its last bus access.
+#[inline]
+fn alu_11(s: &mut Cpu, u19: u32) {
+    let r13_a: u32 = ((((s.a as u32) | u19) & 0xff) as u8) as u32;
+    let r14_z: u32 = (((r13_a == 0x0u32) as u32) as u8) as u32;
+    let u20: u32 = (r13_a & 0x80u32) & 0xff;
+    let r16_n: u32 = (((u20 != 0x0u32) as u32) as u8) as u32;
+    s.a = r13_a as u8;
+    s.z = r14_z as u8;
+    s.n = r16_n as u8;
 }
 
 // ORA indy
@@ -334,13 +418,7 @@ fn op_11<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u16: u32 = (u14 | u2) & 0xffff;
     let u18: u32 = (u16 != u10) as u32;
     let u19: u32 = bus.load(u10 as u16) as u32;
-    let r13_a: u32 = ((((s.a as u32) | u19) & 0xff) as u8) as u32;
-    let r14_z: u32 = (((r13_a == 0x0u32) as u32) as u8) as u32;
-    let u20: u32 = (r13_a & 0x80u32) & 0xff;
-    let r16_n: u32 = (((u20 != 0x0u32) as u32) as u8) as u32;
-    s.a = r13_a as u8;
-    s.z = r14_z as u8;
-    s.n = r16_n as u8;
+    alu_11(s, u19);
     s.pc = pc.wrapping_add(2);
     5 + cross(u6, s.y)
 }
@@ -351,6 +429,19 @@ fn op_12<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.jam(pc);
     2
+}
+
+/// SLO indy: its work after its last bus access.
+#[inline]
+fn alu_13(s: &mut Cpu, u20: u32, r14_c: u32) {
+    let r18_a: u32 = ((((s.a as u32) | u20) & 0xff) as u8) as u32;
+    let r19_z: u32 = (((r18_a == 0x0u32) as u32) as u8) as u32;
+    let u22: u32 = (r18_a & 0x80u32) & 0xff;
+    let r21_n: u32 = (((u22 != 0x0u32) as u32) as u8) as u32;
+    s.c = r14_c as u8;
+    s.a = r18_a as u8;
+    s.z = r19_z as u8;
+    s.n = r21_n as u8;
 }
 
 // SLO indy
@@ -374,14 +465,7 @@ fn op_13<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u21: u32 = (u18 << 0x1u32) & 0xff;
     let u20: u32 = (u21 & 0xffu32) & 0xff;
     bus.store(u10 as u16, u20 as u8);
-    let r18_a: u32 = ((((s.a as u32) | u20) & 0xff) as u8) as u32;
-    let r19_z: u32 = (((r18_a == 0x0u32) as u32) as u8) as u32;
-    let u22: u32 = (r18_a & 0x80u32) & 0xff;
-    let r21_n: u32 = (((u22 != 0x0u32) as u32) as u8) as u32;
-    s.c = r14_c as u8;
-    s.a = r18_a as u8;
-    s.z = r19_z as u8;
-    s.n = r21_n as u8;
+    alu_13(s, u20, r14_c);
     s.pc = pc.wrapping_add(2);
     8
 }
@@ -398,6 +482,18 @@ fn op_14<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     4
 }
 
+/// ORA zpx: its work after its last bus access.
+#[inline]
+fn alu_15(s: &mut Cpu, u3: u32) {
+    let r3_a: u32 = ((((s.a as u32) | u3) & 0xff) as u8) as u32;
+    let r4_z: u32 = (((r3_a == 0x0u32) as u32) as u8) as u32;
+    let u4: u32 = (r3_a & 0x80u32) & 0xff;
+    let r6_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
+    s.a = r3_a as u8;
+    s.z = r4_z as u8;
+    s.n = r6_n as u8;
+}
+
 // ORA zpx
 #[inline(always)]
 fn op_15<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
@@ -406,15 +502,20 @@ fn op_15<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u2: u32 = (b1 + (s.x as u32)) & 0xff;
     let u0: u32 = u2;
     let u3: u32 = bus.load(u0 as u16) as u32;
-    let r3_a: u32 = ((((s.a as u32) | u3) & 0xff) as u8) as u32;
-    let r4_z: u32 = (((r3_a == 0x0u32) as u32) as u8) as u32;
-    let u4: u32 = (r3_a & 0x80u32) & 0xff;
-    let r6_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
-    s.a = r3_a as u8;
-    s.z = r4_z as u8;
-    s.n = r6_n as u8;
+    alu_15(s, u3);
     s.pc = pc.wrapping_add(2);
     4
+}
+
+/// ASL zpx: its work after its last bus access.
+#[inline]
+fn alu_16(s: &mut Cpu, u5: u32, r5_c: u32) {
+    let r9_z: u32 = (((u5 == 0x0u32) as u32) as u8) as u32;
+    let u7: u32 = (u5 & 0x80u32) & 0xff;
+    let r11_n: u32 = (((u7 != 0x0u32) as u32) as u8) as u32;
+    s.c = r5_c as u8;
+    s.z = r9_z as u8;
+    s.n = r11_n as u8;
 }
 
 // ASL zpx
@@ -430,14 +531,22 @@ fn op_16<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u6: u32 = (u3 << 0x1u32) & 0xff;
     let u5: u32 = (u6 & 0xffu32) & 0xff;
     bus.store(u0 as u16, u5 as u8);
-    let r9_z: u32 = (((u5 == 0x0u32) as u32) as u8) as u32;
-    let u7: u32 = (u5 & 0x80u32) & 0xff;
-    let r11_n: u32 = (((u7 != 0x0u32) as u32) as u8) as u32;
-    s.c = r5_c as u8;
-    s.z = r9_z as u8;
-    s.n = r11_n as u8;
+    alu_16(s, u5, r5_c);
     s.pc = pc.wrapping_add(2);
     6
+}
+
+/// SLO zpx: its work after its last bus access.
+#[inline]
+fn alu_17(s: &mut Cpu, u5: u32, r5_c: u32) {
+    let r9_a: u32 = ((((s.a as u32) | u5) & 0xff) as u8) as u32;
+    let r10_z: u32 = (((r9_a == 0x0u32) as u32) as u8) as u32;
+    let u7: u32 = (r9_a & 0x80u32) & 0xff;
+    let r12_n: u32 = (((u7 != 0x0u32) as u32) as u8) as u32;
+    s.c = r5_c as u8;
+    s.a = r9_a as u8;
+    s.z = r10_z as u8;
+    s.n = r12_n as u8;
 }
 
 // SLO zpx
@@ -453,26 +562,37 @@ fn op_17<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u6: u32 = (u3 << 0x1u32) & 0xff;
     let u5: u32 = (u6 & 0xffu32) & 0xff;
     bus.store(u0 as u16, u5 as u8);
-    let r9_a: u32 = ((((s.a as u32) | u5) & 0xff) as u8) as u32;
-    let r10_z: u32 = (((r9_a == 0x0u32) as u32) as u8) as u32;
-    let u7: u32 = (r9_a & 0x80u32) & 0xff;
-    let r12_n: u32 = (((u7 != 0x0u32) as u32) as u8) as u32;
-    s.c = r5_c as u8;
-    s.a = r9_a as u8;
-    s.z = r10_z as u8;
-    s.n = r12_n as u8;
+    alu_17(s, u5, r5_c);
     s.pc = pc.wrapping_add(2);
     6
+}
+
+/// CLC impl: its work after its last bus access.
+#[inline]
+fn alu_18(s: &mut Cpu) {
+    let r0_c: u32 = ((0x0u32) as u8) as u32;
+    s.c = r0_c as u8;
 }
 
 // CLC impl
 #[inline(always)]
 fn op_18<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
-    let r0_c: u32 = ((0x0u32) as u8) as u32;
-    s.c = r0_c as u8;
+    alu_18(s);
     s.pc = pc.wrapping_add(1);
     2
+}
+
+/// ORA absy: its work after its last bus access.
+#[inline]
+fn alu_19(s: &mut Cpu, u11: u32) {
+    let r8_a: u32 = ((((s.a as u32) | u11) & 0xff) as u8) as u32;
+    let r9_z: u32 = (((r8_a == 0x0u32) as u32) as u8) as u32;
+    let u12: u32 = (r8_a & 0x80u32) & 0xff;
+    let r11_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
+    s.a = r8_a as u8;
+    s.z = r9_z as u8;
+    s.n = r11_n as u8;
 }
 
 // ORA absy
@@ -489,13 +609,7 @@ fn op_19<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u8: u32 = (u6 | u0) & 0xffff;
     let u10: u32 = (u8 != u2) as u32;
     let u11: u32 = bus.load(u2 as u16) as u32;
-    let r8_a: u32 = ((((s.a as u32) | u11) & 0xff) as u8) as u32;
-    let r9_z: u32 = (((r8_a == 0x0u32) as u32) as u8) as u32;
-    let u12: u32 = (r8_a & 0x80u32) & 0xff;
-    let r11_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
-    s.a = r8_a as u8;
-    s.z = r9_z as u8;
-    s.n = r11_n as u8;
+    alu_19(s, u11);
     s.pc = pc.wrapping_add(3);
     4 + cross(w, s.y)
 }
@@ -506,6 +620,19 @@ fn op_1a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.pc = pc.wrapping_add(1);
     2
+}
+
+/// SLO absy: its work after its last bus access.
+#[inline]
+fn alu_1b(s: &mut Cpu, u12: u32, r9_c: u32) {
+    let r13_a: u32 = ((((s.a as u32) | u12) & 0xff) as u8) as u32;
+    let r14_z: u32 = (((r13_a == 0x0u32) as u32) as u8) as u32;
+    let u14: u32 = (r13_a & 0x80u32) & 0xff;
+    let r16_n: u32 = (((u14 != 0x0u32) as u32) as u8) as u32;
+    s.c = r9_c as u8;
+    s.a = r13_a as u8;
+    s.z = r14_z as u8;
+    s.n = r16_n as u8;
 }
 
 // SLO absy
@@ -526,14 +653,7 @@ fn op_1b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u13: u32 = (u10 << 0x1u32) & 0xff;
     let u12: u32 = (u13 & 0xffu32) & 0xff;
     bus.store(u2 as u16, u12 as u8);
-    let r13_a: u32 = ((((s.a as u32) | u12) & 0xff) as u8) as u32;
-    let r14_z: u32 = (((r13_a == 0x0u32) as u32) as u8) as u32;
-    let u14: u32 = (r13_a & 0x80u32) & 0xff;
-    let r16_n: u32 = (((u14 != 0x0u32) as u32) as u8) as u32;
-    s.c = r9_c as u8;
-    s.a = r13_a as u8;
-    s.z = r14_z as u8;
-    s.n = r16_n as u8;
+    alu_1b(s, u12, r9_c);
     s.pc = pc.wrapping_add(3);
     7
 }
@@ -556,6 +676,18 @@ fn op_1c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     4 + cross(w, s.x)
 }
 
+/// ORA absx: its work after its last bus access.
+#[inline]
+fn alu_1d(s: &mut Cpu, u11: u32) {
+    let r8_a: u32 = ((((s.a as u32) | u11) & 0xff) as u8) as u32;
+    let r9_z: u32 = (((r8_a == 0x0u32) as u32) as u8) as u32;
+    let u12: u32 = (r8_a & 0x80u32) & 0xff;
+    let r11_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
+    s.a = r8_a as u8;
+    s.z = r9_z as u8;
+    s.n = r11_n as u8;
+}
+
 // ORA absx
 #[inline(always)]
 fn op_1d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
@@ -570,15 +702,20 @@ fn op_1d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u8: u32 = (u6 | u0) & 0xffff;
     let u10: u32 = (u8 != u2) as u32;
     let u11: u32 = bus.load(u2 as u16) as u32;
-    let r8_a: u32 = ((((s.a as u32) | u11) & 0xff) as u8) as u32;
-    let r9_z: u32 = (((r8_a == 0x0u32) as u32) as u8) as u32;
-    let u12: u32 = (r8_a & 0x80u32) & 0xff;
-    let r11_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
-    s.a = r8_a as u8;
-    s.z = r9_z as u8;
-    s.n = r11_n as u8;
+    alu_1d(s, u11);
     s.pc = pc.wrapping_add(3);
     4 + cross(w, s.x)
+}
+
+/// ASL absx: its work after its last bus access.
+#[inline]
+fn alu_1e(s: &mut Cpu, u12: u32, r9_c: u32) {
+    let r13_z: u32 = (((u12 == 0x0u32) as u32) as u8) as u32;
+    let u14: u32 = (u12 & 0x80u32) & 0xff;
+    let r15_n: u32 = (((u14 != 0x0u32) as u32) as u8) as u32;
+    s.c = r9_c as u8;
+    s.z = r13_z as u8;
+    s.n = r15_n as u8;
 }
 
 // ASL absx
@@ -599,14 +736,22 @@ fn op_1e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u13: u32 = (u10 << 0x1u32) & 0xff;
     let u12: u32 = (u13 & 0xffu32) & 0xff;
     bus.store(u2 as u16, u12 as u8);
-    let r13_z: u32 = (((u12 == 0x0u32) as u32) as u8) as u32;
-    let u14: u32 = (u12 & 0x80u32) & 0xff;
-    let r15_n: u32 = (((u14 != 0x0u32) as u32) as u8) as u32;
-    s.c = r9_c as u8;
-    s.z = r13_z as u8;
-    s.n = r15_n as u8;
+    alu_1e(s, u12, r9_c);
     s.pc = pc.wrapping_add(3);
     7
+}
+
+/// SLO absx: its work after its last bus access.
+#[inline]
+fn alu_1f(s: &mut Cpu, u12: u32, r9_c: u32) {
+    let r13_a: u32 = ((((s.a as u32) | u12) & 0xff) as u8) as u32;
+    let r14_z: u32 = (((r13_a == 0x0u32) as u32) as u8) as u32;
+    let u14: u32 = (r13_a & 0x80u32) & 0xff;
+    let r16_n: u32 = (((u14 != 0x0u32) as u32) as u8) as u32;
+    s.c = r9_c as u8;
+    s.a = r13_a as u8;
+    s.z = r14_z as u8;
+    s.n = r16_n as u8;
 }
 
 // SLO absx
@@ -627,14 +772,7 @@ fn op_1f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u13: u32 = (u10 << 0x1u32) & 0xff;
     let u12: u32 = (u13 & 0xffu32) & 0xff;
     bus.store(u2 as u16, u12 as u8);
-    let r13_a: u32 = ((((s.a as u32) | u12) & 0xff) as u8) as u32;
-    let r14_z: u32 = (((r13_a == 0x0u32) as u32) as u8) as u32;
-    let u14: u32 = (r13_a & 0x80u32) & 0xff;
-    let r16_n: u32 = (((u14 != 0x0u32) as u32) as u8) as u32;
-    s.c = r9_c as u8;
-    s.a = r13_a as u8;
-    s.z = r14_z as u8;
-    s.n = r16_n as u8;
+    alu_1f(s, u12, r9_c);
     s.pc = pc.wrapping_add(3);
     7
 }
@@ -648,6 +786,18 @@ fn op_20<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let w = b1 | (b2 << 8);
     (s.sp, s.pc) = s.jsr(bus, pc.wrapping_add(2), w as u16);
     6
+}
+
+/// AND indx: its work after its last bus access.
+#[inline]
+fn alu_21(s: &mut Cpu, u16: u32) {
+    let r11_a: u32 = ((((s.a as u32) & u16) & 0xff) as u8) as u32;
+    let r12_z: u32 = (((r11_a == 0x0u32) as u32) as u8) as u32;
+    let u17: u32 = (r11_a & 0x80u32) & 0xff;
+    let r14_n: u32 = (((u17 != 0x0u32) as u32) as u8) as u32;
+    s.a = r11_a as u8;
+    s.z = r12_z as u8;
+    s.n = r14_n as u8;
 }
 
 // AND indx
@@ -666,13 +816,7 @@ fn op_21<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u14: u32 = u2;
     let u8: u32 = (u10 | u14) & 0xffff;
     let u16: u32 = bus.load(u8 as u16) as u32;
-    let r11_a: u32 = ((((s.a as u32) & u16) & 0xff) as u8) as u32;
-    let r12_z: u32 = (((r11_a == 0x0u32) as u32) as u8) as u32;
-    let u17: u32 = (r11_a & 0x80u32) & 0xff;
-    let r14_n: u32 = (((u17 != 0x0u32) as u32) as u8) as u32;
-    s.a = r11_a as u8;
-    s.z = r12_z as u8;
-    s.n = r14_n as u8;
+    alu_21(s, u16);
     s.pc = pc.wrapping_add(2);
     6
 }
@@ -683,6 +827,19 @@ fn op_22<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.jam(pc);
     2
+}
+
+/// RLA indx: its work after its last bus access.
+#[inline]
+fn alu_23(s: &mut Cpu, u19: u32, r14_c: u32) {
+    let r19_a: u32 = ((((s.a as u32) & u19) & 0xff) as u8) as u32;
+    let r20_z: u32 = (((r19_a == 0x0u32) as u32) as u8) as u32;
+    let u22: u32 = (r19_a & 0x80u32) & 0xff;
+    let r22_n: u32 = (((u22 != 0x0u32) as u32) as u8) as u32;
+    s.c = r14_c as u8;
+    s.a = r19_a as u8;
+    s.z = r20_z as u8;
+    s.n = r22_n as u8;
 }
 
 // RLA indx
@@ -708,24 +865,14 @@ fn op_23<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u20: u32 = (u21 | u17) & 0xff;
     let u19: u32 = (u20 & 0xffu32) & 0xff;
     bus.store(u8 as u16, u19 as u8);
-    let r19_a: u32 = ((((s.a as u32) & u19) & 0xff) as u8) as u32;
-    let r20_z: u32 = (((r19_a == 0x0u32) as u32) as u8) as u32;
-    let u22: u32 = (r19_a & 0x80u32) & 0xff;
-    let r22_n: u32 = (((u22 != 0x0u32) as u32) as u8) as u32;
-    s.c = r14_c as u8;
-    s.a = r19_a as u8;
-    s.z = r20_z as u8;
-    s.n = r22_n as u8;
+    alu_23(s, u19, r14_c);
     s.pc = pc.wrapping_add(2);
     8
 }
 
-// BIT zp
-#[inline(always)]
-fn op_24<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u0: u32 = bus.load(b1 as u16) as u32;
+/// BIT zp: its work after its last bus access.
+#[inline]
+fn alu_24(s: &mut Cpu, u0: u32) {
     let u1: u32 = ((s.a as u32) & u0) & 0xff;
     let r2_z: u32 = (((u1 == 0x0u32) as u32) as u8) as u32;
     let u2: u32 = (u0 & 0x80u32) & 0xff;
@@ -735,8 +882,29 @@ fn op_24<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.z = r2_z as u8;
     s.n = r4_n as u8;
     s.v = r6_v as u8;
+}
+
+// BIT zp
+#[inline(always)]
+fn op_24<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u0: u32 = bus.load(b1 as u16) as u32;
+    alu_24(s, u0);
     s.pc = pc.wrapping_add(2);
     3
+}
+
+/// AND zp: its work after its last bus access.
+#[inline]
+fn alu_25(s: &mut Cpu, u0: u32) {
+    let r1_a: u32 = ((((s.a as u32) & u0) & 0xff) as u8) as u32;
+    let r2_z: u32 = (((r1_a == 0x0u32) as u32) as u8) as u32;
+    let u1: u32 = (r1_a & 0x80u32) & 0xff;
+    let r4_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
+    s.a = r1_a as u8;
+    s.z = r2_z as u8;
+    s.n = r4_n as u8;
 }
 
 // AND zp
@@ -745,15 +913,20 @@ fn op_25<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
     let u0: u32 = bus.load(b1 as u16) as u32;
-    let r1_a: u32 = ((((s.a as u32) & u0) & 0xff) as u8) as u32;
-    let r2_z: u32 = (((r1_a == 0x0u32) as u32) as u8) as u32;
-    let u1: u32 = (r1_a & 0x80u32) & 0xff;
-    let r4_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
-    s.a = r1_a as u8;
-    s.z = r2_z as u8;
-    s.n = r4_n as u8;
+    alu_25(s, u0);
     s.pc = pc.wrapping_add(2);
     3
+}
+
+/// ROL zp: its work after its last bus access.
+#[inline]
+fn alu_26(s: &mut Cpu, u3: u32, r4_c: u32) {
+    let r9_z: u32 = (((u3 == 0x0u32) as u32) as u8) as u32;
+    let u6: u32 = (u3 & 0x80u32) & 0xff;
+    let r11_n: u32 = (((u6 != 0x0u32) as u32) as u8) as u32;
+    s.c = r4_c as u8;
+    s.z = r9_z as u8;
+    s.n = r11_n as u8;
 }
 
 // ROL zp
@@ -769,14 +942,22 @@ fn op_26<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u4: u32 = (u5 | u1) & 0xff;
     let u3: u32 = (u4 & 0xffu32) & 0xff;
     bus.store(b1 as u16, u3 as u8);
-    let r9_z: u32 = (((u3 == 0x0u32) as u32) as u8) as u32;
-    let u6: u32 = (u3 & 0x80u32) & 0xff;
-    let r11_n: u32 = (((u6 != 0x0u32) as u32) as u8) as u32;
-    s.c = r4_c as u8;
-    s.z = r9_z as u8;
-    s.n = r11_n as u8;
+    alu_26(s, u3, r4_c);
     s.pc = pc.wrapping_add(2);
     5
+}
+
+/// RLA zp: its work after its last bus access.
+#[inline]
+fn alu_27(s: &mut Cpu, u3: u32, r4_c: u32) {
+    let r9_a: u32 = ((((s.a as u32) & u3) & 0xff) as u8) as u32;
+    let r10_z: u32 = (((r9_a == 0x0u32) as u32) as u8) as u32;
+    let u6: u32 = (r9_a & 0x80u32) & 0xff;
+    let r12_n: u32 = (((u6 != 0x0u32) as u32) as u8) as u32;
+    s.c = r4_c as u8;
+    s.a = r9_a as u8;
+    s.z = r10_z as u8;
+    s.n = r12_n as u8;
 }
 
 // RLA zp
@@ -792,26 +973,14 @@ fn op_27<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u4: u32 = (u5 | u1) & 0xff;
     let u3: u32 = (u4 & 0xffu32) & 0xff;
     bus.store(b1 as u16, u3 as u8);
-    let r9_a: u32 = ((((s.a as u32) & u3) & 0xff) as u8) as u32;
-    let r10_z: u32 = (((r9_a == 0x0u32) as u32) as u8) as u32;
-    let u6: u32 = (r9_a & 0x80u32) & 0xff;
-    let r12_n: u32 = (((u6 != 0x0u32) as u32) as u8) as u32;
-    s.c = r4_c as u8;
-    s.a = r9_a as u8;
-    s.z = r10_z as u8;
-    s.n = r12_n as u8;
+    alu_27(s, u3, r4_c);
     s.pc = pc.wrapping_add(2);
     5
 }
 
-// PLP impl
-#[inline(always)]
-fn op_28<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let r0_sp: u32 = ((((s.sp as u32) + 0x1u32) & 0xff) as u8) as u32;
-    let u2: u32 = r0_sp;
-    let u0: u32 = (u2 | 0x100u32) & 0xffff;
-    let u4: u32 = bus.stack_read(u0 as u16) as u32;
+/// PLP impl: its work after its last bus access.
+#[inline]
+fn alu_28(s: &mut Cpu, u4: u32, r0_sp: u32) {
     let r4_c: u32 = (((u4 & 0x1u32) & 0xff) as u8) as u32;
     let u5: u32 = u4 >> 0x1u32;
     let r6_z: u32 = (((u5 & 0x1u32) & 0xff) as u8) as u32;
@@ -830,15 +999,24 @@ fn op_28<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.d = r10_d as u8;
     s.v = r12_v as u8;
     s.n = r14_n as u8;
+}
+
+// PLP impl
+#[inline(always)]
+fn op_28<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let r0_sp: u32 = ((((s.sp as u32) + 0x1u32) & 0xff) as u8) as u32;
+    let u2: u32 = r0_sp;
+    let u0: u32 = (u2 | 0x100u32) & 0xffff;
+    let u4: u32 = bus.stack_read(u0 as u16) as u32;
+    alu_28(s, u4, r0_sp);
     s.pc = pc.wrapping_add(1);
     4
 }
 
-// AND imm
-#[inline(always)]
-fn op_29<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+/// AND imm: its work after its last bus access.
+#[inline]
+fn alu_29(s: &mut Cpu, b1: u32) {
     let r0_a: u32 = ((((s.a as u32) & b1) & 0xff) as u8) as u32;
     let r1_z: u32 = (((r0_a == 0x0u32) as u32) as u8) as u32;
     let u0: u32 = (r0_a & 0x80u32) & 0xff;
@@ -846,14 +1024,21 @@ fn op_29<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r0_a as u8;
     s.z = r1_z as u8;
     s.n = r3_n as u8;
+}
+
+// AND imm
+#[inline(always)]
+fn op_29<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    alu_29(s, b1);
     s.pc = pc.wrapping_add(2);
     2
 }
 
-// ROL acc
-#[inline(always)]
-fn op_2a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
+/// ROL acc: its work after its last bus access.
+#[inline]
+fn alu_2a(s: &mut Cpu) {
     let u0: u32 = (s.c as u32);
     let u1: u32 = ((s.a as u32) & 0x80u32) & 0xff;
     let r2_c: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
@@ -868,15 +1053,20 @@ fn op_2a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r6_a as u8;
     s.z = r7_z as u8;
     s.n = r9_n as u8;
+}
+
+// ROL acc
+#[inline(always)]
+fn op_2a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    alu_2a(s);
     s.pc = pc.wrapping_add(1);
     2
 }
 
-// ANC imm
-#[inline(always)]
-fn op_2b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+/// ANC imm: its work after its last bus access.
+#[inline]
+fn alu_2b(s: &mut Cpu, b1: u32) {
     let r0_a: u32 = ((((s.a as u32) & b1) & 0xff) as u8) as u32;
     let r1_z: u32 = (((r0_a == 0x0u32) as u32) as u8) as u32;
     let u0: u32 = (r0_a & 0x80u32) & 0xff;
@@ -887,8 +1077,30 @@ fn op_2b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.z = r1_z as u8;
     s.n = r3_n as u8;
     s.c = r5_c as u8;
+}
+
+// ANC imm
+#[inline(always)]
+fn op_2b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    alu_2b(s, b1);
     s.pc = pc.wrapping_add(2);
     2
+}
+
+/// BIT abs: its work after its last bus access.
+#[inline]
+fn alu_2c(s: &mut Cpu, u0: u32) {
+    let u1: u32 = ((s.a as u32) & u0) & 0xff;
+    let r2_z: u32 = (((u1 == 0x0u32) as u32) as u8) as u32;
+    let u2: u32 = (u0 & 0x80u32) & 0xff;
+    let r4_n: u32 = (((u2 != 0x0u32) as u32) as u8) as u32;
+    let u3: u32 = (u0 & 0x40u32) & 0xff;
+    let r6_v: u32 = (((u3 != 0x0u32) as u32) as u8) as u32;
+    s.z = r2_z as u8;
+    s.n = r4_n as u8;
+    s.v = r6_v as u8;
 }
 
 // BIT abs
@@ -899,17 +1111,21 @@ fn op_2c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
     let w = b1 | (b2 << 8);
     let u0: u32 = bus.load(w as u16) as u32;
-    let u1: u32 = ((s.a as u32) & u0) & 0xff;
-    let r2_z: u32 = (((u1 == 0x0u32) as u32) as u8) as u32;
-    let u2: u32 = (u0 & 0x80u32) & 0xff;
-    let r4_n: u32 = (((u2 != 0x0u32) as u32) as u8) as u32;
-    let u3: u32 = (u0 & 0x40u32) & 0xff;
-    let r6_v: u32 = (((u3 != 0x0u32) as u32) as u8) as u32;
-    s.z = r2_z as u8;
-    s.n = r4_n as u8;
-    s.v = r6_v as u8;
+    alu_2c(s, u0);
     s.pc = pc.wrapping_add(3);
     4
+}
+
+/// AND abs: its work after its last bus access.
+#[inline]
+fn alu_2d(s: &mut Cpu, u0: u32) {
+    let r1_a: u32 = ((((s.a as u32) & u0) & 0xff) as u8) as u32;
+    let r2_z: u32 = (((r1_a == 0x0u32) as u32) as u8) as u32;
+    let u1: u32 = (r1_a & 0x80u32) & 0xff;
+    let r4_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
+    s.a = r1_a as u8;
+    s.z = r2_z as u8;
+    s.n = r4_n as u8;
 }
 
 // AND abs
@@ -920,15 +1136,20 @@ fn op_2d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
     let w = b1 | (b2 << 8);
     let u0: u32 = bus.load(w as u16) as u32;
-    let r1_a: u32 = ((((s.a as u32) & u0) & 0xff) as u8) as u32;
-    let r2_z: u32 = (((r1_a == 0x0u32) as u32) as u8) as u32;
-    let u1: u32 = (r1_a & 0x80u32) & 0xff;
-    let r4_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
-    s.a = r1_a as u8;
-    s.z = r2_z as u8;
-    s.n = r4_n as u8;
+    alu_2d(s, u0);
     s.pc = pc.wrapping_add(3);
     4
+}
+
+/// ROL abs: its work after its last bus access.
+#[inline]
+fn alu_2e(s: &mut Cpu, u3: u32, r4_c: u32) {
+    let r9_z: u32 = (((u3 == 0x0u32) as u32) as u8) as u32;
+    let u6: u32 = (u3 & 0x80u32) & 0xff;
+    let r11_n: u32 = (((u6 != 0x0u32) as u32) as u8) as u32;
+    s.c = r4_c as u8;
+    s.z = r9_z as u8;
+    s.n = r11_n as u8;
 }
 
 // ROL abs
@@ -946,14 +1167,22 @@ fn op_2e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u4: u32 = (u5 | u1) & 0xff;
     let u3: u32 = (u4 & 0xffu32) & 0xff;
     bus.store(w as u16, u3 as u8);
-    let r9_z: u32 = (((u3 == 0x0u32) as u32) as u8) as u32;
-    let u6: u32 = (u3 & 0x80u32) & 0xff;
-    let r11_n: u32 = (((u6 != 0x0u32) as u32) as u8) as u32;
-    s.c = r4_c as u8;
-    s.z = r9_z as u8;
-    s.n = r11_n as u8;
+    alu_2e(s, u3, r4_c);
     s.pc = pc.wrapping_add(3);
     6
+}
+
+/// RLA abs: its work after its last bus access.
+#[inline]
+fn alu_2f(s: &mut Cpu, u3: u32, r4_c: u32) {
+    let r9_a: u32 = ((((s.a as u32) & u3) & 0xff) as u8) as u32;
+    let r10_z: u32 = (((r9_a == 0x0u32) as u32) as u8) as u32;
+    let u6: u32 = (r9_a & 0x80u32) & 0xff;
+    let r12_n: u32 = (((u6 != 0x0u32) as u32) as u8) as u32;
+    s.c = r4_c as u8;
+    s.a = r9_a as u8;
+    s.z = r10_z as u8;
+    s.n = r12_n as u8;
 }
 
 // RLA abs
@@ -971,14 +1200,7 @@ fn op_2f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u4: u32 = (u5 | u1) & 0xff;
     let u3: u32 = (u4 & 0xffu32) & 0xff;
     bus.store(w as u16, u3 as u8);
-    let r9_a: u32 = ((((s.a as u32) & u3) & 0xff) as u8) as u32;
-    let r10_z: u32 = (((r9_a == 0x0u32) as u32) as u8) as u32;
-    let u6: u32 = (r9_a & 0x80u32) & 0xff;
-    let r12_n: u32 = (((u6 != 0x0u32) as u32) as u8) as u32;
-    s.c = r4_c as u8;
-    s.a = r9_a as u8;
-    s.z = r10_z as u8;
-    s.n = r12_n as u8;
+    alu_2f(s, u3, r4_c);
     s.pc = pc.wrapping_add(3);
     6
 }
@@ -989,6 +1211,18 @@ fn op_30<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
     2 + s.branch(s.n == 1, pc, b1)
+}
+
+/// AND indy: its work after its last bus access.
+#[inline]
+fn alu_31(s: &mut Cpu, u19: u32) {
+    let r13_a: u32 = ((((s.a as u32) & u19) & 0xff) as u8) as u32;
+    let r14_z: u32 = (((r13_a == 0x0u32) as u32) as u8) as u32;
+    let u20: u32 = (r13_a & 0x80u32) & 0xff;
+    let r16_n: u32 = (((u20 != 0x0u32) as u32) as u8) as u32;
+    s.a = r13_a as u8;
+    s.z = r14_z as u8;
+    s.n = r16_n as u8;
 }
 
 // AND indy
@@ -1008,13 +1242,7 @@ fn op_31<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u16: u32 = (u14 | u2) & 0xffff;
     let u18: u32 = (u16 != u10) as u32;
     let u19: u32 = bus.load(u10 as u16) as u32;
-    let r13_a: u32 = ((((s.a as u32) & u19) & 0xff) as u8) as u32;
-    let r14_z: u32 = (((r13_a == 0x0u32) as u32) as u8) as u32;
-    let u20: u32 = (r13_a & 0x80u32) & 0xff;
-    let r16_n: u32 = (((u20 != 0x0u32) as u32) as u8) as u32;
-    s.a = r13_a as u8;
-    s.z = r14_z as u8;
-    s.n = r16_n as u8;
+    alu_31(s, u19);
     s.pc = pc.wrapping_add(2);
     5 + cross(u6, s.y)
 }
@@ -1025,6 +1253,19 @@ fn op_32<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.jam(pc);
     2
+}
+
+/// RLA indy: its work after its last bus access.
+#[inline]
+fn alu_33(s: &mut Cpu, u21: u32, r15_c: u32) {
+    let r20_a: u32 = ((((s.a as u32) & u21) & 0xff) as u8) as u32;
+    let r21_z: u32 = (((r20_a == 0x0u32) as u32) as u8) as u32;
+    let u24: u32 = (r20_a & 0x80u32) & 0xff;
+    let r23_n: u32 = (((u24 != 0x0u32) as u32) as u8) as u32;
+    s.c = r15_c as u8;
+    s.a = r20_a as u8;
+    s.z = r21_z as u8;
+    s.n = r23_n as u8;
 }
 
 // RLA indy
@@ -1050,14 +1291,7 @@ fn op_33<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u22: u32 = (u23 | u19) & 0xff;
     let u21: u32 = (u22 & 0xffu32) & 0xff;
     bus.store(u10 as u16, u21 as u8);
-    let r20_a: u32 = ((((s.a as u32) & u21) & 0xff) as u8) as u32;
-    let r21_z: u32 = (((r20_a == 0x0u32) as u32) as u8) as u32;
-    let u24: u32 = (r20_a & 0x80u32) & 0xff;
-    let r23_n: u32 = (((u24 != 0x0u32) as u32) as u8) as u32;
-    s.c = r15_c as u8;
-    s.a = r20_a as u8;
-    s.z = r21_z as u8;
-    s.n = r23_n as u8;
+    alu_33(s, u21, r15_c);
     s.pc = pc.wrapping_add(2);
     8
 }
@@ -1074,6 +1308,18 @@ fn op_34<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     4
 }
 
+/// AND zpx: its work after its last bus access.
+#[inline]
+fn alu_35(s: &mut Cpu, u3: u32) {
+    let r3_a: u32 = ((((s.a as u32) & u3) & 0xff) as u8) as u32;
+    let r4_z: u32 = (((r3_a == 0x0u32) as u32) as u8) as u32;
+    let u4: u32 = (r3_a & 0x80u32) & 0xff;
+    let r6_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
+    s.a = r3_a as u8;
+    s.z = r4_z as u8;
+    s.n = r6_n as u8;
+}
+
 // AND zpx
 #[inline(always)]
 fn op_35<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
@@ -1082,15 +1328,20 @@ fn op_35<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u2: u32 = (b1 + (s.x as u32)) & 0xff;
     let u0: u32 = u2;
     let u3: u32 = bus.load(u0 as u16) as u32;
-    let r3_a: u32 = ((((s.a as u32) & u3) & 0xff) as u8) as u32;
-    let r4_z: u32 = (((r3_a == 0x0u32) as u32) as u8) as u32;
-    let u4: u32 = (r3_a & 0x80u32) & 0xff;
-    let r6_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
-    s.a = r3_a as u8;
-    s.z = r4_z as u8;
-    s.n = r6_n as u8;
+    alu_35(s, u3);
     s.pc = pc.wrapping_add(2);
     4
+}
+
+/// ROL zpx: its work after its last bus access.
+#[inline]
+fn alu_36(s: &mut Cpu, u6: u32, r6_c: u32) {
+    let r11_z: u32 = (((u6 == 0x0u32) as u32) as u8) as u32;
+    let u9: u32 = (u6 & 0x80u32) & 0xff;
+    let r13_n: u32 = (((u9 != 0x0u32) as u32) as u8) as u32;
+    s.c = r6_c as u8;
+    s.z = r11_z as u8;
+    s.n = r13_n as u8;
 }
 
 // ROL zpx
@@ -1108,14 +1359,22 @@ fn op_36<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u7: u32 = (u8 | u4) & 0xff;
     let u6: u32 = (u7 & 0xffu32) & 0xff;
     bus.store(u0 as u16, u6 as u8);
-    let r11_z: u32 = (((u6 == 0x0u32) as u32) as u8) as u32;
-    let u9: u32 = (u6 & 0x80u32) & 0xff;
-    let r13_n: u32 = (((u9 != 0x0u32) as u32) as u8) as u32;
-    s.c = r6_c as u8;
-    s.z = r11_z as u8;
-    s.n = r13_n as u8;
+    alu_36(s, u6, r6_c);
     s.pc = pc.wrapping_add(2);
     6
+}
+
+/// RLA zpx: its work after its last bus access.
+#[inline]
+fn alu_37(s: &mut Cpu, u6: u32, r6_c: u32) {
+    let r11_a: u32 = ((((s.a as u32) & u6) & 0xff) as u8) as u32;
+    let r12_z: u32 = (((r11_a == 0x0u32) as u32) as u8) as u32;
+    let u9: u32 = (r11_a & 0x80u32) & 0xff;
+    let r14_n: u32 = (((u9 != 0x0u32) as u32) as u8) as u32;
+    s.c = r6_c as u8;
+    s.a = r11_a as u8;
+    s.z = r12_z as u8;
+    s.n = r14_n as u8;
 }
 
 // RLA zpx
@@ -1133,26 +1392,37 @@ fn op_37<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u7: u32 = (u8 | u4) & 0xff;
     let u6: u32 = (u7 & 0xffu32) & 0xff;
     bus.store(u0 as u16, u6 as u8);
-    let r11_a: u32 = ((((s.a as u32) & u6) & 0xff) as u8) as u32;
-    let r12_z: u32 = (((r11_a == 0x0u32) as u32) as u8) as u32;
-    let u9: u32 = (r11_a & 0x80u32) & 0xff;
-    let r14_n: u32 = (((u9 != 0x0u32) as u32) as u8) as u32;
-    s.c = r6_c as u8;
-    s.a = r11_a as u8;
-    s.z = r12_z as u8;
-    s.n = r14_n as u8;
+    alu_37(s, u6, r6_c);
     s.pc = pc.wrapping_add(2);
     6
+}
+
+/// SEC impl: its work after its last bus access.
+#[inline]
+fn alu_38(s: &mut Cpu) {
+    let r0_c: u32 = ((0x1u32) as u8) as u32;
+    s.c = r0_c as u8;
 }
 
 // SEC impl
 #[inline(always)]
 fn op_38<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
-    let r0_c: u32 = ((0x1u32) as u8) as u32;
-    s.c = r0_c as u8;
+    alu_38(s);
     s.pc = pc.wrapping_add(1);
     2
+}
+
+/// AND absy: its work after its last bus access.
+#[inline]
+fn alu_39(s: &mut Cpu, u11: u32) {
+    let r8_a: u32 = ((((s.a as u32) & u11) & 0xff) as u8) as u32;
+    let r9_z: u32 = (((r8_a == 0x0u32) as u32) as u8) as u32;
+    let u12: u32 = (r8_a & 0x80u32) & 0xff;
+    let r11_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
+    s.a = r8_a as u8;
+    s.z = r9_z as u8;
+    s.n = r11_n as u8;
 }
 
 // AND absy
@@ -1169,13 +1439,7 @@ fn op_39<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u8: u32 = (u6 | u0) & 0xffff;
     let u10: u32 = (u8 != u2) as u32;
     let u11: u32 = bus.load(u2 as u16) as u32;
-    let r8_a: u32 = ((((s.a as u32) & u11) & 0xff) as u8) as u32;
-    let r9_z: u32 = (((r8_a == 0x0u32) as u32) as u8) as u32;
-    let u12: u32 = (r8_a & 0x80u32) & 0xff;
-    let r11_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
-    s.a = r8_a as u8;
-    s.z = r9_z as u8;
-    s.n = r11_n as u8;
+    alu_39(s, u11);
     s.pc = pc.wrapping_add(3);
     4 + cross(w, s.y)
 }
@@ -1186,6 +1450,19 @@ fn op_3a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.pc = pc.wrapping_add(1);
     2
+}
+
+/// RLA absy: its work after its last bus access.
+#[inline]
+fn alu_3b(s: &mut Cpu, u13: u32, r10_c: u32) {
+    let r15_a: u32 = ((((s.a as u32) & u13) & 0xff) as u8) as u32;
+    let r16_z: u32 = (((r15_a == 0x0u32) as u32) as u8) as u32;
+    let u16: u32 = (r15_a & 0x80u32) & 0xff;
+    let r18_n: u32 = (((u16 != 0x0u32) as u32) as u8) as u32;
+    s.c = r10_c as u8;
+    s.a = r15_a as u8;
+    s.z = r16_z as u8;
+    s.n = r18_n as u8;
 }
 
 // RLA absy
@@ -1208,14 +1485,7 @@ fn op_3b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u14: u32 = (u15 | u11) & 0xff;
     let u13: u32 = (u14 & 0xffu32) & 0xff;
     bus.store(u2 as u16, u13 as u8);
-    let r15_a: u32 = ((((s.a as u32) & u13) & 0xff) as u8) as u32;
-    let r16_z: u32 = (((r15_a == 0x0u32) as u32) as u8) as u32;
-    let u16: u32 = (r15_a & 0x80u32) & 0xff;
-    let r18_n: u32 = (((u16 != 0x0u32) as u32) as u8) as u32;
-    s.c = r10_c as u8;
-    s.a = r15_a as u8;
-    s.z = r16_z as u8;
-    s.n = r18_n as u8;
+    alu_3b(s, u13, r10_c);
     s.pc = pc.wrapping_add(3);
     7
 }
@@ -1238,6 +1508,18 @@ fn op_3c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     4 + cross(w, s.x)
 }
 
+/// AND absx: its work after its last bus access.
+#[inline]
+fn alu_3d(s: &mut Cpu, u11: u32) {
+    let r8_a: u32 = ((((s.a as u32) & u11) & 0xff) as u8) as u32;
+    let r9_z: u32 = (((r8_a == 0x0u32) as u32) as u8) as u32;
+    let u12: u32 = (r8_a & 0x80u32) & 0xff;
+    let r11_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
+    s.a = r8_a as u8;
+    s.z = r9_z as u8;
+    s.n = r11_n as u8;
+}
+
 // AND absx
 #[inline(always)]
 fn op_3d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
@@ -1252,15 +1534,20 @@ fn op_3d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u8: u32 = (u6 | u0) & 0xffff;
     let u10: u32 = (u8 != u2) as u32;
     let u11: u32 = bus.load(u2 as u16) as u32;
-    let r8_a: u32 = ((((s.a as u32) & u11) & 0xff) as u8) as u32;
-    let r9_z: u32 = (((r8_a == 0x0u32) as u32) as u8) as u32;
-    let u12: u32 = (r8_a & 0x80u32) & 0xff;
-    let r11_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
-    s.a = r8_a as u8;
-    s.z = r9_z as u8;
-    s.n = r11_n as u8;
+    alu_3d(s, u11);
     s.pc = pc.wrapping_add(3);
     4 + cross(w, s.x)
+}
+
+/// ROL absx: its work after its last bus access.
+#[inline]
+fn alu_3e(s: &mut Cpu, u13: u32, r10_c: u32) {
+    let r15_z: u32 = (((u13 == 0x0u32) as u32) as u8) as u32;
+    let u16: u32 = (u13 & 0x80u32) & 0xff;
+    let r17_n: u32 = (((u16 != 0x0u32) as u32) as u8) as u32;
+    s.c = r10_c as u8;
+    s.z = r15_z as u8;
+    s.n = r17_n as u8;
 }
 
 // ROL absx
@@ -1283,14 +1570,22 @@ fn op_3e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u14: u32 = (u15 | u11) & 0xff;
     let u13: u32 = (u14 & 0xffu32) & 0xff;
     bus.store(u2 as u16, u13 as u8);
-    let r15_z: u32 = (((u13 == 0x0u32) as u32) as u8) as u32;
-    let u16: u32 = (u13 & 0x80u32) & 0xff;
-    let r17_n: u32 = (((u16 != 0x0u32) as u32) as u8) as u32;
-    s.c = r10_c as u8;
-    s.z = r15_z as u8;
-    s.n = r17_n as u8;
+    alu_3e(s, u13, r10_c);
     s.pc = pc.wrapping_add(3);
     7
+}
+
+/// RLA absx: its work after its last bus access.
+#[inline]
+fn alu_3f(s: &mut Cpu, u13: u32, r10_c: u32) {
+    let r15_a: u32 = ((((s.a as u32) & u13) & 0xff) as u8) as u32;
+    let r16_z: u32 = (((r15_a == 0x0u32) as u32) as u8) as u32;
+    let u16: u32 = (r15_a & 0x80u32) & 0xff;
+    let r18_n: u32 = (((u16 != 0x0u32) as u32) as u8) as u32;
+    s.c = r10_c as u8;
+    s.a = r15_a as u8;
+    s.z = r16_z as u8;
+    s.n = r18_n as u8;
 }
 
 // RLA absx
@@ -1313,14 +1608,7 @@ fn op_3f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u14: u32 = (u15 | u11) & 0xff;
     let u13: u32 = (u14 & 0xffu32) & 0xff;
     bus.store(u2 as u16, u13 as u8);
-    let r15_a: u32 = ((((s.a as u32) & u13) & 0xff) as u8) as u32;
-    let r16_z: u32 = (((r15_a == 0x0u32) as u32) as u8) as u32;
-    let u16: u32 = (r15_a & 0x80u32) & 0xff;
-    let r18_n: u32 = (((u16 != 0x0u32) as u32) as u8) as u32;
-    s.c = r10_c as u8;
-    s.a = r15_a as u8;
-    s.z = r16_z as u8;
-    s.n = r18_n as u8;
+    alu_3f(s, u13, r10_c);
     s.pc = pc.wrapping_add(3);
     7
 }
@@ -1333,6 +1621,18 @@ fn op_40<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     (s.sp, s.pc, p) = s.rti(bus);
     s.set_p(p);
     6
+}
+
+/// EOR indx: its work after its last bus access.
+#[inline]
+fn alu_41(s: &mut Cpu, u16: u32) {
+    let r11_a: u32 = ((((s.a as u32) ^ u16) & 0xff) as u8) as u32;
+    let r12_z: u32 = (((r11_a == 0x0u32) as u32) as u8) as u32;
+    let u17: u32 = (r11_a & 0x80u32) & 0xff;
+    let r14_n: u32 = (((u17 != 0x0u32) as u32) as u8) as u32;
+    s.a = r11_a as u8;
+    s.z = r12_z as u8;
+    s.n = r14_n as u8;
 }
 
 // EOR indx
@@ -1351,13 +1651,7 @@ fn op_41<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u14: u32 = u2;
     let u8: u32 = (u10 | u14) & 0xffff;
     let u16: u32 = bus.load(u8 as u16) as u32;
-    let r11_a: u32 = ((((s.a as u32) ^ u16) & 0xff) as u8) as u32;
-    let r12_z: u32 = (((r11_a == 0x0u32) as u32) as u8) as u32;
-    let u17: u32 = (r11_a & 0x80u32) & 0xff;
-    let r14_n: u32 = (((u17 != 0x0u32) as u32) as u8) as u32;
-    s.a = r11_a as u8;
-    s.z = r12_z as u8;
-    s.n = r14_n as u8;
+    alu_41(s, u16);
     s.pc = pc.wrapping_add(2);
     6
 }
@@ -1368,6 +1662,19 @@ fn op_42<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.jam(pc);
     2
+}
+
+/// SRE indx: its work after its last bus access.
+#[inline]
+fn alu_43(s: &mut Cpu, u18: u32, r13_c: u32) {
+    let r16_a: u32 = ((((s.a as u32) ^ u18) & 0xff) as u8) as u32;
+    let r17_z: u32 = (((r16_a == 0x0u32) as u32) as u8) as u32;
+    let u19: u32 = (r16_a & 0x80u32) & 0xff;
+    let r19_n: u32 = (((u19 != 0x0u32) as u32) as u8) as u32;
+    s.c = r13_c as u8;
+    s.a = r16_a as u8;
+    s.z = r17_z as u8;
+    s.n = r19_n as u8;
 }
 
 // SRE indx
@@ -1390,14 +1697,7 @@ fn op_43<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let r13_c: u32 = ((u17) as u8) as u32;
     let u18: u32 = u16 >> 0x1u32;
     bus.store(u8 as u16, u18 as u8);
-    let r16_a: u32 = ((((s.a as u32) ^ u18) & 0xff) as u8) as u32;
-    let r17_z: u32 = (((r16_a == 0x0u32) as u32) as u8) as u32;
-    let u19: u32 = (r16_a & 0x80u32) & 0xff;
-    let r19_n: u32 = (((u19 != 0x0u32) as u32) as u8) as u32;
-    s.c = r13_c as u8;
-    s.a = r16_a as u8;
-    s.z = r17_z as u8;
-    s.n = r19_n as u8;
+    alu_43(s, u18, r13_c);
     s.pc = pc.wrapping_add(2);
     8
 }
@@ -1412,12 +1712,9 @@ fn op_44<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     3
 }
 
-// EOR zp
-#[inline(always)]
-fn op_45<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u0: u32 = bus.load(b1 as u16) as u32;
+/// EOR zp: its work after its last bus access.
+#[inline]
+fn alu_45(s: &mut Cpu, u0: u32) {
     let r1_a: u32 = ((((s.a as u32) ^ u0) & 0xff) as u8) as u32;
     let r2_z: u32 = (((r1_a == 0x0u32) as u32) as u8) as u32;
     let u1: u32 = (r1_a & 0x80u32) & 0xff;
@@ -1425,8 +1722,28 @@ fn op_45<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r1_a as u8;
     s.z = r2_z as u8;
     s.n = r4_n as u8;
+}
+
+// EOR zp
+#[inline(always)]
+fn op_45<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u0: u32 = bus.load(b1 as u16) as u32;
+    alu_45(s, u0);
     s.pc = pc.wrapping_add(2);
     3
+}
+
+/// LSR zp: its work after its last bus access.
+#[inline]
+fn alu_46(s: &mut Cpu, u2: u32, r3_c: u32) {
+    let r6_z: u32 = (((u2 == 0x0u32) as u32) as u8) as u32;
+    let u3: u32 = (u2 & 0x80u32) & 0xff;
+    let r8_n: u32 = (((u3 != 0x0u32) as u32) as u8) as u32;
+    s.c = r3_c as u8;
+    s.z = r6_z as u8;
+    s.n = r8_n as u8;
 }
 
 // LSR zp
@@ -1439,14 +1756,22 @@ fn op_46<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let r3_c: u32 = ((u1) as u8) as u32;
     let u2: u32 = u0 >> 0x1u32;
     bus.store(b1 as u16, u2 as u8);
-    let r6_z: u32 = (((u2 == 0x0u32) as u32) as u8) as u32;
-    let u3: u32 = (u2 & 0x80u32) & 0xff;
-    let r8_n: u32 = (((u3 != 0x0u32) as u32) as u8) as u32;
-    s.c = r3_c as u8;
-    s.z = r6_z as u8;
-    s.n = r8_n as u8;
+    alu_46(s, u2, r3_c);
     s.pc = pc.wrapping_add(2);
     5
+}
+
+/// SRE zp: its work after its last bus access.
+#[inline]
+fn alu_47(s: &mut Cpu, u2: u32, r3_c: u32) {
+    let r6_a: u32 = ((((s.a as u32) ^ u2) & 0xff) as u8) as u32;
+    let r7_z: u32 = (((r6_a == 0x0u32) as u32) as u8) as u32;
+    let u3: u32 = (r6_a & 0x80u32) & 0xff;
+    let r9_n: u32 = (((u3 != 0x0u32) as u32) as u8) as u32;
+    s.c = r3_c as u8;
+    s.a = r6_a as u8;
+    s.z = r7_z as u8;
+    s.n = r9_n as u8;
 }
 
 // SRE zp
@@ -1459,16 +1784,16 @@ fn op_47<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let r3_c: u32 = ((u1) as u8) as u32;
     let u2: u32 = u0 >> 0x1u32;
     bus.store(b1 as u16, u2 as u8);
-    let r6_a: u32 = ((((s.a as u32) ^ u2) & 0xff) as u8) as u32;
-    let r7_z: u32 = (((r6_a == 0x0u32) as u32) as u8) as u32;
-    let u3: u32 = (r6_a & 0x80u32) & 0xff;
-    let r9_n: u32 = (((u3 != 0x0u32) as u32) as u8) as u32;
-    s.c = r3_c as u8;
-    s.a = r6_a as u8;
-    s.z = r7_z as u8;
-    s.n = r9_n as u8;
+    alu_47(s, u2, r3_c);
     s.pc = pc.wrapping_add(2);
     5
+}
+
+/// PHA impl: its work after its last bus access.
+#[inline]
+fn alu_48(s: &mut Cpu) {
+    let r3_sp: u32 = (((s.sp as u32).wrapping_sub(0x1u32) & 0xff) as u8) as u32;
+    s.sp = r3_sp as u8;
 }
 
 // PHA impl
@@ -1478,17 +1803,14 @@ fn op_48<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u2: u32 = (s.sp as u32);
     let u0: u32 = (u2 | 0x100u32) & 0xffff;
     bus.stack_write(u0 as u16, (s.a as u32) as u8);
-    let r3_sp: u32 = (((s.sp as u32).wrapping_sub(0x1u32) & 0xff) as u8) as u32;
-    s.sp = r3_sp as u8;
+    alu_48(s);
     s.pc = pc.wrapping_add(1);
     3
 }
 
-// EOR imm
-#[inline(always)]
-fn op_49<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+/// EOR imm: its work after its last bus access.
+#[inline]
+fn alu_49(s: &mut Cpu, b1: u32) {
     let r0_a: u32 = ((((s.a as u32) ^ b1) & 0xff) as u8) as u32;
     let r1_z: u32 = (((r0_a == 0x0u32) as u32) as u8) as u32;
     let u0: u32 = (r0_a & 0x80u32) & 0xff;
@@ -1496,14 +1818,21 @@ fn op_49<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r0_a as u8;
     s.z = r1_z as u8;
     s.n = r3_n as u8;
+}
+
+// EOR imm
+#[inline(always)]
+fn op_49<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    alu_49(s, b1);
     s.pc = pc.wrapping_add(2);
     2
 }
 
-// LSR acc
-#[inline(always)]
-fn op_4a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
+/// LSR acc: its work after its last bus access.
+#[inline]
+fn alu_4a(s: &mut Cpu) {
     let u0: u32 = ((s.a as u32) & 0x1u32) & 0xff;
     let r1_c: u32 = ((u0) as u8) as u32;
     let u1: u32 = (s.a as u32) >> 0x1u32;
@@ -1515,15 +1844,20 @@ fn op_4a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r3_a as u8;
     s.z = r4_z as u8;
     s.n = r6_n as u8;
+}
+
+// LSR acc
+#[inline(always)]
+fn op_4a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    alu_4a(s);
     s.pc = pc.wrapping_add(1);
     2
 }
 
-// ALR imm
-#[inline(always)]
-fn op_4b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+/// ALR imm: its work after its last bus access.
+#[inline]
+fn alu_4b(s: &mut Cpu, b1: u32) {
     let r0_a: u32 = ((((s.a as u32) & b1) & 0xff) as u8) as u32;
     let u0: u32 = (r0_a & 0x1u32) & 0xff;
     let r2_c: u32 = ((u0) as u8) as u32;
@@ -1535,6 +1869,14 @@ fn op_4b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.c = r2_c as u8;
     s.z = r4_z as u8;
     s.n = r6_n as u8;
+}
+
+// ALR imm
+#[inline(always)]
+fn op_4b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    alu_4b(s, b1);
     s.pc = pc.wrapping_add(2);
     2
 }
@@ -1550,6 +1892,18 @@ fn op_4c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     3
 }
 
+/// EOR abs: its work after its last bus access.
+#[inline]
+fn alu_4d(s: &mut Cpu, u0: u32) {
+    let r1_a: u32 = ((((s.a as u32) ^ u0) & 0xff) as u8) as u32;
+    let r2_z: u32 = (((r1_a == 0x0u32) as u32) as u8) as u32;
+    let u1: u32 = (r1_a & 0x80u32) & 0xff;
+    let r4_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
+    s.a = r1_a as u8;
+    s.z = r2_z as u8;
+    s.n = r4_n as u8;
+}
+
 // EOR abs
 #[inline(always)]
 fn op_4d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
@@ -1558,15 +1912,20 @@ fn op_4d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
     let w = b1 | (b2 << 8);
     let u0: u32 = bus.load(w as u16) as u32;
-    let r1_a: u32 = ((((s.a as u32) ^ u0) & 0xff) as u8) as u32;
-    let r2_z: u32 = (((r1_a == 0x0u32) as u32) as u8) as u32;
-    let u1: u32 = (r1_a & 0x80u32) & 0xff;
-    let r4_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
-    s.a = r1_a as u8;
-    s.z = r2_z as u8;
-    s.n = r4_n as u8;
+    alu_4d(s, u0);
     s.pc = pc.wrapping_add(3);
     4
+}
+
+/// LSR abs: its work after its last bus access.
+#[inline]
+fn alu_4e(s: &mut Cpu, u2: u32, r3_c: u32) {
+    let r6_z: u32 = (((u2 == 0x0u32) as u32) as u8) as u32;
+    let u3: u32 = (u2 & 0x80u32) & 0xff;
+    let r8_n: u32 = (((u3 != 0x0u32) as u32) as u8) as u32;
+    s.c = r3_c as u8;
+    s.z = r6_z as u8;
+    s.n = r8_n as u8;
 }
 
 // LSR abs
@@ -1581,14 +1940,22 @@ fn op_4e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let r3_c: u32 = ((u1) as u8) as u32;
     let u2: u32 = u0 >> 0x1u32;
     bus.store(w as u16, u2 as u8);
-    let r6_z: u32 = (((u2 == 0x0u32) as u32) as u8) as u32;
-    let u3: u32 = (u2 & 0x80u32) & 0xff;
-    let r8_n: u32 = (((u3 != 0x0u32) as u32) as u8) as u32;
-    s.c = r3_c as u8;
-    s.z = r6_z as u8;
-    s.n = r8_n as u8;
+    alu_4e(s, u2, r3_c);
     s.pc = pc.wrapping_add(3);
     6
+}
+
+/// SRE abs: its work after its last bus access.
+#[inline]
+fn alu_4f(s: &mut Cpu, u2: u32, r3_c: u32) {
+    let r6_a: u32 = ((((s.a as u32) ^ u2) & 0xff) as u8) as u32;
+    let r7_z: u32 = (((r6_a == 0x0u32) as u32) as u8) as u32;
+    let u3: u32 = (r6_a & 0x80u32) & 0xff;
+    let r9_n: u32 = (((u3 != 0x0u32) as u32) as u8) as u32;
+    s.c = r3_c as u8;
+    s.a = r6_a as u8;
+    s.z = r7_z as u8;
+    s.n = r9_n as u8;
 }
 
 // SRE abs
@@ -1603,14 +1970,7 @@ fn op_4f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let r3_c: u32 = ((u1) as u8) as u32;
     let u2: u32 = u0 >> 0x1u32;
     bus.store(w as u16, u2 as u8);
-    let r6_a: u32 = ((((s.a as u32) ^ u2) & 0xff) as u8) as u32;
-    let r7_z: u32 = (((r6_a == 0x0u32) as u32) as u8) as u32;
-    let u3: u32 = (r6_a & 0x80u32) & 0xff;
-    let r9_n: u32 = (((u3 != 0x0u32) as u32) as u8) as u32;
-    s.c = r3_c as u8;
-    s.a = r6_a as u8;
-    s.z = r7_z as u8;
-    s.n = r9_n as u8;
+    alu_4f(s, u2, r3_c);
     s.pc = pc.wrapping_add(3);
     6
 }
@@ -1621,6 +1981,18 @@ fn op_50<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
     2 + s.branch(s.v == 0, pc, b1)
+}
+
+/// EOR indy: its work after its last bus access.
+#[inline]
+fn alu_51(s: &mut Cpu, u19: u32) {
+    let r13_a: u32 = ((((s.a as u32) ^ u19) & 0xff) as u8) as u32;
+    let r14_z: u32 = (((r13_a == 0x0u32) as u32) as u8) as u32;
+    let u20: u32 = (r13_a & 0x80u32) & 0xff;
+    let r16_n: u32 = (((u20 != 0x0u32) as u32) as u8) as u32;
+    s.a = r13_a as u8;
+    s.z = r14_z as u8;
+    s.n = r16_n as u8;
 }
 
 // EOR indy
@@ -1640,13 +2012,7 @@ fn op_51<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u16: u32 = (u14 | u2) & 0xffff;
     let u18: u32 = (u16 != u10) as u32;
     let u19: u32 = bus.load(u10 as u16) as u32;
-    let r13_a: u32 = ((((s.a as u32) ^ u19) & 0xff) as u8) as u32;
-    let r14_z: u32 = (((r13_a == 0x0u32) as u32) as u8) as u32;
-    let u20: u32 = (r13_a & 0x80u32) & 0xff;
-    let r16_n: u32 = (((u20 != 0x0u32) as u32) as u8) as u32;
-    s.a = r13_a as u8;
-    s.z = r14_z as u8;
-    s.n = r16_n as u8;
+    alu_51(s, u19);
     s.pc = pc.wrapping_add(2);
     5 + cross(u6, s.y)
 }
@@ -1657,6 +2023,19 @@ fn op_52<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.jam(pc);
     2
+}
+
+/// SRE indy: its work after its last bus access.
+#[inline]
+fn alu_53(s: &mut Cpu, u20: u32, r14_c: u32) {
+    let r17_a: u32 = ((((s.a as u32) ^ u20) & 0xff) as u8) as u32;
+    let r18_z: u32 = (((r17_a == 0x0u32) as u32) as u8) as u32;
+    let u21: u32 = (r17_a & 0x80u32) & 0xff;
+    let r20_n: u32 = (((u21 != 0x0u32) as u32) as u8) as u32;
+    s.c = r14_c as u8;
+    s.a = r17_a as u8;
+    s.z = r18_z as u8;
+    s.n = r20_n as u8;
 }
 
 // SRE indy
@@ -1679,14 +2058,7 @@ fn op_53<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let r14_c: u32 = ((u19) as u8) as u32;
     let u20: u32 = u18 >> 0x1u32;
     bus.store(u10 as u16, u20 as u8);
-    let r17_a: u32 = ((((s.a as u32) ^ u20) & 0xff) as u8) as u32;
-    let r18_z: u32 = (((r17_a == 0x0u32) as u32) as u8) as u32;
-    let u21: u32 = (r17_a & 0x80u32) & 0xff;
-    let r20_n: u32 = (((u21 != 0x0u32) as u32) as u8) as u32;
-    s.c = r14_c as u8;
-    s.a = r17_a as u8;
-    s.z = r18_z as u8;
-    s.n = r20_n as u8;
+    alu_53(s, u20, r14_c);
     s.pc = pc.wrapping_add(2);
     8
 }
@@ -1703,6 +2075,18 @@ fn op_54<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     4
 }
 
+/// EOR zpx: its work after its last bus access.
+#[inline]
+fn alu_55(s: &mut Cpu, u3: u32) {
+    let r3_a: u32 = ((((s.a as u32) ^ u3) & 0xff) as u8) as u32;
+    let r4_z: u32 = (((r3_a == 0x0u32) as u32) as u8) as u32;
+    let u4: u32 = (r3_a & 0x80u32) & 0xff;
+    let r6_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
+    s.a = r3_a as u8;
+    s.z = r4_z as u8;
+    s.n = r6_n as u8;
+}
+
 // EOR zpx
 #[inline(always)]
 fn op_55<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
@@ -1711,15 +2095,20 @@ fn op_55<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u2: u32 = (b1 + (s.x as u32)) & 0xff;
     let u0: u32 = u2;
     let u3: u32 = bus.load(u0 as u16) as u32;
-    let r3_a: u32 = ((((s.a as u32) ^ u3) & 0xff) as u8) as u32;
-    let r4_z: u32 = (((r3_a == 0x0u32) as u32) as u8) as u32;
-    let u4: u32 = (r3_a & 0x80u32) & 0xff;
-    let r6_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
-    s.a = r3_a as u8;
-    s.z = r4_z as u8;
-    s.n = r6_n as u8;
+    alu_55(s, u3);
     s.pc = pc.wrapping_add(2);
     4
+}
+
+/// LSR zpx: its work after its last bus access.
+#[inline]
+fn alu_56(s: &mut Cpu, u5: u32, r5_c: u32) {
+    let r8_z: u32 = (((u5 == 0x0u32) as u32) as u8) as u32;
+    let u6: u32 = (u5 & 0x80u32) & 0xff;
+    let r10_n: u32 = (((u6 != 0x0u32) as u32) as u8) as u32;
+    s.c = r5_c as u8;
+    s.z = r8_z as u8;
+    s.n = r10_n as u8;
 }
 
 // LSR zpx
@@ -1734,14 +2123,22 @@ fn op_56<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let r5_c: u32 = ((u4) as u8) as u32;
     let u5: u32 = u3 >> 0x1u32;
     bus.store(u0 as u16, u5 as u8);
-    let r8_z: u32 = (((u5 == 0x0u32) as u32) as u8) as u32;
-    let u6: u32 = (u5 & 0x80u32) & 0xff;
-    let r10_n: u32 = (((u6 != 0x0u32) as u32) as u8) as u32;
-    s.c = r5_c as u8;
-    s.z = r8_z as u8;
-    s.n = r10_n as u8;
+    alu_56(s, u5, r5_c);
     s.pc = pc.wrapping_add(2);
     6
+}
+
+/// SRE zpx: its work after its last bus access.
+#[inline]
+fn alu_57(s: &mut Cpu, u5: u32, r5_c: u32) {
+    let r8_a: u32 = ((((s.a as u32) ^ u5) & 0xff) as u8) as u32;
+    let r9_z: u32 = (((r8_a == 0x0u32) as u32) as u8) as u32;
+    let u6: u32 = (r8_a & 0x80u32) & 0xff;
+    let r11_n: u32 = (((u6 != 0x0u32) as u32) as u8) as u32;
+    s.c = r5_c as u8;
+    s.a = r8_a as u8;
+    s.z = r9_z as u8;
+    s.n = r11_n as u8;
 }
 
 // SRE zpx
@@ -1756,26 +2153,37 @@ fn op_57<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let r5_c: u32 = ((u4) as u8) as u32;
     let u5: u32 = u3 >> 0x1u32;
     bus.store(u0 as u16, u5 as u8);
-    let r8_a: u32 = ((((s.a as u32) ^ u5) & 0xff) as u8) as u32;
-    let r9_z: u32 = (((r8_a == 0x0u32) as u32) as u8) as u32;
-    let u6: u32 = (r8_a & 0x80u32) & 0xff;
-    let r11_n: u32 = (((u6 != 0x0u32) as u32) as u8) as u32;
-    s.c = r5_c as u8;
-    s.a = r8_a as u8;
-    s.z = r9_z as u8;
-    s.n = r11_n as u8;
+    alu_57(s, u5, r5_c);
     s.pc = pc.wrapping_add(2);
     6
+}
+
+/// CLI impl: its work after its last bus access.
+#[inline]
+fn alu_58(s: &mut Cpu) {
+    let r0_i: u32 = ((0x0u32) as u8) as u32;
+    s.i = r0_i as u8;
 }
 
 // CLI impl
 #[inline(always)]
 fn op_58<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
-    let r0_i: u32 = ((0x0u32) as u8) as u32;
-    s.i = r0_i as u8;
+    alu_58(s);
     s.pc = pc.wrapping_add(1);
     2
+}
+
+/// EOR absy: its work after its last bus access.
+#[inline]
+fn alu_59(s: &mut Cpu, u11: u32) {
+    let r8_a: u32 = ((((s.a as u32) ^ u11) & 0xff) as u8) as u32;
+    let r9_z: u32 = (((r8_a == 0x0u32) as u32) as u8) as u32;
+    let u12: u32 = (r8_a & 0x80u32) & 0xff;
+    let r11_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
+    s.a = r8_a as u8;
+    s.z = r9_z as u8;
+    s.n = r11_n as u8;
 }
 
 // EOR absy
@@ -1792,13 +2200,7 @@ fn op_59<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u8: u32 = (u6 | u0) & 0xffff;
     let u10: u32 = (u8 != u2) as u32;
     let u11: u32 = bus.load(u2 as u16) as u32;
-    let r8_a: u32 = ((((s.a as u32) ^ u11) & 0xff) as u8) as u32;
-    let r9_z: u32 = (((r8_a == 0x0u32) as u32) as u8) as u32;
-    let u12: u32 = (r8_a & 0x80u32) & 0xff;
-    let r11_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
-    s.a = r8_a as u8;
-    s.z = r9_z as u8;
-    s.n = r11_n as u8;
+    alu_59(s, u11);
     s.pc = pc.wrapping_add(3);
     4 + cross(w, s.y)
 }
@@ -1809,6 +2211,19 @@ fn op_5a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.pc = pc.wrapping_add(1);
     2
+}
+
+/// SRE absy: its work after its last bus access.
+#[inline]
+fn alu_5b(s: &mut Cpu, u12: u32, r9_c: u32) {
+    let r12_a: u32 = ((((s.a as u32) ^ u12) & 0xff) as u8) as u32;
+    let r13_z: u32 = (((r12_a == 0x0u32) as u32) as u8) as u32;
+    let u13: u32 = (r12_a & 0x80u32) & 0xff;
+    let r15_n: u32 = (((u13 != 0x0u32) as u32) as u8) as u32;
+    s.c = r9_c as u8;
+    s.a = r12_a as u8;
+    s.z = r13_z as u8;
+    s.n = r15_n as u8;
 }
 
 // SRE absy
@@ -1828,14 +2243,7 @@ fn op_5b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let r9_c: u32 = ((u11) as u8) as u32;
     let u12: u32 = u10 >> 0x1u32;
     bus.store(u2 as u16, u12 as u8);
-    let r12_a: u32 = ((((s.a as u32) ^ u12) & 0xff) as u8) as u32;
-    let r13_z: u32 = (((r12_a == 0x0u32) as u32) as u8) as u32;
-    let u13: u32 = (r12_a & 0x80u32) & 0xff;
-    let r15_n: u32 = (((u13 != 0x0u32) as u32) as u8) as u32;
-    s.c = r9_c as u8;
-    s.a = r12_a as u8;
-    s.z = r13_z as u8;
-    s.n = r15_n as u8;
+    alu_5b(s, u12, r9_c);
     s.pc = pc.wrapping_add(3);
     7
 }
@@ -1858,6 +2266,18 @@ fn op_5c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     4 + cross(w, s.x)
 }
 
+/// EOR absx: its work after its last bus access.
+#[inline]
+fn alu_5d(s: &mut Cpu, u11: u32) {
+    let r8_a: u32 = ((((s.a as u32) ^ u11) & 0xff) as u8) as u32;
+    let r9_z: u32 = (((r8_a == 0x0u32) as u32) as u8) as u32;
+    let u12: u32 = (r8_a & 0x80u32) & 0xff;
+    let r11_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
+    s.a = r8_a as u8;
+    s.z = r9_z as u8;
+    s.n = r11_n as u8;
+}
+
 // EOR absx
 #[inline(always)]
 fn op_5d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
@@ -1872,15 +2292,20 @@ fn op_5d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u8: u32 = (u6 | u0) & 0xffff;
     let u10: u32 = (u8 != u2) as u32;
     let u11: u32 = bus.load(u2 as u16) as u32;
-    let r8_a: u32 = ((((s.a as u32) ^ u11) & 0xff) as u8) as u32;
-    let r9_z: u32 = (((r8_a == 0x0u32) as u32) as u8) as u32;
-    let u12: u32 = (r8_a & 0x80u32) & 0xff;
-    let r11_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
-    s.a = r8_a as u8;
-    s.z = r9_z as u8;
-    s.n = r11_n as u8;
+    alu_5d(s, u11);
     s.pc = pc.wrapping_add(3);
     4 + cross(w, s.x)
+}
+
+/// LSR absx: its work after its last bus access.
+#[inline]
+fn alu_5e(s: &mut Cpu, u12: u32, r9_c: u32) {
+    let r12_z: u32 = (((u12 == 0x0u32) as u32) as u8) as u32;
+    let u13: u32 = (u12 & 0x80u32) & 0xff;
+    let r14_n: u32 = (((u13 != 0x0u32) as u32) as u8) as u32;
+    s.c = r9_c as u8;
+    s.z = r12_z as u8;
+    s.n = r14_n as u8;
 }
 
 // LSR absx
@@ -1900,14 +2325,22 @@ fn op_5e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let r9_c: u32 = ((u11) as u8) as u32;
     let u12: u32 = u10 >> 0x1u32;
     bus.store(u2 as u16, u12 as u8);
-    let r12_z: u32 = (((u12 == 0x0u32) as u32) as u8) as u32;
-    let u13: u32 = (u12 & 0x80u32) & 0xff;
-    let r14_n: u32 = (((u13 != 0x0u32) as u32) as u8) as u32;
-    s.c = r9_c as u8;
-    s.z = r12_z as u8;
-    s.n = r14_n as u8;
+    alu_5e(s, u12, r9_c);
     s.pc = pc.wrapping_add(3);
     7
+}
+
+/// SRE absx: its work after its last bus access.
+#[inline]
+fn alu_5f(s: &mut Cpu, u12: u32, r9_c: u32) {
+    let r12_a: u32 = ((((s.a as u32) ^ u12) & 0xff) as u8) as u32;
+    let r13_z: u32 = (((r12_a == 0x0u32) as u32) as u8) as u32;
+    let u13: u32 = (r12_a & 0x80u32) & 0xff;
+    let r15_n: u32 = (((u13 != 0x0u32) as u32) as u8) as u32;
+    s.c = r9_c as u8;
+    s.a = r12_a as u8;
+    s.z = r13_z as u8;
+    s.n = r15_n as u8;
 }
 
 // SRE absx
@@ -1927,14 +2360,7 @@ fn op_5f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let r9_c: u32 = ((u11) as u8) as u32;
     let u12: u32 = u10 >> 0x1u32;
     bus.store(u2 as u16, u12 as u8);
-    let r12_a: u32 = ((((s.a as u32) ^ u12) & 0xff) as u8) as u32;
-    let r13_z: u32 = (((r12_a == 0x0u32) as u32) as u8) as u32;
-    let u13: u32 = (r12_a & 0x80u32) & 0xff;
-    let r15_n: u32 = (((u13 != 0x0u32) as u32) as u8) as u32;
-    s.c = r9_c as u8;
-    s.a = r12_a as u8;
-    s.z = r13_z as u8;
-    s.n = r15_n as u8;
+    alu_5f(s, u12, r9_c);
     s.pc = pc.wrapping_add(3);
     7
 }
@@ -1947,22 +2373,9 @@ fn op_60<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     6
 }
 
-// ADC indx
-#[inline(always)]
-fn op_61<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u0: u32 = (b1 + (s.x as u32)) & 0xff;
-    let u1: u32 = (u0 + 0x1u32) & 0xff;
-    let u3: u32 = u0;
-    let u2: u32 = bus.load(u3 as u16) as u32;
-    let u6: u32 = u1;
-    let u5: u32 = bus.load(u6 as u16) as u32;
-    let u12: u32 = u5;
-    let u10: u32 = (u12 << 0x8u32) & 0xffff;
-    let u14: u32 = u2;
-    let u8: u32 = (u10 | u14) & 0xffff;
-    let u16: u32 = bus.load(u8 as u16) as u32;
+/// ADC indx: its work after its last bus access.
+#[inline]
+fn alu_61(s: &mut Cpu, u16: u32) {
     let u17: u32 = ((s.a as u32) + u16) & 0xff;
     let u18: u32 = ((s.a as u32) + u16 > 0xff) as u32;
     let u19: u32 = (u17 + (s.c as u32)) & 0xff;
@@ -2017,21 +2430,11 @@ fn op_61<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r56_a as u8;
     s.z = r57_z as u8;
     s.n = r59_n as u8;
-    s.pc = pc.wrapping_add(2);
-    6
 }
 
-// JAM impl
+// ADC indx
 #[inline(always)]
-fn op_62<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    s.jam(pc);
-    2
-}
-
-// RRA indx
-#[inline(always)]
-fn op_63<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+fn op_61<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
     let u0: u32 = (b1 + (s.x as u32)) & 0xff;
@@ -2045,13 +2448,22 @@ fn op_63<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u14: u32 = u2;
     let u8: u32 = (u10 | u14) & 0xffff;
     let u16: u32 = bus.load(u8 as u16) as u32;
-    let u17: u32 = (s.c as u32);
-    let u18: u32 = (u16 & 0x1u32) & 0xff;
-    let r14_c: u32 = ((u18) as u8) as u32;
-    let u20: u32 = u16 >> 0x1u32;
-    let u21: u32 = (u17 << 0x7u32) & 0xff;
-    let u19: u32 = (u20 | u21) & 0xff;
-    bus.store(u8 as u16, u19 as u8);
+    alu_61(s, u16);
+    s.pc = pc.wrapping_add(2);
+    6
+}
+
+// JAM impl
+#[inline(always)]
+fn op_62<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    s.jam(pc);
+    2
+}
+
+/// RRA indx: its work after its last bus access.
+#[inline]
+fn alu_63(s: &mut Cpu, u19: u32, r14_c: u32) {
     let u22: u32 = ((s.a as u32) + u19) & 0xff;
     let u23: u32 = ((s.a as u32) + u19 > 0xff) as u32;
     let u24: u32 = (u22 + r14_c) & 0xff;
@@ -2106,6 +2518,32 @@ fn op_63<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r64_a as u8;
     s.z = r65_z as u8;
     s.n = r67_n as u8;
+}
+
+// RRA indx
+#[inline(always)]
+fn op_63<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u0: u32 = (b1 + (s.x as u32)) & 0xff;
+    let u1: u32 = (u0 + 0x1u32) & 0xff;
+    let u3: u32 = u0;
+    let u2: u32 = bus.load(u3 as u16) as u32;
+    let u6: u32 = u1;
+    let u5: u32 = bus.load(u6 as u16) as u32;
+    let u12: u32 = u5;
+    let u10: u32 = (u12 << 0x8u32) & 0xffff;
+    let u14: u32 = u2;
+    let u8: u32 = (u10 | u14) & 0xffff;
+    let u16: u32 = bus.load(u8 as u16) as u32;
+    let u17: u32 = (s.c as u32);
+    let u18: u32 = (u16 & 0x1u32) & 0xff;
+    let r14_c: u32 = ((u18) as u8) as u32;
+    let u20: u32 = u16 >> 0x1u32;
+    let u21: u32 = (u17 << 0x7u32) & 0xff;
+    let u19: u32 = (u20 | u21) & 0xff;
+    bus.store(u8 as u16, u19 as u8);
+    alu_63(s, u19, r14_c);
     s.pc = pc.wrapping_add(2);
     8
 }
@@ -2120,12 +2558,9 @@ fn op_64<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     3
 }
 
-// ADC zp
-#[inline(always)]
-fn op_65<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u0: u32 = bus.load(b1 as u16) as u32;
+/// ADC zp: its work after its last bus access.
+#[inline]
+fn alu_65(s: &mut Cpu, u0: u32) {
     let u1: u32 = ((s.a as u32) + u0) & 0xff;
     let u2: u32 = ((s.a as u32) + u0 > 0xff) as u32;
     let u3: u32 = (u1 + (s.c as u32)) & 0xff;
@@ -2180,8 +2615,28 @@ fn op_65<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r46_a as u8;
     s.z = r47_z as u8;
     s.n = r49_n as u8;
+}
+
+// ADC zp
+#[inline(always)]
+fn op_65<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u0: u32 = bus.load(b1 as u16) as u32;
+    alu_65(s, u0);
     s.pc = pc.wrapping_add(2);
     3
+}
+
+/// ROR zp: its work after its last bus access.
+#[inline]
+fn alu_66(s: &mut Cpu, u3: u32, r4_c: u32) {
+    let r9_z: u32 = (((u3 == 0x0u32) as u32) as u8) as u32;
+    let u6: u32 = (u3 & 0x80u32) & 0xff;
+    let r11_n: u32 = (((u6 != 0x0u32) as u32) as u8) as u32;
+    s.c = r4_c as u8;
+    s.z = r9_z as u8;
+    s.n = r11_n as u8;
 }
 
 // ROR zp
@@ -2197,29 +2652,14 @@ fn op_66<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u5: u32 = (u1 << 0x7u32) & 0xff;
     let u3: u32 = (u4 | u5) & 0xff;
     bus.store(b1 as u16, u3 as u8);
-    let r9_z: u32 = (((u3 == 0x0u32) as u32) as u8) as u32;
-    let u6: u32 = (u3 & 0x80u32) & 0xff;
-    let r11_n: u32 = (((u6 != 0x0u32) as u32) as u8) as u32;
-    s.c = r4_c as u8;
-    s.z = r9_z as u8;
-    s.n = r11_n as u8;
+    alu_66(s, u3, r4_c);
     s.pc = pc.wrapping_add(2);
     5
 }
 
-// RRA zp
-#[inline(always)]
-fn op_67<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u0: u32 = bus.load(b1 as u16) as u32;
-    let u1: u32 = (s.c as u32);
-    let u2: u32 = (u0 & 0x1u32) & 0xff;
-    let r4_c: u32 = ((u2) as u8) as u32;
-    let u4: u32 = u0 >> 0x1u32;
-    let u5: u32 = (u1 << 0x7u32) & 0xff;
-    let u3: u32 = (u4 | u5) & 0xff;
-    bus.store(b1 as u16, u3 as u8);
+/// RRA zp: its work after its last bus access.
+#[inline]
+fn alu_67(s: &mut Cpu, u3: u32, r4_c: u32) {
     let u6: u32 = ((s.a as u32) + u3) & 0xff;
     let u7: u32 = ((s.a as u32) + u3 > 0xff) as u32;
     let u8: u32 = (u6 + r4_c) & 0xff;
@@ -2274,8 +2714,37 @@ fn op_67<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r54_a as u8;
     s.z = r55_z as u8;
     s.n = r57_n as u8;
+}
+
+// RRA zp
+#[inline(always)]
+fn op_67<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u0: u32 = bus.load(b1 as u16) as u32;
+    let u1: u32 = (s.c as u32);
+    let u2: u32 = (u0 & 0x1u32) & 0xff;
+    let r4_c: u32 = ((u2) as u8) as u32;
+    let u4: u32 = u0 >> 0x1u32;
+    let u5: u32 = (u1 << 0x7u32) & 0xff;
+    let u3: u32 = (u4 | u5) & 0xff;
+    bus.store(b1 as u16, u3 as u8);
+    alu_67(s, u3, r4_c);
     s.pc = pc.wrapping_add(2);
     5
+}
+
+/// PLA impl: its work after its last bus access.
+#[inline]
+fn alu_68(s: &mut Cpu, u4: u32, r0_sp: u32) {
+    let r4_a: u32 = ((u4) as u8) as u32;
+    let r5_z: u32 = (((r4_a == 0x0u32) as u32) as u8) as u32;
+    let u5: u32 = (r4_a & 0x80u32) & 0xff;
+    let r7_n: u32 = (((u5 != 0x0u32) as u32) as u8) as u32;
+    s.sp = r0_sp as u8;
+    s.a = r4_a as u8;
+    s.z = r5_z as u8;
+    s.n = r7_n as u8;
 }
 
 // PLA impl
@@ -2286,23 +2755,14 @@ fn op_68<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u2: u32 = r0_sp;
     let u0: u32 = (u2 | 0x100u32) & 0xffff;
     let u4: u32 = bus.stack_read(u0 as u16) as u32;
-    let r4_a: u32 = ((u4) as u8) as u32;
-    let r5_z: u32 = (((r4_a == 0x0u32) as u32) as u8) as u32;
-    let u5: u32 = (r4_a & 0x80u32) & 0xff;
-    let r7_n: u32 = (((u5 != 0x0u32) as u32) as u8) as u32;
-    s.sp = r0_sp as u8;
-    s.a = r4_a as u8;
-    s.z = r5_z as u8;
-    s.n = r7_n as u8;
+    alu_68(s, u4, r0_sp);
     s.pc = pc.wrapping_add(1);
     4
 }
 
-// ADC imm
-#[inline(always)]
-fn op_69<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+/// ADC imm: its work after its last bus access.
+#[inline]
+fn alu_69(s: &mut Cpu, b1: u32) {
     let u0: u32 = ((s.a as u32) + b1) & 0xff;
     let u1: u32 = ((s.a as u32) + b1 > 0xff) as u32;
     let u2: u32 = (u0 + (s.c as u32)) & 0xff;
@@ -2357,14 +2817,21 @@ fn op_69<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r45_a as u8;
     s.z = r46_z as u8;
     s.n = r48_n as u8;
+}
+
+// ADC imm
+#[inline(always)]
+fn op_69<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    alu_69(s, b1);
     s.pc = pc.wrapping_add(2);
     2
 }
 
-// ROR acc
-#[inline(always)]
-fn op_6a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
+/// ROR acc: its work after its last bus access.
+#[inline]
+fn alu_6a(s: &mut Cpu) {
     let u0: u32 = (s.c as u32);
     let u1: u32 = ((s.a as u32) & 0x1u32) & 0xff;
     let r2_c: u32 = ((u1) as u8) as u32;
@@ -2379,15 +2846,20 @@ fn op_6a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r6_a as u8;
     s.z = r7_z as u8;
     s.n = r9_n as u8;
+}
+
+// ROR acc
+#[inline(always)]
+fn op_6a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    alu_6a(s);
     s.pc = pc.wrapping_add(1);
     2
 }
 
-// ARR imm
-#[inline(always)]
-fn op_6b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+/// ARR imm: its work after its last bus access.
+#[inline]
+fn alu_6b(s: &mut Cpu, b1: u32) {
     let r0_a: u32 = ((((s.a as u32) & b1) & 0xff) as u8) as u32;
     let u1: u32 = r0_a >> 0x1u32;
     let u2: u32 = ((s.c as u32) << 0x7u32) & 0xff;
@@ -2429,6 +2901,14 @@ fn op_6b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.n = r6_n as u8;
     s.v = r11_v as u8;
     s.c = r31_c as u8;
+}
+
+// ARR imm
+#[inline(always)]
+fn op_6b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    alu_6b(s, b1);
     s.pc = pc.wrapping_add(2);
     2
 }
@@ -2444,14 +2924,9 @@ fn op_6c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     5
 }
 
-// ADC abs
-#[inline(always)]
-fn op_6d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
-    let w = b1 | (b2 << 8);
-    let u0: u32 = bus.load(w as u16) as u32;
+/// ADC abs: its work after its last bus access.
+#[inline]
+fn alu_6d(s: &mut Cpu, u0: u32) {
     let u1: u32 = ((s.a as u32) + u0) & 0xff;
     let u2: u32 = ((s.a as u32) + u0 > 0xff) as u32;
     let u3: u32 = (u1 + (s.c as u32)) & 0xff;
@@ -2506,8 +2981,30 @@ fn op_6d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r46_a as u8;
     s.z = r47_z as u8;
     s.n = r49_n as u8;
+}
+
+// ADC abs
+#[inline(always)]
+fn op_6d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
+    let w = b1 | (b2 << 8);
+    let u0: u32 = bus.load(w as u16) as u32;
+    alu_6d(s, u0);
     s.pc = pc.wrapping_add(3);
     4
+}
+
+/// ROR abs: its work after its last bus access.
+#[inline]
+fn alu_6e(s: &mut Cpu, u3: u32, r4_c: u32) {
+    let r9_z: u32 = (((u3 == 0x0u32) as u32) as u8) as u32;
+    let u6: u32 = (u3 & 0x80u32) & 0xff;
+    let r11_n: u32 = (((u6 != 0x0u32) as u32) as u8) as u32;
+    s.c = r4_c as u8;
+    s.z = r9_z as u8;
+    s.n = r11_n as u8;
 }
 
 // ROR abs
@@ -2525,31 +3022,14 @@ fn op_6e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u5: u32 = (u1 << 0x7u32) & 0xff;
     let u3: u32 = (u4 | u5) & 0xff;
     bus.store(w as u16, u3 as u8);
-    let r9_z: u32 = (((u3 == 0x0u32) as u32) as u8) as u32;
-    let u6: u32 = (u3 & 0x80u32) & 0xff;
-    let r11_n: u32 = (((u6 != 0x0u32) as u32) as u8) as u32;
-    s.c = r4_c as u8;
-    s.z = r9_z as u8;
-    s.n = r11_n as u8;
+    alu_6e(s, u3, r4_c);
     s.pc = pc.wrapping_add(3);
     6
 }
 
-// RRA abs
-#[inline(always)]
-fn op_6f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
-    let w = b1 | (b2 << 8);
-    let u0: u32 = bus.load(w as u16) as u32;
-    let u1: u32 = (s.c as u32);
-    let u2: u32 = (u0 & 0x1u32) & 0xff;
-    let r4_c: u32 = ((u2) as u8) as u32;
-    let u4: u32 = u0 >> 0x1u32;
-    let u5: u32 = (u1 << 0x7u32) & 0xff;
-    let u3: u32 = (u4 | u5) & 0xff;
-    bus.store(w as u16, u3 as u8);
+/// RRA abs: its work after its last bus access.
+#[inline]
+fn alu_6f(s: &mut Cpu, u3: u32, r4_c: u32) {
     let u6: u32 = ((s.a as u32) + u3) & 0xff;
     let u7: u32 = ((s.a as u32) + u3 > 0xff) as u32;
     let u8: u32 = (u6 + r4_c) & 0xff;
@@ -2604,6 +3084,24 @@ fn op_6f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r54_a as u8;
     s.z = r55_z as u8;
     s.n = r57_n as u8;
+}
+
+// RRA abs
+#[inline(always)]
+fn op_6f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
+    let w = b1 | (b2 << 8);
+    let u0: u32 = bus.load(w as u16) as u32;
+    let u1: u32 = (s.c as u32);
+    let u2: u32 = (u0 & 0x1u32) & 0xff;
+    let r4_c: u32 = ((u2) as u8) as u32;
+    let u4: u32 = u0 >> 0x1u32;
+    let u5: u32 = (u1 << 0x7u32) & 0xff;
+    let u3: u32 = (u4 | u5) & 0xff;
+    bus.store(w as u16, u3 as u8);
+    alu_6f(s, u3, r4_c);
     s.pc = pc.wrapping_add(3);
     6
 }
@@ -2616,23 +3114,9 @@ fn op_70<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     2 + s.branch(s.v == 1, pc, b1)
 }
 
-// ADC indy
-#[inline(always)]
-fn op_71<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u0: u32 = bus.load(b1 as u16) as u32;
-    let u1: u32 = bus.load(((b1 + 1) & 0xff) as u16) as u32;
-    let u4: u32 = u1;
-    let u2: u32 = (u4 << 0x8u32) & 0xffff;
-    let u8: u32 = u0;
-    let u6: u32 = (u2 | u8) & 0xffff;
-    let u12: u32 = (s.y as u32);
-    let u10: u32 = (u6 + u12) & 0xffff;
-    let u14: u32 = (u10 & 0xffu32) & 0xffff;
-    let u16: u32 = (u14 | u2) & 0xffff;
-    let u18: u32 = (u16 != u10) as u32;
-    let u19: u32 = bus.load(u10 as u16) as u32;
+/// ADC indy: its work after its last bus access.
+#[inline]
+fn alu_71(s: &mut Cpu, u19: u32) {
     let u20: u32 = ((s.a as u32) + u19) & 0xff;
     let u21: u32 = ((s.a as u32) + u19 > 0xff) as u32;
     let u22: u32 = (u20 + (s.c as u32)) & 0xff;
@@ -2687,21 +3171,11 @@ fn op_71<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r58_a as u8;
     s.z = r59_z as u8;
     s.n = r61_n as u8;
-    s.pc = pc.wrapping_add(2);
-    5 + cross(u6, s.y)
 }
 
-// JAM impl
+// ADC indy
 #[inline(always)]
-fn op_72<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    s.jam(pc);
-    2
-}
-
-// RRA indy
-#[inline(always)]
-fn op_73<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+fn op_71<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
     let u0: u32 = bus.load(b1 as u16) as u32;
@@ -2714,14 +3188,24 @@ fn op_73<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u10: u32 = (u6 + u12) & 0xffff;
     let u14: u32 = (u10 & 0xffu32) & 0xffff;
     let u16: u32 = (u14 | u2) & 0xffff;
-    let u18: u32 = bus.load(u10 as u16) as u32;
-    let u19: u32 = (s.c as u32);
-    let u20: u32 = (u18 & 0x1u32) & 0xff;
-    let r15_c: u32 = ((u20) as u8) as u32;
-    let u22: u32 = u18 >> 0x1u32;
-    let u23: u32 = (u19 << 0x7u32) & 0xff;
-    let u21: u32 = (u22 | u23) & 0xff;
-    bus.store(u10 as u16, u21 as u8);
+    let u18: u32 = (u16 != u10) as u32;
+    let u19: u32 = bus.load(u10 as u16) as u32;
+    alu_71(s, u19);
+    s.pc = pc.wrapping_add(2);
+    5 + cross(u6, s.y)
+}
+
+// JAM impl
+#[inline(always)]
+fn op_72<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    s.jam(pc);
+    2
+}
+
+/// RRA indy: its work after its last bus access.
+#[inline]
+fn alu_73(s: &mut Cpu, u21: u32, r15_c: u32) {
     let u24: u32 = ((s.a as u32) + u21) & 0xff;
     let u25: u32 = ((s.a as u32) + u21 > 0xff) as u32;
     let u26: u32 = (u24 + r15_c) & 0xff;
@@ -2776,6 +3260,32 @@ fn op_73<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r65_a as u8;
     s.z = r66_z as u8;
     s.n = r68_n as u8;
+}
+
+// RRA indy
+#[inline(always)]
+fn op_73<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u0: u32 = bus.load(b1 as u16) as u32;
+    let u1: u32 = bus.load(((b1 + 1) & 0xff) as u16) as u32;
+    let u4: u32 = u1;
+    let u2: u32 = (u4 << 0x8u32) & 0xffff;
+    let u8: u32 = u0;
+    let u6: u32 = (u2 | u8) & 0xffff;
+    let u12: u32 = (s.y as u32);
+    let u10: u32 = (u6 + u12) & 0xffff;
+    let u14: u32 = (u10 & 0xffu32) & 0xffff;
+    let u16: u32 = (u14 | u2) & 0xffff;
+    let u18: u32 = bus.load(u10 as u16) as u32;
+    let u19: u32 = (s.c as u32);
+    let u20: u32 = (u18 & 0x1u32) & 0xff;
+    let r15_c: u32 = ((u20) as u8) as u32;
+    let u22: u32 = u18 >> 0x1u32;
+    let u23: u32 = (u19 << 0x7u32) & 0xff;
+    let u21: u32 = (u22 | u23) & 0xff;
+    bus.store(u10 as u16, u21 as u8);
+    alu_73(s, u21, r15_c);
     s.pc = pc.wrapping_add(2);
     8
 }
@@ -2792,14 +3302,9 @@ fn op_74<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     4
 }
 
-// ADC zpx
-#[inline(always)]
-fn op_75<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u2: u32 = (b1 + (s.x as u32)) & 0xff;
-    let u0: u32 = u2;
-    let u3: u32 = bus.load(u0 as u16) as u32;
+/// ADC zpx: its work after its last bus access.
+#[inline]
+fn alu_75(s: &mut Cpu, u3: u32) {
     let u4: u32 = ((s.a as u32) + u3) & 0xff;
     let u5: u32 = ((s.a as u32) + u3 > 0xff) as u32;
     let u6: u32 = (u4 + (s.c as u32)) & 0xff;
@@ -2854,8 +3359,30 @@ fn op_75<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r48_a as u8;
     s.z = r49_z as u8;
     s.n = r51_n as u8;
+}
+
+// ADC zpx
+#[inline(always)]
+fn op_75<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u2: u32 = (b1 + (s.x as u32)) & 0xff;
+    let u0: u32 = u2;
+    let u3: u32 = bus.load(u0 as u16) as u32;
+    alu_75(s, u3);
     s.pc = pc.wrapping_add(2);
     4
+}
+
+/// ROR zpx: its work after its last bus access.
+#[inline]
+fn alu_76(s: &mut Cpu, u6: u32, r6_c: u32) {
+    let r11_z: u32 = (((u6 == 0x0u32) as u32) as u8) as u32;
+    let u9: u32 = (u6 & 0x80u32) & 0xff;
+    let r13_n: u32 = (((u9 != 0x0u32) as u32) as u8) as u32;
+    s.c = r6_c as u8;
+    s.z = r11_z as u8;
+    s.n = r13_n as u8;
 }
 
 // ROR zpx
@@ -2873,31 +3400,14 @@ fn op_76<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u8: u32 = (u4 << 0x7u32) & 0xff;
     let u6: u32 = (u7 | u8) & 0xff;
     bus.store(u0 as u16, u6 as u8);
-    let r11_z: u32 = (((u6 == 0x0u32) as u32) as u8) as u32;
-    let u9: u32 = (u6 & 0x80u32) & 0xff;
-    let r13_n: u32 = (((u9 != 0x0u32) as u32) as u8) as u32;
-    s.c = r6_c as u8;
-    s.z = r11_z as u8;
-    s.n = r13_n as u8;
+    alu_76(s, u6, r6_c);
     s.pc = pc.wrapping_add(2);
     6
 }
 
-// RRA zpx
-#[inline(always)]
-fn op_77<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u2: u32 = (b1 + (s.x as u32)) & 0xff;
-    let u0: u32 = u2;
-    let u3: u32 = bus.load(u0 as u16) as u32;
-    let u4: u32 = (s.c as u32);
-    let u5: u32 = (u3 & 0x1u32) & 0xff;
-    let r6_c: u32 = ((u5) as u8) as u32;
-    let u7: u32 = u3 >> 0x1u32;
-    let u8: u32 = (u4 << 0x7u32) & 0xff;
-    let u6: u32 = (u7 | u8) & 0xff;
-    bus.store(u0 as u16, u6 as u8);
+/// RRA zpx: its work after its last bus access.
+#[inline]
+fn alu_77(s: &mut Cpu, u6: u32, r6_c: u32) {
     let u9: u32 = ((s.a as u32) + u6) & 0xff;
     let u10: u32 = ((s.a as u32) + u6 > 0xff) as u32;
     let u11: u32 = (u9 + r6_c) & 0xff;
@@ -2952,34 +3462,47 @@ fn op_77<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r56_a as u8;
     s.z = r57_z as u8;
     s.n = r59_n as u8;
+}
+
+// RRA zpx
+#[inline(always)]
+fn op_77<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u2: u32 = (b1 + (s.x as u32)) & 0xff;
+    let u0: u32 = u2;
+    let u3: u32 = bus.load(u0 as u16) as u32;
+    let u4: u32 = (s.c as u32);
+    let u5: u32 = (u3 & 0x1u32) & 0xff;
+    let r6_c: u32 = ((u5) as u8) as u32;
+    let u7: u32 = u3 >> 0x1u32;
+    let u8: u32 = (u4 << 0x7u32) & 0xff;
+    let u6: u32 = (u7 | u8) & 0xff;
+    bus.store(u0 as u16, u6 as u8);
+    alu_77(s, u6, r6_c);
     s.pc = pc.wrapping_add(2);
     6
+}
+
+/// SEI impl: its work after its last bus access.
+#[inline]
+fn alu_78(s: &mut Cpu) {
+    let r0_i: u32 = ((0x1u32) as u8) as u32;
+    s.i = r0_i as u8;
 }
 
 // SEI impl
 #[inline(always)]
 fn op_78<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
-    let r0_i: u32 = ((0x1u32) as u8) as u32;
-    s.i = r0_i as u8;
+    alu_78(s);
     s.pc = pc.wrapping_add(1);
     2
 }
 
-// ADC absy
-#[inline(always)]
-fn op_79<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
-    let w = b1 | (b2 << 8);
-    let u0: u32 = (w & 0xff00u32) & 0xffff;
-    let u4: u32 = (s.y as u32);
-    let u2: u32 = (w + u4) & 0xffff;
-    let u6: u32 = (u2 & 0xffu32) & 0xffff;
-    let u8: u32 = (u6 | u0) & 0xffff;
-    let u10: u32 = (u8 != u2) as u32;
-    let u11: u32 = bus.load(u2 as u16) as u32;
+/// ADC absy: its work after its last bus access.
+#[inline]
+fn alu_79(s: &mut Cpu, u11: u32) {
     let u12: u32 = ((s.a as u32) + u11) & 0xff;
     let u13: u32 = ((s.a as u32) + u11 > 0xff) as u32;
     let u14: u32 = (u12 + (s.c as u32)) & 0xff;
@@ -3034,6 +3557,23 @@ fn op_79<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r53_a as u8;
     s.z = r54_z as u8;
     s.n = r56_n as u8;
+}
+
+// ADC absy
+#[inline(always)]
+fn op_79<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
+    let w = b1 | (b2 << 8);
+    let u0: u32 = (w & 0xff00u32) & 0xffff;
+    let u4: u32 = (s.y as u32);
+    let u2: u32 = (w + u4) & 0xffff;
+    let u6: u32 = (u2 & 0xffu32) & 0xffff;
+    let u8: u32 = (u6 | u0) & 0xffff;
+    let u10: u32 = (u8 != u2) as u32;
+    let u11: u32 = bus.load(u2 as u16) as u32;
+    alu_79(s, u11);
     s.pc = pc.wrapping_add(3);
     4 + cross(w, s.y)
 }
@@ -3044,6 +3584,65 @@ fn op_7a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.pc = pc.wrapping_add(1);
     2
+}
+
+/// RRA absy: its work after its last bus access.
+#[inline]
+fn alu_7b(s: &mut Cpu, u13: u32, r10_c: u32) {
+    let u16: u32 = ((s.a as u32) + u13) & 0xff;
+    let u17: u32 = ((s.a as u32) + u13 > 0xff) as u32;
+    let u18: u32 = (u16 + r10_c) & 0xff;
+    let u19: u32 = (u16 + r10_c > 0xff) as u32;
+    let u22: u32 = ((s.a as u32) & 0xfu32) & 0xff;
+    let u23: u32 = (u13 & 0xfu32) & 0xff;
+    let u21: u32 = (u22 + u23) & 0xff;
+    let u20: u32 = (u21 + r10_c) & 0xff;
+    let u24: u32 = (0x9u32 < u20) as u32;
+    let u25: u32 = 0x0u32.wrapping_sub(u24) & 0xff;
+    let u27: u32 = (u25 & 0x6u32) & 0xff;
+    let u26: u32 = (u20 + u27) & 0xff;
+    let u28: u32 = (u26 & 0xfu32) & 0xff;
+    let u30: u32 = (u25 & 0x10u32) & 0xff;
+    let u29: u32 = (u28 | u30) & 0xff;
+    let u31: u32 = ((s.a as u32) & 0xf0u32) & 0xff;
+    let u32: u32 = (u13 & 0xf0u32) & 0xff;
+    let u33: u32 = (u31 + u32) & 0xff;
+    let u34: u32 = (u33 + u29) & 0xff;
+    let u36: u32 = (u31 + u32 > 0xff) as u32;
+    let u37: u32 = (u33 + u29 > 0xff) as u32;
+    let u35: u32 = (u36 | u37) & 0xff;
+    let u39: u32 = (0xa0u32 <= u34) as u32;
+    let u38: u32 = (u35 | u39) & 0xff;
+    let u41: u32 = 0x0u32.wrapping_sub(u38) & 0xff;
+    let u42: u32 = (u41 & 0x60u32) & 0xff;
+    let u40: u32 = (u34 + u42) & 0xff;
+    let u43: u32 = 0x0u32.wrapping_sub((s.d as u32)) & 0xff;
+    let u45: u32 = (u18 ^ u34) & 0xff;
+    let u46: u32 = (u45 & u43) & 0xff;
+    let u44: u32 = (u18 ^ u46) & 0xff;
+    let u47: u32 = ((s.a as u32) ^ u13) & 0xff;
+    let u48: u32 = ((s.a as u32) ^ u44) & 0xff;
+    let u49: u32 = (u47 ^ 0xffu32) & 0xff;
+    let u51: u32 = (u49 & u48) & 0xff;
+    let u50: u32 = (u51 & 0x80u32) & 0xff;
+    let r51_v: u32 = (((u50 != 0x0u32) as u32) as u8) as u32;
+    let r52_c: u32 = (((u17 | u19) & 0xff) as u8) as u32;
+    let u53: u32 = (r52_c ^ u38) & 0xff;
+    let u54: u32 = (u53 & u43) & 0xff;
+    let u52: u32 = (r52_c ^ u54) & 0xff;
+    let r56_c: u32 = ((u52) as u8) as u32;
+    let u56: u32 = (u18 ^ u40) & 0xff;
+    let u57: u32 = (u56 & u43) & 0xff;
+    let u55: u32 = (u18 ^ u57) & 0xff;
+    let r60_a: u32 = ((u55) as u8) as u32;
+    let r61_z: u32 = (((u18 == 0x0u32) as u32) as u8) as u32;
+    let u58: u32 = (u44 & 0x80u32) & 0xff;
+    let r63_n: u32 = (((u58 != 0x0u32) as u32) as u8) as u32;
+    s.c = r56_c as u8;
+    s.v = r51_v as u8;
+    s.a = r60_a as u8;
+    s.z = r61_z as u8;
+    s.n = r63_n as u8;
 }
 
 // RRA absy
@@ -3066,60 +3665,7 @@ fn op_7b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u15: u32 = (u11 << 0x7u32) & 0xff;
     let u13: u32 = (u14 | u15) & 0xff;
     bus.store(u2 as u16, u13 as u8);
-    let u16: u32 = ((s.a as u32) + u13) & 0xff;
-    let u17: u32 = ((s.a as u32) + u13 > 0xff) as u32;
-    let u18: u32 = (u16 + r10_c) & 0xff;
-    let u19: u32 = (u16 + r10_c > 0xff) as u32;
-    let u22: u32 = ((s.a as u32) & 0xfu32) & 0xff;
-    let u23: u32 = (u13 & 0xfu32) & 0xff;
-    let u21: u32 = (u22 + u23) & 0xff;
-    let u20: u32 = (u21 + r10_c) & 0xff;
-    let u24: u32 = (0x9u32 < u20) as u32;
-    let u25: u32 = 0x0u32.wrapping_sub(u24) & 0xff;
-    let u27: u32 = (u25 & 0x6u32) & 0xff;
-    let u26: u32 = (u20 + u27) & 0xff;
-    let u28: u32 = (u26 & 0xfu32) & 0xff;
-    let u30: u32 = (u25 & 0x10u32) & 0xff;
-    let u29: u32 = (u28 | u30) & 0xff;
-    let u31: u32 = ((s.a as u32) & 0xf0u32) & 0xff;
-    let u32: u32 = (u13 & 0xf0u32) & 0xff;
-    let u33: u32 = (u31 + u32) & 0xff;
-    let u34: u32 = (u33 + u29) & 0xff;
-    let u36: u32 = (u31 + u32 > 0xff) as u32;
-    let u37: u32 = (u33 + u29 > 0xff) as u32;
-    let u35: u32 = (u36 | u37) & 0xff;
-    let u39: u32 = (0xa0u32 <= u34) as u32;
-    let u38: u32 = (u35 | u39) & 0xff;
-    let u41: u32 = 0x0u32.wrapping_sub(u38) & 0xff;
-    let u42: u32 = (u41 & 0x60u32) & 0xff;
-    let u40: u32 = (u34 + u42) & 0xff;
-    let u43: u32 = 0x0u32.wrapping_sub((s.d as u32)) & 0xff;
-    let u45: u32 = (u18 ^ u34) & 0xff;
-    let u46: u32 = (u45 & u43) & 0xff;
-    let u44: u32 = (u18 ^ u46) & 0xff;
-    let u47: u32 = ((s.a as u32) ^ u13) & 0xff;
-    let u48: u32 = ((s.a as u32) ^ u44) & 0xff;
-    let u49: u32 = (u47 ^ 0xffu32) & 0xff;
-    let u51: u32 = (u49 & u48) & 0xff;
-    let u50: u32 = (u51 & 0x80u32) & 0xff;
-    let r51_v: u32 = (((u50 != 0x0u32) as u32) as u8) as u32;
-    let r52_c: u32 = (((u17 | u19) & 0xff) as u8) as u32;
-    let u53: u32 = (r52_c ^ u38) & 0xff;
-    let u54: u32 = (u53 & u43) & 0xff;
-    let u52: u32 = (r52_c ^ u54) & 0xff;
-    let r56_c: u32 = ((u52) as u8) as u32;
-    let u56: u32 = (u18 ^ u40) & 0xff;
-    let u57: u32 = (u56 & u43) & 0xff;
-    let u55: u32 = (u18 ^ u57) & 0xff;
-    let r60_a: u32 = ((u55) as u8) as u32;
-    let r61_z: u32 = (((u18 == 0x0u32) as u32) as u8) as u32;
-    let u58: u32 = (u44 & 0x80u32) & 0xff;
-    let r63_n: u32 = (((u58 != 0x0u32) as u32) as u8) as u32;
-    s.c = r56_c as u8;
-    s.v = r51_v as u8;
-    s.a = r60_a as u8;
-    s.z = r61_z as u8;
-    s.n = r63_n as u8;
+    alu_7b(s, u13, r10_c);
     s.pc = pc.wrapping_add(3);
     7
 }
@@ -3142,20 +3688,9 @@ fn op_7c<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     4 + cross(w, s.x)
 }
 
-// ADC absx
-#[inline(always)]
-fn op_7d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
-    let w = b1 | (b2 << 8);
-    let u0: u32 = (w & 0xff00u32) & 0xffff;
-    let u4: u32 = (s.x as u32);
-    let u2: u32 = (w + u4) & 0xffff;
-    let u6: u32 = (u2 & 0xffu32) & 0xffff;
-    let u8: u32 = (u6 | u0) & 0xffff;
-    let u10: u32 = (u8 != u2) as u32;
-    let u11: u32 = bus.load(u2 as u16) as u32;
+/// ADC absx: its work after its last bus access.
+#[inline]
+fn alu_7d(s: &mut Cpu, u11: u32) {
     let u12: u32 = ((s.a as u32) + u11) & 0xff;
     let u13: u32 = ((s.a as u32) + u11 > 0xff) as u32;
     let u14: u32 = (u12 + (s.c as u32)) & 0xff;
@@ -3210,8 +3745,36 @@ fn op_7d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r53_a as u8;
     s.z = r54_z as u8;
     s.n = r56_n as u8;
+}
+
+// ADC absx
+#[inline(always)]
+fn op_7d<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
+    let w = b1 | (b2 << 8);
+    let u0: u32 = (w & 0xff00u32) & 0xffff;
+    let u4: u32 = (s.x as u32);
+    let u2: u32 = (w + u4) & 0xffff;
+    let u6: u32 = (u2 & 0xffu32) & 0xffff;
+    let u8: u32 = (u6 | u0) & 0xffff;
+    let u10: u32 = (u8 != u2) as u32;
+    let u11: u32 = bus.load(u2 as u16) as u32;
+    alu_7d(s, u11);
     s.pc = pc.wrapping_add(3);
     4 + cross(w, s.x)
+}
+
+/// ROR absx: its work after its last bus access.
+#[inline]
+fn alu_7e(s: &mut Cpu, u13: u32, r10_c: u32) {
+    let r15_z: u32 = (((u13 == 0x0u32) as u32) as u8) as u32;
+    let u16: u32 = (u13 & 0x80u32) & 0xff;
+    let r17_n: u32 = (((u16 != 0x0u32) as u32) as u8) as u32;
+    s.c = r10_c as u8;
+    s.z = r15_z as u8;
+    s.n = r17_n as u8;
 }
 
 // ROR absx
@@ -3234,36 +3797,14 @@ fn op_7e<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u15: u32 = (u11 << 0x7u32) & 0xff;
     let u13: u32 = (u14 | u15) & 0xff;
     bus.store(u2 as u16, u13 as u8);
-    let r15_z: u32 = (((u13 == 0x0u32) as u32) as u8) as u32;
-    let u16: u32 = (u13 & 0x80u32) & 0xff;
-    let r17_n: u32 = (((u16 != 0x0u32) as u32) as u8) as u32;
-    s.c = r10_c as u8;
-    s.z = r15_z as u8;
-    s.n = r17_n as u8;
+    alu_7e(s, u13, r10_c);
     s.pc = pc.wrapping_add(3);
     7
 }
 
-// RRA absx
-#[inline(always)]
-fn op_7f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
-    let w = b1 | (b2 << 8);
-    let u0: u32 = (w & 0xff00u32) & 0xffff;
-    let u4: u32 = (s.x as u32);
-    let u2: u32 = (w + u4) & 0xffff;
-    let u6: u32 = (u2 & 0xffu32) & 0xffff;
-    let u8: u32 = (u6 | u0) & 0xffff;
-    let u10: u32 = bus.load(u2 as u16) as u32;
-    let u11: u32 = (s.c as u32);
-    let u12: u32 = (u10 & 0x1u32) & 0xff;
-    let r10_c: u32 = ((u12) as u8) as u32;
-    let u14: u32 = u10 >> 0x1u32;
-    let u15: u32 = (u11 << 0x7u32) & 0xff;
-    let u13: u32 = (u14 | u15) & 0xff;
-    bus.store(u2 as u16, u13 as u8);
+/// RRA absx: its work after its last bus access.
+#[inline]
+fn alu_7f(s: &mut Cpu, u13: u32, r10_c: u32) {
     let u16: u32 = ((s.a as u32) + u13) & 0xff;
     let u17: u32 = ((s.a as u32) + u13 > 0xff) as u32;
     let u18: u32 = (u16 + r10_c) & 0xff;
@@ -3318,6 +3859,29 @@ fn op_7f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r60_a as u8;
     s.z = r61_z as u8;
     s.n = r63_n as u8;
+}
+
+// RRA absx
+#[inline(always)]
+fn op_7f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
+    let w = b1 | (b2 << 8);
+    let u0: u32 = (w & 0xff00u32) & 0xffff;
+    let u4: u32 = (s.x as u32);
+    let u2: u32 = (w + u4) & 0xffff;
+    let u6: u32 = (u2 & 0xffu32) & 0xffff;
+    let u8: u32 = (u6 | u0) & 0xffff;
+    let u10: u32 = bus.load(u2 as u16) as u32;
+    let u11: u32 = (s.c as u32);
+    let u12: u32 = (u10 & 0x1u32) & 0xff;
+    let r10_c: u32 = ((u12) as u8) as u32;
+    let u14: u32 = u10 >> 0x1u32;
+    let u15: u32 = (u11 << 0x7u32) & 0xff;
+    let u13: u32 = (u14 | u15) & 0xff;
+    bus.store(u2 as u16, u13 as u8);
+    alu_7f(s, u13, r10_c);
     s.pc = pc.wrapping_add(3);
     7
 }
@@ -3422,10 +3986,9 @@ fn op_87<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     3
 }
 
-// DEY impl
-#[inline(always)]
-fn op_88<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
+/// DEY impl: its work after its last bus access.
+#[inline]
+fn alu_88(s: &mut Cpu) {
     let r0_y: u32 = (((s.y as u32).wrapping_sub(0x1u32) & 0xff) as u8) as u32;
     let r1_z: u32 = (((r0_y == 0x0u32) as u32) as u8) as u32;
     let u0: u32 = (r0_y & 0x80u32) & 0xff;
@@ -3433,6 +3996,13 @@ fn op_88<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.y = r0_y as u8;
     s.z = r1_z as u8;
     s.n = r3_n as u8;
+}
+
+// DEY impl
+#[inline(always)]
+fn op_88<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    alu_88(s);
     s.pc = pc.wrapping_add(1);
     2
 }
@@ -3446,10 +4016,9 @@ fn op_89<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     2
 }
 
-// TXA impl
-#[inline(always)]
-fn op_8a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
+/// TXA impl: its work after its last bus access.
+#[inline]
+fn alu_8a(s: &mut Cpu) {
     let r0_a: u32 = (((s.x as u32)) as u8) as u32;
     let r1_z: u32 = (((r0_a == 0x0u32) as u32) as u8) as u32;
     let u0: u32 = (r0_a & 0x80u32) & 0xff;
@@ -3457,15 +4026,20 @@ fn op_8a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r0_a as u8;
     s.z = r1_z as u8;
     s.n = r3_n as u8;
+}
+
+// TXA impl
+#[inline(always)]
+fn op_8a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    alu_8a(s);
     s.pc = pc.wrapping_add(1);
     2
 }
 
-// ANE imm
-#[inline(always)]
-fn op_8b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+/// ANE imm: its work after its last bus access.
+#[inline]
+fn alu_8b(s: &mut Cpu, b1: u32) {
     let u1: u32 = ((s.a as u32) | 0xeeu32) & 0xff;
     let u0: u32 = (u1 & (s.x as u32)) & 0xff;
     let r2_a: u32 = (((u0 & b1) & 0xff) as u8) as u32;
@@ -3475,6 +4049,14 @@ fn op_8b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r2_a as u8;
     s.z = r3_z as u8;
     s.n = r5_n as u8;
+}
+
+// ANE imm
+#[inline(always)]
+fn op_8b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    alu_8b(s, b1);
     s.pc = pc.wrapping_add(2);
     2
 }
@@ -3645,10 +4227,9 @@ fn op_97<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     4
 }
 
-// TYA impl
-#[inline(always)]
-fn op_98<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
+/// TYA impl: its work after its last bus access.
+#[inline]
+fn alu_98(s: &mut Cpu) {
     let r0_a: u32 = (((s.y as u32)) as u8) as u32;
     let r1_z: u32 = (((r0_a == 0x0u32) as u32) as u8) as u32;
     let u0: u32 = (r0_a & 0x80u32) & 0xff;
@@ -3656,6 +4237,13 @@ fn op_98<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r0_a as u8;
     s.z = r1_z as u8;
     s.n = r3_n as u8;
+}
+
+// TYA impl
+#[inline(always)]
+fn op_98<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    alu_98(s);
     s.pc = pc.wrapping_add(1);
     2
 }
@@ -3677,12 +4265,18 @@ fn op_99<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     5
 }
 
+/// TXS impl: its work after its last bus access.
+#[inline]
+fn alu_9a(s: &mut Cpu) {
+    let r0_sp: u32 = (((s.x as u32)) as u8) as u32;
+    s.sp = r0_sp as u8;
+}
+
 // TXS impl
 #[inline(always)]
 fn op_9a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
-    let r0_sp: u32 = (((s.x as u32)) as u8) as u32;
-    s.sp = r0_sp as u8;
+    alu_9a(s);
     s.pc = pc.wrapping_add(1);
     2
 }
@@ -3815,11 +4409,9 @@ fn op_9f<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     5
 }
 
-// LDY imm
-#[inline(always)]
-fn op_a0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+/// LDY imm: its work after its last bus access.
+#[inline]
+fn alu_a0(s: &mut Cpu, b1: u32) {
     let r0_y: u32 = ((b1) as u8) as u32;
     let r1_z: u32 = (((r0_y == 0x0u32) as u32) as u8) as u32;
     let u0: u32 = (r0_y & 0x80u32) & 0xff;
@@ -3827,8 +4419,28 @@ fn op_a0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.y = r0_y as u8;
     s.z = r1_z as u8;
     s.n = r3_n as u8;
+}
+
+// LDY imm
+#[inline(always)]
+fn op_a0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    alu_a0(s, b1);
     s.pc = pc.wrapping_add(2);
     2
+}
+
+/// LDA indx: its work after its last bus access.
+#[inline]
+fn alu_a1(s: &mut Cpu, u16: u32) {
+    let r11_a: u32 = ((u16) as u8) as u32;
+    let r12_z: u32 = (((r11_a == 0x0u32) as u32) as u8) as u32;
+    let u17: u32 = (r11_a & 0x80u32) & 0xff;
+    let r14_n: u32 = (((u17 != 0x0u32) as u32) as u8) as u32;
+    s.a = r11_a as u8;
+    s.z = r12_z as u8;
+    s.n = r14_n as u8;
 }
 
 // LDA indx
@@ -3847,22 +4459,14 @@ fn op_a1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u14: u32 = u2;
     let u8: u32 = (u10 | u14) & 0xffff;
     let u16: u32 = bus.load(u8 as u16) as u32;
-    let r11_a: u32 = ((u16) as u8) as u32;
-    let r12_z: u32 = (((r11_a == 0x0u32) as u32) as u8) as u32;
-    let u17: u32 = (r11_a & 0x80u32) & 0xff;
-    let r14_n: u32 = (((u17 != 0x0u32) as u32) as u8) as u32;
-    s.a = r11_a as u8;
-    s.z = r12_z as u8;
-    s.n = r14_n as u8;
+    alu_a1(s, u16);
     s.pc = pc.wrapping_add(2);
     6
 }
 
-// LDX imm
-#[inline(always)]
-fn op_a2<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+/// LDX imm: its work after its last bus access.
+#[inline]
+fn alu_a2(s: &mut Cpu, b1: u32) {
     let r0_x: u32 = ((b1) as u8) as u32;
     let r1_z: u32 = (((r0_x == 0x0u32) as u32) as u8) as u32;
     let u0: u32 = (r0_x & 0x80u32) & 0xff;
@@ -3870,8 +4474,30 @@ fn op_a2<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.x = r0_x as u8;
     s.z = r1_z as u8;
     s.n = r3_n as u8;
+}
+
+// LDX imm
+#[inline(always)]
+fn op_a2<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    alu_a2(s, b1);
     s.pc = pc.wrapping_add(2);
     2
+}
+
+/// LAX indx: its work after its last bus access.
+#[inline]
+fn alu_a3(s: &mut Cpu, u16: u32) {
+    let r11_a: u32 = ((u16) as u8) as u32;
+    let r12_x: u32 = ((u16) as u8) as u32;
+    let r13_z: u32 = (((r11_a == 0x0u32) as u32) as u8) as u32;
+    let u17: u32 = (r11_a & 0x80u32) & 0xff;
+    let r15_n: u32 = (((u17 != 0x0u32) as u32) as u8) as u32;
+    s.a = r11_a as u8;
+    s.x = r12_x as u8;
+    s.z = r13_z as u8;
+    s.n = r15_n as u8;
 }
 
 // LAX indx
@@ -3890,17 +4516,21 @@ fn op_a3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u14: u32 = u2;
     let u8: u32 = (u10 | u14) & 0xffff;
     let u16: u32 = bus.load(u8 as u16) as u32;
-    let r11_a: u32 = ((u16) as u8) as u32;
-    let r12_x: u32 = ((u16) as u8) as u32;
-    let r13_z: u32 = (((r11_a == 0x0u32) as u32) as u8) as u32;
-    let u17: u32 = (r11_a & 0x80u32) & 0xff;
-    let r15_n: u32 = (((u17 != 0x0u32) as u32) as u8) as u32;
-    s.a = r11_a as u8;
-    s.x = r12_x as u8;
-    s.z = r13_z as u8;
-    s.n = r15_n as u8;
+    alu_a3(s, u16);
     s.pc = pc.wrapping_add(2);
     6
+}
+
+/// LDY zp: its work after its last bus access.
+#[inline]
+fn alu_a4(s: &mut Cpu, u0: u32) {
+    let r1_y: u32 = ((u0) as u8) as u32;
+    let r2_z: u32 = (((r1_y == 0x0u32) as u32) as u8) as u32;
+    let u1: u32 = (r1_y & 0x80u32) & 0xff;
+    let r4_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
+    s.y = r1_y as u8;
+    s.z = r2_z as u8;
+    s.n = r4_n as u8;
 }
 
 // LDY zp
@@ -3909,15 +4539,21 @@ fn op_a4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
     let u0: u32 = bus.load(b1 as u16) as u32;
-    let r1_y: u32 = ((u0) as u8) as u32;
-    let r2_z: u32 = (((r1_y == 0x0u32) as u32) as u8) as u32;
-    let u1: u32 = (r1_y & 0x80u32) & 0xff;
-    let r4_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
-    s.y = r1_y as u8;
-    s.z = r2_z as u8;
-    s.n = r4_n as u8;
+    alu_a4(s, u0);
     s.pc = pc.wrapping_add(2);
     3
+}
+
+/// LDA zp: its work after its last bus access.
+#[inline]
+fn alu_a5(s: &mut Cpu, u0: u32) {
+    let r1_a: u32 = ((u0) as u8) as u32;
+    let r2_z: u32 = (((r1_a == 0x0u32) as u32) as u8) as u32;
+    let u1: u32 = (r1_a & 0x80u32) & 0xff;
+    let r4_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
+    s.a = r1_a as u8;
+    s.z = r2_z as u8;
+    s.n = r4_n as u8;
 }
 
 // LDA zp
@@ -3926,15 +4562,21 @@ fn op_a5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
     let u0: u32 = bus.load(b1 as u16) as u32;
-    let r1_a: u32 = ((u0) as u8) as u32;
-    let r2_z: u32 = (((r1_a == 0x0u32) as u32) as u8) as u32;
-    let u1: u32 = (r1_a & 0x80u32) & 0xff;
-    let r4_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
-    s.a = r1_a as u8;
-    s.z = r2_z as u8;
-    s.n = r4_n as u8;
+    alu_a5(s, u0);
     s.pc = pc.wrapping_add(2);
     3
+}
+
+/// LDX zp: its work after its last bus access.
+#[inline]
+fn alu_a6(s: &mut Cpu, u0: u32) {
+    let r1_x: u32 = ((u0) as u8) as u32;
+    let r2_z: u32 = (((r1_x == 0x0u32) as u32) as u8) as u32;
+    let u1: u32 = (r1_x & 0x80u32) & 0xff;
+    let r4_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
+    s.x = r1_x as u8;
+    s.z = r2_z as u8;
+    s.n = r4_n as u8;
 }
 
 // LDX zp
@@ -3943,23 +4585,14 @@ fn op_a6<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
     let u0: u32 = bus.load(b1 as u16) as u32;
-    let r1_x: u32 = ((u0) as u8) as u32;
-    let r2_z: u32 = (((r1_x == 0x0u32) as u32) as u8) as u32;
-    let u1: u32 = (r1_x & 0x80u32) & 0xff;
-    let r4_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
-    s.x = r1_x as u8;
-    s.z = r2_z as u8;
-    s.n = r4_n as u8;
+    alu_a6(s, u0);
     s.pc = pc.wrapping_add(2);
     3
 }
 
-// LAX zp
-#[inline(always)]
-fn op_a7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u0: u32 = bus.load(b1 as u16) as u32;
+/// LAX zp: its work after its last bus access.
+#[inline]
+fn alu_a7(s: &mut Cpu, u0: u32) {
     let r1_a: u32 = ((u0) as u8) as u32;
     let r2_x: u32 = ((u0) as u8) as u32;
     let r3_z: u32 = (((r1_a == 0x0u32) as u32) as u8) as u32;
@@ -3969,14 +4602,22 @@ fn op_a7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.x = r2_x as u8;
     s.z = r3_z as u8;
     s.n = r5_n as u8;
+}
+
+// LAX zp
+#[inline(always)]
+fn op_a7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u0: u32 = bus.load(b1 as u16) as u32;
+    alu_a7(s, u0);
     s.pc = pc.wrapping_add(2);
     3
 }
 
-// TAY impl
-#[inline(always)]
-fn op_a8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
+/// TAY impl: its work after its last bus access.
+#[inline]
+fn alu_a8(s: &mut Cpu) {
     let r0_y: u32 = (((s.a as u32)) as u8) as u32;
     let r1_z: u32 = (((r0_y == 0x0u32) as u32) as u8) as u32;
     let u0: u32 = (r0_y & 0x80u32) & 0xff;
@@ -3984,15 +4625,20 @@ fn op_a8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.y = r0_y as u8;
     s.z = r1_z as u8;
     s.n = r3_n as u8;
+}
+
+// TAY impl
+#[inline(always)]
+fn op_a8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    alu_a8(s);
     s.pc = pc.wrapping_add(1);
     2
 }
 
-// LDA imm
-#[inline(always)]
-fn op_a9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+/// LDA imm: its work after its last bus access.
+#[inline]
+fn alu_a9(s: &mut Cpu, b1: u32) {
     let r0_a: u32 = ((b1) as u8) as u32;
     let r1_z: u32 = (((r0_a == 0x0u32) as u32) as u8) as u32;
     let u0: u32 = (r0_a & 0x80u32) & 0xff;
@@ -4000,14 +4646,21 @@ fn op_a9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r0_a as u8;
     s.z = r1_z as u8;
     s.n = r3_n as u8;
+}
+
+// LDA imm
+#[inline(always)]
+fn op_a9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    alu_a9(s, b1);
     s.pc = pc.wrapping_add(2);
     2
 }
 
-// TAX impl
-#[inline(always)]
-fn op_aa<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
+/// TAX impl: its work after its last bus access.
+#[inline]
+fn alu_aa(s: &mut Cpu) {
     let r0_x: u32 = (((s.a as u32)) as u8) as u32;
     let r1_z: u32 = (((r0_x == 0x0u32) as u32) as u8) as u32;
     let u0: u32 = (r0_x & 0x80u32) & 0xff;
@@ -4015,15 +4668,20 @@ fn op_aa<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.x = r0_x as u8;
     s.z = r1_z as u8;
     s.n = r3_n as u8;
+}
+
+// TAX impl
+#[inline(always)]
+fn op_aa<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    alu_aa(s);
     s.pc = pc.wrapping_add(1);
     2
 }
 
-// LXA imm
-#[inline(always)]
-fn op_ab<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+/// LXA imm: its work after its last bus access.
+#[inline]
+fn alu_ab(s: &mut Cpu, b1: u32) {
     let u1: u32 = ((s.a as u32) | 0xeeu32) & 0xff;
     let u0: u32 = (u1 & b1) & 0xff;
     let r2_a: u32 = ((u0) as u8) as u32;
@@ -4035,8 +4693,28 @@ fn op_ab<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.x = r3_x as u8;
     s.z = r4_z as u8;
     s.n = r6_n as u8;
+}
+
+// LXA imm
+#[inline(always)]
+fn op_ab<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    alu_ab(s, b1);
     s.pc = pc.wrapping_add(2);
     2
+}
+
+/// LDY abs: its work after its last bus access.
+#[inline]
+fn alu_ac(s: &mut Cpu, u0: u32) {
+    let r1_y: u32 = ((u0) as u8) as u32;
+    let r2_z: u32 = (((r1_y == 0x0u32) as u32) as u8) as u32;
+    let u1: u32 = (r1_y & 0x80u32) & 0xff;
+    let r4_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
+    s.y = r1_y as u8;
+    s.z = r2_z as u8;
+    s.n = r4_n as u8;
 }
 
 // LDY abs
@@ -4047,15 +4725,21 @@ fn op_ac<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
     let w = b1 | (b2 << 8);
     let u0: u32 = bus.load(w as u16) as u32;
-    let r1_y: u32 = ((u0) as u8) as u32;
-    let r2_z: u32 = (((r1_y == 0x0u32) as u32) as u8) as u32;
-    let u1: u32 = (r1_y & 0x80u32) & 0xff;
-    let r4_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
-    s.y = r1_y as u8;
-    s.z = r2_z as u8;
-    s.n = r4_n as u8;
+    alu_ac(s, u0);
     s.pc = pc.wrapping_add(3);
     4
+}
+
+/// LDA abs: its work after its last bus access.
+#[inline]
+fn alu_ad(s: &mut Cpu, u0: u32) {
+    let r1_a: u32 = ((u0) as u8) as u32;
+    let r2_z: u32 = (((r1_a == 0x0u32) as u32) as u8) as u32;
+    let u1: u32 = (r1_a & 0x80u32) & 0xff;
+    let r4_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
+    s.a = r1_a as u8;
+    s.z = r2_z as u8;
+    s.n = r4_n as u8;
 }
 
 // LDA abs
@@ -4066,15 +4750,21 @@ fn op_ad<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
     let w = b1 | (b2 << 8);
     let u0: u32 = bus.load(w as u16) as u32;
-    let r1_a: u32 = ((u0) as u8) as u32;
-    let r2_z: u32 = (((r1_a == 0x0u32) as u32) as u8) as u32;
-    let u1: u32 = (r1_a & 0x80u32) & 0xff;
-    let r4_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
-    s.a = r1_a as u8;
-    s.z = r2_z as u8;
-    s.n = r4_n as u8;
+    alu_ad(s, u0);
     s.pc = pc.wrapping_add(3);
     4
+}
+
+/// LDX abs: its work after its last bus access.
+#[inline]
+fn alu_ae(s: &mut Cpu, u0: u32) {
+    let r1_x: u32 = ((u0) as u8) as u32;
+    let r2_z: u32 = (((r1_x == 0x0u32) as u32) as u8) as u32;
+    let u1: u32 = (r1_x & 0x80u32) & 0xff;
+    let r4_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
+    s.x = r1_x as u8;
+    s.z = r2_z as u8;
+    s.n = r4_n as u8;
 }
 
 // LDX abs
@@ -4085,15 +4775,23 @@ fn op_ae<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
     let w = b1 | (b2 << 8);
     let u0: u32 = bus.load(w as u16) as u32;
-    let r1_x: u32 = ((u0) as u8) as u32;
-    let r2_z: u32 = (((r1_x == 0x0u32) as u32) as u8) as u32;
-    let u1: u32 = (r1_x & 0x80u32) & 0xff;
-    let r4_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
-    s.x = r1_x as u8;
-    s.z = r2_z as u8;
-    s.n = r4_n as u8;
+    alu_ae(s, u0);
     s.pc = pc.wrapping_add(3);
     4
+}
+
+/// LAX abs: its work after its last bus access.
+#[inline]
+fn alu_af(s: &mut Cpu, u0: u32) {
+    let r1_a: u32 = ((u0) as u8) as u32;
+    let r2_x: u32 = ((u0) as u8) as u32;
+    let r3_z: u32 = (((r1_a == 0x0u32) as u32) as u8) as u32;
+    let u1: u32 = (r1_a & 0x80u32) & 0xff;
+    let r5_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
+    s.a = r1_a as u8;
+    s.x = r2_x as u8;
+    s.z = r3_z as u8;
+    s.n = r5_n as u8;
 }
 
 // LAX abs
@@ -4104,15 +4802,7 @@ fn op_af<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
     let w = b1 | (b2 << 8);
     let u0: u32 = bus.load(w as u16) as u32;
-    let r1_a: u32 = ((u0) as u8) as u32;
-    let r2_x: u32 = ((u0) as u8) as u32;
-    let r3_z: u32 = (((r1_a == 0x0u32) as u32) as u8) as u32;
-    let u1: u32 = (r1_a & 0x80u32) & 0xff;
-    let r5_n: u32 = (((u1 != 0x0u32) as u32) as u8) as u32;
-    s.a = r1_a as u8;
-    s.x = r2_x as u8;
-    s.z = r3_z as u8;
-    s.n = r5_n as u8;
+    alu_af(s, u0);
     s.pc = pc.wrapping_add(3);
     4
 }
@@ -4123,6 +4813,18 @@ fn op_b0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
     2 + s.branch(s.c == 1, pc, b1)
+}
+
+/// LDA indy: its work after its last bus access.
+#[inline]
+fn alu_b1(s: &mut Cpu, u19: u32) {
+    let r13_a: u32 = ((u19) as u8) as u32;
+    let r14_z: u32 = (((r13_a == 0x0u32) as u32) as u8) as u32;
+    let u20: u32 = (r13_a & 0x80u32) & 0xff;
+    let r16_n: u32 = (((u20 != 0x0u32) as u32) as u8) as u32;
+    s.a = r13_a as u8;
+    s.z = r14_z as u8;
+    s.n = r16_n as u8;
 }
 
 // LDA indy
@@ -4142,13 +4844,7 @@ fn op_b1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u16: u32 = (u14 | u2) & 0xffff;
     let u18: u32 = (u16 != u10) as u32;
     let u19: u32 = bus.load(u10 as u16) as u32;
-    let r13_a: u32 = ((u19) as u8) as u32;
-    let r14_z: u32 = (((r13_a == 0x0u32) as u32) as u8) as u32;
-    let u20: u32 = (r13_a & 0x80u32) & 0xff;
-    let r16_n: u32 = (((u20 != 0x0u32) as u32) as u8) as u32;
-    s.a = r13_a as u8;
-    s.z = r14_z as u8;
-    s.n = r16_n as u8;
+    alu_b1(s, u19);
     s.pc = pc.wrapping_add(2);
     5 + cross(u6, s.y)
 }
@@ -4159,6 +4855,20 @@ fn op_b2<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.jam(pc);
     2
+}
+
+/// LAX indy: its work after its last bus access.
+#[inline]
+fn alu_b3(s: &mut Cpu, u19: u32) {
+    let r13_a: u32 = ((u19) as u8) as u32;
+    let r14_x: u32 = ((u19) as u8) as u32;
+    let r15_z: u32 = (((r13_a == 0x0u32) as u32) as u8) as u32;
+    let u20: u32 = (r13_a & 0x80u32) & 0xff;
+    let r17_n: u32 = (((u20 != 0x0u32) as u32) as u8) as u32;
+    s.a = r13_a as u8;
+    s.x = r14_x as u8;
+    s.z = r15_z as u8;
+    s.n = r17_n as u8;
 }
 
 // LAX indy
@@ -4178,17 +4888,21 @@ fn op_b3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u16: u32 = (u14 | u2) & 0xffff;
     let u18: u32 = (u16 != u10) as u32;
     let u19: u32 = bus.load(u10 as u16) as u32;
-    let r13_a: u32 = ((u19) as u8) as u32;
-    let r14_x: u32 = ((u19) as u8) as u32;
-    let r15_z: u32 = (((r13_a == 0x0u32) as u32) as u8) as u32;
-    let u20: u32 = (r13_a & 0x80u32) & 0xff;
-    let r17_n: u32 = (((u20 != 0x0u32) as u32) as u8) as u32;
-    s.a = r13_a as u8;
-    s.x = r14_x as u8;
-    s.z = r15_z as u8;
-    s.n = r17_n as u8;
+    alu_b3(s, u19);
     s.pc = pc.wrapping_add(2);
     5 + cross(u6, s.y)
+}
+
+/// LDY zpx: its work after its last bus access.
+#[inline]
+fn alu_b4(s: &mut Cpu, u3: u32) {
+    let r3_y: u32 = ((u3) as u8) as u32;
+    let r4_z: u32 = (((r3_y == 0x0u32) as u32) as u8) as u32;
+    let u4: u32 = (r3_y & 0x80u32) & 0xff;
+    let r6_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
+    s.y = r3_y as u8;
+    s.z = r4_z as u8;
+    s.n = r6_n as u8;
 }
 
 // LDY zpx
@@ -4199,15 +4913,21 @@ fn op_b4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u2: u32 = (b1 + (s.x as u32)) & 0xff;
     let u0: u32 = u2;
     let u3: u32 = bus.load(u0 as u16) as u32;
-    let r3_y: u32 = ((u3) as u8) as u32;
-    let r4_z: u32 = (((r3_y == 0x0u32) as u32) as u8) as u32;
-    let u4: u32 = (r3_y & 0x80u32) & 0xff;
-    let r6_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
-    s.y = r3_y as u8;
-    s.z = r4_z as u8;
-    s.n = r6_n as u8;
+    alu_b4(s, u3);
     s.pc = pc.wrapping_add(2);
     4
+}
+
+/// LDA zpx: its work after its last bus access.
+#[inline]
+fn alu_b5(s: &mut Cpu, u3: u32) {
+    let r3_a: u32 = ((u3) as u8) as u32;
+    let r4_z: u32 = (((r3_a == 0x0u32) as u32) as u8) as u32;
+    let u4: u32 = (r3_a & 0x80u32) & 0xff;
+    let r6_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
+    s.a = r3_a as u8;
+    s.z = r4_z as u8;
+    s.n = r6_n as u8;
 }
 
 // LDA zpx
@@ -4218,15 +4938,21 @@ fn op_b5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u2: u32 = (b1 + (s.x as u32)) & 0xff;
     let u0: u32 = u2;
     let u3: u32 = bus.load(u0 as u16) as u32;
-    let r3_a: u32 = ((u3) as u8) as u32;
-    let r4_z: u32 = (((r3_a == 0x0u32) as u32) as u8) as u32;
-    let u4: u32 = (r3_a & 0x80u32) & 0xff;
-    let r6_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
-    s.a = r3_a as u8;
-    s.z = r4_z as u8;
-    s.n = r6_n as u8;
+    alu_b5(s, u3);
     s.pc = pc.wrapping_add(2);
     4
+}
+
+/// LDX zpy: its work after its last bus access.
+#[inline]
+fn alu_b6(s: &mut Cpu, u3: u32) {
+    let r3_x: u32 = ((u3) as u8) as u32;
+    let r4_z: u32 = (((r3_x == 0x0u32) as u32) as u8) as u32;
+    let u4: u32 = (r3_x & 0x80u32) & 0xff;
+    let r6_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
+    s.x = r3_x as u8;
+    s.z = r4_z as u8;
+    s.n = r6_n as u8;
 }
 
 // LDX zpy
@@ -4237,15 +4963,23 @@ fn op_b6<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u2: u32 = (b1 + (s.y as u32)) & 0xff;
     let u0: u32 = u2;
     let u3: u32 = bus.load(u0 as u16) as u32;
-    let r3_x: u32 = ((u3) as u8) as u32;
-    let r4_z: u32 = (((r3_x == 0x0u32) as u32) as u8) as u32;
-    let u4: u32 = (r3_x & 0x80u32) & 0xff;
-    let r6_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
-    s.x = r3_x as u8;
-    s.z = r4_z as u8;
-    s.n = r6_n as u8;
+    alu_b6(s, u3);
     s.pc = pc.wrapping_add(2);
     4
+}
+
+/// LAX zpy: its work after its last bus access.
+#[inline]
+fn alu_b7(s: &mut Cpu, u3: u32) {
+    let r3_a: u32 = ((u3) as u8) as u32;
+    let r4_x: u32 = ((u3) as u8) as u32;
+    let r5_z: u32 = (((r3_a == 0x0u32) as u32) as u8) as u32;
+    let u4: u32 = (r3_a & 0x80u32) & 0xff;
+    let r7_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
+    s.a = r3_a as u8;
+    s.x = r4_x as u8;
+    s.z = r5_z as u8;
+    s.n = r7_n as u8;
 }
 
 // LAX zpy
@@ -4256,27 +4990,37 @@ fn op_b7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u2: u32 = (b1 + (s.y as u32)) & 0xff;
     let u0: u32 = u2;
     let u3: u32 = bus.load(u0 as u16) as u32;
-    let r3_a: u32 = ((u3) as u8) as u32;
-    let r4_x: u32 = ((u3) as u8) as u32;
-    let r5_z: u32 = (((r3_a == 0x0u32) as u32) as u8) as u32;
-    let u4: u32 = (r3_a & 0x80u32) & 0xff;
-    let r7_n: u32 = (((u4 != 0x0u32) as u32) as u8) as u32;
-    s.a = r3_a as u8;
-    s.x = r4_x as u8;
-    s.z = r5_z as u8;
-    s.n = r7_n as u8;
+    alu_b7(s, u3);
     s.pc = pc.wrapping_add(2);
     4
+}
+
+/// CLV impl: its work after its last bus access.
+#[inline]
+fn alu_b8(s: &mut Cpu) {
+    let r0_v: u32 = ((0x0u32) as u8) as u32;
+    s.v = r0_v as u8;
 }
 
 // CLV impl
 #[inline(always)]
 fn op_b8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
-    let r0_v: u32 = ((0x0u32) as u8) as u32;
-    s.v = r0_v as u8;
+    alu_b8(s);
     s.pc = pc.wrapping_add(1);
     2
+}
+
+/// LDA absy: its work after its last bus access.
+#[inline]
+fn alu_b9(s: &mut Cpu, u11: u32) {
+    let r8_a: u32 = ((u11) as u8) as u32;
+    let r9_z: u32 = (((r8_a == 0x0u32) as u32) as u8) as u32;
+    let u12: u32 = (r8_a & 0x80u32) & 0xff;
+    let r11_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
+    s.a = r8_a as u8;
+    s.z = r9_z as u8;
+    s.n = r11_n as u8;
 }
 
 // LDA absy
@@ -4293,21 +5037,14 @@ fn op_b9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u8: u32 = (u6 | u0) & 0xffff;
     let u10: u32 = (u8 != u2) as u32;
     let u11: u32 = bus.load(u2 as u16) as u32;
-    let r8_a: u32 = ((u11) as u8) as u32;
-    let r9_z: u32 = (((r8_a == 0x0u32) as u32) as u8) as u32;
-    let u12: u32 = (r8_a & 0x80u32) & 0xff;
-    let r11_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
-    s.a = r8_a as u8;
-    s.z = r9_z as u8;
-    s.n = r11_n as u8;
+    alu_b9(s, u11);
     s.pc = pc.wrapping_add(3);
     4 + cross(w, s.y)
 }
 
-// TSX impl
-#[inline(always)]
-fn op_ba<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
+/// TSX impl: its work after its last bus access.
+#[inline]
+fn alu_ba(s: &mut Cpu) {
     let r0_x: u32 = (((s.sp as u32)) as u8) as u32;
     let r1_z: u32 = (((r0_x == 0x0u32) as u32) as u8) as u32;
     let u0: u32 = (r0_x & 0x80u32) & 0xff;
@@ -4315,8 +5052,32 @@ fn op_ba<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.x = r0_x as u8;
     s.z = r1_z as u8;
     s.n = r3_n as u8;
+}
+
+// TSX impl
+#[inline(always)]
+fn op_ba<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    alu_ba(s);
     s.pc = pc.wrapping_add(1);
     2
+}
+
+/// LAS absy: its work after its last bus access.
+#[inline]
+fn alu_bb(s: &mut Cpu, u12: u32) {
+    let u6: u32 = (u12 & (s.sp as u32)) & 0xff;
+    let r9_a: u32 = ((u6) as u8) as u32;
+    let r10_x: u32 = ((u6) as u8) as u32;
+    let r11_sp: u32 = ((u6) as u8) as u32;
+    let r12_z: u32 = (((u6 == 0x0u32) as u32) as u8) as u32;
+    let u13: u32 = (u6 & 0x80u32) & 0xff;
+    let r14_n: u32 = (((u13 != 0x0u32) as u32) as u8) as u32;
+    s.a = r9_a as u8;
+    s.x = r10_x as u8;
+    s.sp = r11_sp as u8;
+    s.z = r12_z as u8;
+    s.n = r14_n as u8;
 }
 
 // LAS absy
@@ -4333,20 +5094,21 @@ fn op_bb<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u9: u32 = (u7 | u0) & 0xffff;
     let u11: u32 = (u9 != u2) as u32;
     let u12: u32 = bus.load(u2 as u16) as u32;
-    let u6: u32 = (u12 & (s.sp as u32)) & 0xff;
-    let r9_a: u32 = ((u6) as u8) as u32;
-    let r10_x: u32 = ((u6) as u8) as u32;
-    let r11_sp: u32 = ((u6) as u8) as u32;
-    let r12_z: u32 = (((u6 == 0x0u32) as u32) as u8) as u32;
-    let u13: u32 = (u6 & 0x80u32) & 0xff;
-    let r14_n: u32 = (((u13 != 0x0u32) as u32) as u8) as u32;
-    s.a = r9_a as u8;
-    s.x = r10_x as u8;
-    s.sp = r11_sp as u8;
-    s.z = r12_z as u8;
-    s.n = r14_n as u8;
+    alu_bb(s, u12);
     s.pc = pc.wrapping_add(3);
     4 + cross(w, s.y)
+}
+
+/// LDY absx: its work after its last bus access.
+#[inline]
+fn alu_bc(s: &mut Cpu, u11: u32) {
+    let r8_y: u32 = ((u11) as u8) as u32;
+    let r9_z: u32 = (((r8_y == 0x0u32) as u32) as u8) as u32;
+    let u12: u32 = (r8_y & 0x80u32) & 0xff;
+    let r11_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
+    s.y = r8_y as u8;
+    s.z = r9_z as u8;
+    s.n = r11_n as u8;
 }
 
 // LDY absx
@@ -4363,15 +5125,21 @@ fn op_bc<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u8: u32 = (u6 | u0) & 0xffff;
     let u10: u32 = (u8 != u2) as u32;
     let u11: u32 = bus.load(u2 as u16) as u32;
-    let r8_y: u32 = ((u11) as u8) as u32;
-    let r9_z: u32 = (((r8_y == 0x0u32) as u32) as u8) as u32;
-    let u12: u32 = (r8_y & 0x80u32) & 0xff;
-    let r11_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
-    s.y = r8_y as u8;
-    s.z = r9_z as u8;
-    s.n = r11_n as u8;
+    alu_bc(s, u11);
     s.pc = pc.wrapping_add(3);
     4 + cross(w, s.x)
+}
+
+/// LDA absx: its work after its last bus access.
+#[inline]
+fn alu_bd(s: &mut Cpu, u11: u32) {
+    let r8_a: u32 = ((u11) as u8) as u32;
+    let r9_z: u32 = (((r8_a == 0x0u32) as u32) as u8) as u32;
+    let u12: u32 = (r8_a & 0x80u32) & 0xff;
+    let r11_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
+    s.a = r8_a as u8;
+    s.z = r9_z as u8;
+    s.n = r11_n as u8;
 }
 
 // LDA absx
@@ -4388,15 +5156,21 @@ fn op_bd<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u8: u32 = (u6 | u0) & 0xffff;
     let u10: u32 = (u8 != u2) as u32;
     let u11: u32 = bus.load(u2 as u16) as u32;
-    let r8_a: u32 = ((u11) as u8) as u32;
-    let r9_z: u32 = (((r8_a == 0x0u32) as u32) as u8) as u32;
-    let u12: u32 = (r8_a & 0x80u32) & 0xff;
-    let r11_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
-    s.a = r8_a as u8;
-    s.z = r9_z as u8;
-    s.n = r11_n as u8;
+    alu_bd(s, u11);
     s.pc = pc.wrapping_add(3);
     4 + cross(w, s.x)
+}
+
+/// LDX absy: its work after its last bus access.
+#[inline]
+fn alu_be(s: &mut Cpu, u11: u32) {
+    let r8_x: u32 = ((u11) as u8) as u32;
+    let r9_z: u32 = (((r8_x == 0x0u32) as u32) as u8) as u32;
+    let u12: u32 = (r8_x & 0x80u32) & 0xff;
+    let r11_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
+    s.x = r8_x as u8;
+    s.z = r9_z as u8;
+    s.n = r11_n as u8;
 }
 
 // LDX absy
@@ -4413,15 +5187,23 @@ fn op_be<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u8: u32 = (u6 | u0) & 0xffff;
     let u10: u32 = (u8 != u2) as u32;
     let u11: u32 = bus.load(u2 as u16) as u32;
-    let r8_x: u32 = ((u11) as u8) as u32;
-    let r9_z: u32 = (((r8_x == 0x0u32) as u32) as u8) as u32;
-    let u12: u32 = (r8_x & 0x80u32) & 0xff;
-    let r11_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
-    s.x = r8_x as u8;
-    s.z = r9_z as u8;
-    s.n = r11_n as u8;
+    alu_be(s, u11);
     s.pc = pc.wrapping_add(3);
     4 + cross(w, s.y)
+}
+
+/// LAX absy: its work after its last bus access.
+#[inline]
+fn alu_bf(s: &mut Cpu, u11: u32) {
+    let r8_a: u32 = ((u11) as u8) as u32;
+    let r9_x: u32 = ((u11) as u8) as u32;
+    let r10_z: u32 = (((r8_a == 0x0u32) as u32) as u8) as u32;
+    let u12: u32 = (r8_a & 0x80u32) & 0xff;
+    let r12_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
+    s.a = r8_a as u8;
+    s.x = r9_x as u8;
+    s.z = r10_z as u8;
+    s.n = r12_n as u8;
 }
 
 // LAX absy
@@ -4438,24 +5220,14 @@ fn op_bf<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u8: u32 = (u6 | u0) & 0xffff;
     let u10: u32 = (u8 != u2) as u32;
     let u11: u32 = bus.load(u2 as u16) as u32;
-    let r8_a: u32 = ((u11) as u8) as u32;
-    let r9_x: u32 = ((u11) as u8) as u32;
-    let r10_z: u32 = (((r8_a == 0x0u32) as u32) as u8) as u32;
-    let u12: u32 = (r8_a & 0x80u32) & 0xff;
-    let r12_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
-    s.a = r8_a as u8;
-    s.x = r9_x as u8;
-    s.z = r10_z as u8;
-    s.n = r12_n as u8;
+    alu_bf(s, u11);
     s.pc = pc.wrapping_add(3);
     4 + cross(w, s.y)
 }
 
-// CPY imm
-#[inline(always)]
-fn op_c0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+/// CPY imm: its work after its last bus access.
+#[inline]
+fn alu_c0(s: &mut Cpu, b1: u32) {
     let r0_c: u32 = (((b1 <= (s.y as u32)) as u32) as u8) as u32;
     let u0: u32 = (s.y as u32).wrapping_sub(b1) & 0xff;
     let r2_z: u32 = (((u0 == 0x0u32) as u32) as u8) as u32;
@@ -4464,8 +5236,29 @@ fn op_c0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.c = r0_c as u8;
     s.z = r2_z as u8;
     s.n = r4_n as u8;
+}
+
+// CPY imm
+#[inline(always)]
+fn op_c0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    alu_c0(s, b1);
     s.pc = pc.wrapping_add(2);
     2
+}
+
+/// CMP indx: its work after its last bus access.
+#[inline]
+fn alu_c1(s: &mut Cpu, u16: u32) {
+    let r11_c: u32 = (((u16 <= (s.a as u32)) as u32) as u8) as u32;
+    let u17: u32 = (s.a as u32).wrapping_sub(u16) & 0xff;
+    let r13_z: u32 = (((u17 == 0x0u32) as u32) as u8) as u32;
+    let u18: u32 = (u17 & 0x80u32) & 0xff;
+    let r15_n: u32 = (((u18 != 0x0u32) as u32) as u8) as u32;
+    s.c = r11_c as u8;
+    s.z = r13_z as u8;
+    s.n = r15_n as u8;
 }
 
 // CMP indx
@@ -4484,14 +5277,7 @@ fn op_c1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u14: u32 = u2;
     let u8: u32 = (u10 | u14) & 0xffff;
     let u16: u32 = bus.load(u8 as u16) as u32;
-    let r11_c: u32 = (((u16 <= (s.a as u32)) as u32) as u8) as u32;
-    let u17: u32 = (s.a as u32).wrapping_sub(u16) & 0xff;
-    let r13_z: u32 = (((u17 == 0x0u32) as u32) as u8) as u32;
-    let u18: u32 = (u17 & 0x80u32) & 0xff;
-    let r15_n: u32 = (((u18 != 0x0u32) as u32) as u8) as u32;
-    s.c = r11_c as u8;
-    s.z = r13_z as u8;
-    s.n = r15_n as u8;
+    alu_c1(s, u16);
     s.pc = pc.wrapping_add(2);
     6
 }
@@ -4503,6 +5289,19 @@ fn op_c2<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
     s.pc = pc.wrapping_add(2);
     2
+}
+
+/// DCP indx: its work after its last bus access.
+#[inline]
+fn alu_c3(s: &mut Cpu, u16: u32) {
+    let r14_c: u32 = (((u16 <= (s.a as u32)) as u32) as u8) as u32;
+    let u18: u32 = (s.a as u32).wrapping_sub(u16) & 0xff;
+    let r16_z: u32 = (((u18 == 0x0u32) as u32) as u8) as u32;
+    let u19: u32 = (u18 & 0x80u32) & 0xff;
+    let r18_n: u32 = (((u19 != 0x0u32) as u32) as u8) as u32;
+    s.c = r14_c as u8;
+    s.z = r16_z as u8;
+    s.n = r18_n as u8;
 }
 
 // DCP indx
@@ -4523,24 +5322,14 @@ fn op_c3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u17: u32 = bus.load(u8 as u16) as u32;
     let u16: u32 = u17.wrapping_sub(0x1u32) & 0xff;
     bus.store(u8 as u16, u16 as u8);
-    let r14_c: u32 = (((u16 <= (s.a as u32)) as u32) as u8) as u32;
-    let u18: u32 = (s.a as u32).wrapping_sub(u16) & 0xff;
-    let r16_z: u32 = (((u18 == 0x0u32) as u32) as u8) as u32;
-    let u19: u32 = (u18 & 0x80u32) & 0xff;
-    let r18_n: u32 = (((u19 != 0x0u32) as u32) as u8) as u32;
-    s.c = r14_c as u8;
-    s.z = r16_z as u8;
-    s.n = r18_n as u8;
+    alu_c3(s, u16);
     s.pc = pc.wrapping_add(2);
     8
 }
 
-// CPY zp
-#[inline(always)]
-fn op_c4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u0: u32 = bus.load(b1 as u16) as u32;
+/// CPY zp: its work after its last bus access.
+#[inline]
+fn alu_c4(s: &mut Cpu, u0: u32) {
     let r1_c: u32 = (((u0 <= (s.y as u32)) as u32) as u8) as u32;
     let u1: u32 = (s.y as u32).wrapping_sub(u0) & 0xff;
     let r3_z: u32 = (((u1 == 0x0u32) as u32) as u8) as u32;
@@ -4549,16 +5338,22 @@ fn op_c4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.c = r1_c as u8;
     s.z = r3_z as u8;
     s.n = r5_n as u8;
+}
+
+// CPY zp
+#[inline(always)]
+fn op_c4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u0: u32 = bus.load(b1 as u16) as u32;
+    alu_c4(s, u0);
     s.pc = pc.wrapping_add(2);
     3
 }
 
-// CMP zp
-#[inline(always)]
-fn op_c5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u0: u32 = bus.load(b1 as u16) as u32;
+/// CMP zp: its work after its last bus access.
+#[inline]
+fn alu_c5(s: &mut Cpu, u0: u32) {
     let r1_c: u32 = (((u0 <= (s.a as u32)) as u32) as u8) as u32;
     let u1: u32 = (s.a as u32).wrapping_sub(u0) & 0xff;
     let r3_z: u32 = (((u1 == 0x0u32) as u32) as u8) as u32;
@@ -4567,8 +5362,27 @@ fn op_c5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.c = r1_c as u8;
     s.z = r3_z as u8;
     s.n = r5_n as u8;
+}
+
+// CMP zp
+#[inline(always)]
+fn op_c5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u0: u32 = bus.load(b1 as u16) as u32;
+    alu_c5(s, u0);
     s.pc = pc.wrapping_add(2);
     3
+}
+
+/// DEC zp: its work after its last bus access.
+#[inline]
+fn alu_c6(s: &mut Cpu, u0: u32) {
+    let r4_z: u32 = (((u0 == 0x0u32) as u32) as u8) as u32;
+    let u2: u32 = (u0 & 0x80u32) & 0xff;
+    let r6_n: u32 = (((u2 != 0x0u32) as u32) as u8) as u32;
+    s.z = r4_z as u8;
+    s.n = r6_n as u8;
 }
 
 // DEC zp
@@ -4579,13 +5393,22 @@ fn op_c6<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u1: u32 = bus.load(b1 as u16) as u32;
     let u0: u32 = u1.wrapping_sub(0x1u32) & 0xff;
     bus.store(b1 as u16, u0 as u8);
-    let r4_z: u32 = (((u0 == 0x0u32) as u32) as u8) as u32;
-    let u2: u32 = (u0 & 0x80u32) & 0xff;
-    let r6_n: u32 = (((u2 != 0x0u32) as u32) as u8) as u32;
-    s.z = r4_z as u8;
-    s.n = r6_n as u8;
+    alu_c6(s, u0);
     s.pc = pc.wrapping_add(2);
     5
+}
+
+/// DCP zp: its work after its last bus access.
+#[inline]
+fn alu_c7(s: &mut Cpu, u0: u32) {
+    let r4_c: u32 = (((u0 <= (s.a as u32)) as u32) as u8) as u32;
+    let u2: u32 = (s.a as u32).wrapping_sub(u0) & 0xff;
+    let r6_z: u32 = (((u2 == 0x0u32) as u32) as u8) as u32;
+    let u3: u32 = (u2 & 0x80u32) & 0xff;
+    let r8_n: u32 = (((u3 != 0x0u32) as u32) as u8) as u32;
+    s.c = r4_c as u8;
+    s.z = r6_z as u8;
+    s.n = r8_n as u8;
 }
 
 // DCP zp
@@ -4596,22 +5419,14 @@ fn op_c7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u1: u32 = bus.load(b1 as u16) as u32;
     let u0: u32 = u1.wrapping_sub(0x1u32) & 0xff;
     bus.store(b1 as u16, u0 as u8);
-    let r4_c: u32 = (((u0 <= (s.a as u32)) as u32) as u8) as u32;
-    let u2: u32 = (s.a as u32).wrapping_sub(u0) & 0xff;
-    let r6_z: u32 = (((u2 == 0x0u32) as u32) as u8) as u32;
-    let u3: u32 = (u2 & 0x80u32) & 0xff;
-    let r8_n: u32 = (((u3 != 0x0u32) as u32) as u8) as u32;
-    s.c = r4_c as u8;
-    s.z = r6_z as u8;
-    s.n = r8_n as u8;
+    alu_c7(s, u0);
     s.pc = pc.wrapping_add(2);
     5
 }
 
-// INY impl
-#[inline(always)]
-fn op_c8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
+/// INY impl: its work after its last bus access.
+#[inline]
+fn alu_c8(s: &mut Cpu) {
     let r0_y: u32 = ((((s.y as u32) + 0x1u32) & 0xff) as u8) as u32;
     let r1_z: u32 = (((r0_y == 0x0u32) as u32) as u8) as u32;
     let u0: u32 = (r0_y & 0x80u32) & 0xff;
@@ -4619,15 +5434,20 @@ fn op_c8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.y = r0_y as u8;
     s.z = r1_z as u8;
     s.n = r3_n as u8;
+}
+
+// INY impl
+#[inline(always)]
+fn op_c8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    alu_c8(s);
     s.pc = pc.wrapping_add(1);
     2
 }
 
-// CMP imm
-#[inline(always)]
-fn op_c9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+/// CMP imm: its work after its last bus access.
+#[inline]
+fn alu_c9(s: &mut Cpu, b1: u32) {
     let r0_c: u32 = (((b1 <= (s.a as u32)) as u32) as u8) as u32;
     let u0: u32 = (s.a as u32).wrapping_sub(b1) & 0xff;
     let r2_z: u32 = (((u0 == 0x0u32) as u32) as u8) as u32;
@@ -4636,14 +5456,21 @@ fn op_c9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.c = r0_c as u8;
     s.z = r2_z as u8;
     s.n = r4_n as u8;
+}
+
+// CMP imm
+#[inline(always)]
+fn op_c9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    alu_c9(s, b1);
     s.pc = pc.wrapping_add(2);
     2
 }
 
-// DEX impl
-#[inline(always)]
-fn op_ca<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
+/// DEX impl: its work after its last bus access.
+#[inline]
+fn alu_ca(s: &mut Cpu) {
     let r0_x: u32 = (((s.x as u32).wrapping_sub(0x1u32) & 0xff) as u8) as u32;
     let r1_z: u32 = (((r0_x == 0x0u32) as u32) as u8) as u32;
     let u0: u32 = (r0_x & 0x80u32) & 0xff;
@@ -4651,15 +5478,20 @@ fn op_ca<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.x = r0_x as u8;
     s.z = r1_z as u8;
     s.n = r3_n as u8;
+}
+
+// DEX impl
+#[inline(always)]
+fn op_ca<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    alu_ca(s);
     s.pc = pc.wrapping_add(1);
     2
 }
 
-// SBX imm
-#[inline(always)]
-fn op_cb<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+/// SBX imm: its work after its last bus access.
+#[inline]
+fn alu_cb(s: &mut Cpu, b1: u32) {
     let u0: u32 = ((s.a as u32) & (s.x as u32)) & 0xff;
     let r1_c: u32 = (((b1 <= u0) as u32) as u8) as u32;
     let r2_x: u32 = ((u0.wrapping_sub(b1) & 0xff) as u8) as u32;
@@ -4670,8 +5502,29 @@ fn op_cb<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.x = r2_x as u8;
     s.z = r3_z as u8;
     s.n = r5_n as u8;
+}
+
+// SBX imm
+#[inline(always)]
+fn op_cb<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    alu_cb(s, b1);
     s.pc = pc.wrapping_add(2);
     2
+}
+
+/// CPY abs: its work after its last bus access.
+#[inline]
+fn alu_cc(s: &mut Cpu, u0: u32) {
+    let r1_c: u32 = (((u0 <= (s.y as u32)) as u32) as u8) as u32;
+    let u1: u32 = (s.y as u32).wrapping_sub(u0) & 0xff;
+    let r3_z: u32 = (((u1 == 0x0u32) as u32) as u8) as u32;
+    let u2: u32 = (u1 & 0x80u32) & 0xff;
+    let r5_n: u32 = (((u2 != 0x0u32) as u32) as u8) as u32;
+    s.c = r1_c as u8;
+    s.z = r3_z as u8;
+    s.n = r5_n as u8;
 }
 
 // CPY abs
@@ -4682,16 +5535,22 @@ fn op_cc<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
     let w = b1 | (b2 << 8);
     let u0: u32 = bus.load(w as u16) as u32;
-    let r1_c: u32 = (((u0 <= (s.y as u32)) as u32) as u8) as u32;
-    let u1: u32 = (s.y as u32).wrapping_sub(u0) & 0xff;
+    alu_cc(s, u0);
+    s.pc = pc.wrapping_add(3);
+    4
+}
+
+/// CMP abs: its work after its last bus access.
+#[inline]
+fn alu_cd(s: &mut Cpu, u0: u32) {
+    let r1_c: u32 = (((u0 <= (s.a as u32)) as u32) as u8) as u32;
+    let u1: u32 = (s.a as u32).wrapping_sub(u0) & 0xff;
     let r3_z: u32 = (((u1 == 0x0u32) as u32) as u8) as u32;
     let u2: u32 = (u1 & 0x80u32) & 0xff;
     let r5_n: u32 = (((u2 != 0x0u32) as u32) as u8) as u32;
     s.c = r1_c as u8;
     s.z = r3_z as u8;
     s.n = r5_n as u8;
-    s.pc = pc.wrapping_add(3);
-    4
 }
 
 // CMP abs
@@ -4702,16 +5561,19 @@ fn op_cd<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
     let w = b1 | (b2 << 8);
     let u0: u32 = bus.load(w as u16) as u32;
-    let r1_c: u32 = (((u0 <= (s.a as u32)) as u32) as u8) as u32;
-    let u1: u32 = (s.a as u32).wrapping_sub(u0) & 0xff;
-    let r3_z: u32 = (((u1 == 0x0u32) as u32) as u8) as u32;
-    let u2: u32 = (u1 & 0x80u32) & 0xff;
-    let r5_n: u32 = (((u2 != 0x0u32) as u32) as u8) as u32;
-    s.c = r1_c as u8;
-    s.z = r3_z as u8;
-    s.n = r5_n as u8;
+    alu_cd(s, u0);
     s.pc = pc.wrapping_add(3);
     4
+}
+
+/// DEC abs: its work after its last bus access.
+#[inline]
+fn alu_ce(s: &mut Cpu, u0: u32) {
+    let r4_z: u32 = (((u0 == 0x0u32) as u32) as u8) as u32;
+    let u2: u32 = (u0 & 0x80u32) & 0xff;
+    let r6_n: u32 = (((u2 != 0x0u32) as u32) as u8) as u32;
+    s.z = r4_z as u8;
+    s.n = r6_n as u8;
 }
 
 // DEC abs
@@ -4724,13 +5586,22 @@ fn op_ce<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u1: u32 = bus.load(w as u16) as u32;
     let u0: u32 = u1.wrapping_sub(0x1u32) & 0xff;
     bus.store(w as u16, u0 as u8);
-    let r4_z: u32 = (((u0 == 0x0u32) as u32) as u8) as u32;
-    let u2: u32 = (u0 & 0x80u32) & 0xff;
-    let r6_n: u32 = (((u2 != 0x0u32) as u32) as u8) as u32;
-    s.z = r4_z as u8;
-    s.n = r6_n as u8;
+    alu_ce(s, u0);
     s.pc = pc.wrapping_add(3);
     6
+}
+
+/// DCP abs: its work after its last bus access.
+#[inline]
+fn alu_cf(s: &mut Cpu, u0: u32) {
+    let r4_c: u32 = (((u0 <= (s.a as u32)) as u32) as u8) as u32;
+    let u2: u32 = (s.a as u32).wrapping_sub(u0) & 0xff;
+    let r6_z: u32 = (((u2 == 0x0u32) as u32) as u8) as u32;
+    let u3: u32 = (u2 & 0x80u32) & 0xff;
+    let r8_n: u32 = (((u3 != 0x0u32) as u32) as u8) as u32;
+    s.c = r4_c as u8;
+    s.z = r6_z as u8;
+    s.n = r8_n as u8;
 }
 
 // DCP abs
@@ -4743,14 +5614,7 @@ fn op_cf<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u1: u32 = bus.load(w as u16) as u32;
     let u0: u32 = u1.wrapping_sub(0x1u32) & 0xff;
     bus.store(w as u16, u0 as u8);
-    let r4_c: u32 = (((u0 <= (s.a as u32)) as u32) as u8) as u32;
-    let u2: u32 = (s.a as u32).wrapping_sub(u0) & 0xff;
-    let r6_z: u32 = (((u2 == 0x0u32) as u32) as u8) as u32;
-    let u3: u32 = (u2 & 0x80u32) & 0xff;
-    let r8_n: u32 = (((u3 != 0x0u32) as u32) as u8) as u32;
-    s.c = r4_c as u8;
-    s.z = r6_z as u8;
-    s.n = r8_n as u8;
+    alu_cf(s, u0);
     s.pc = pc.wrapping_add(3);
     6
 }
@@ -4761,6 +5625,19 @@ fn op_d0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
     2 + s.branch(s.z == 0, pc, b1)
+}
+
+/// CMP indy: its work after its last bus access.
+#[inline]
+fn alu_d1(s: &mut Cpu, u19: u32) {
+    let r13_c: u32 = (((u19 <= (s.a as u32)) as u32) as u8) as u32;
+    let u20: u32 = (s.a as u32).wrapping_sub(u19) & 0xff;
+    let r15_z: u32 = (((u20 == 0x0u32) as u32) as u8) as u32;
+    let u21: u32 = (u20 & 0x80u32) & 0xff;
+    let r17_n: u32 = (((u21 != 0x0u32) as u32) as u8) as u32;
+    s.c = r13_c as u8;
+    s.z = r15_z as u8;
+    s.n = r17_n as u8;
 }
 
 // CMP indy
@@ -4780,14 +5657,7 @@ fn op_d1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u16: u32 = (u14 | u2) & 0xffff;
     let u18: u32 = (u16 != u10) as u32;
     let u19: u32 = bus.load(u10 as u16) as u32;
-    let r13_c: u32 = (((u19 <= (s.a as u32)) as u32) as u8) as u32;
-    let u20: u32 = (s.a as u32).wrapping_sub(u19) & 0xff;
-    let r15_z: u32 = (((u20 == 0x0u32) as u32) as u8) as u32;
-    let u21: u32 = (u20 & 0x80u32) & 0xff;
-    let r17_n: u32 = (((u21 != 0x0u32) as u32) as u8) as u32;
-    s.c = r13_c as u8;
-    s.z = r15_z as u8;
-    s.n = r17_n as u8;
+    alu_d1(s, u19);
     s.pc = pc.wrapping_add(2);
     5 + cross(u6, s.y)
 }
@@ -4798,6 +5668,19 @@ fn op_d2<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.jam(pc);
     2
+}
+
+/// DCP indy: its work after its last bus access.
+#[inline]
+fn alu_d3(s: &mut Cpu, u14: u32) {
+    let r15_c: u32 = (((u14 <= (s.a as u32)) as u32) as u8) as u32;
+    let u20: u32 = (s.a as u32).wrapping_sub(u14) & 0xff;
+    let r17_z: u32 = (((u20 == 0x0u32) as u32) as u8) as u32;
+    let u21: u32 = (u20 & 0x80u32) & 0xff;
+    let r19_n: u32 = (((u21 != 0x0u32) as u32) as u8) as u32;
+    s.c = r15_c as u8;
+    s.z = r17_z as u8;
+    s.n = r19_n as u8;
 }
 
 // DCP indy
@@ -4818,14 +5701,7 @@ fn op_d3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u19: u32 = bus.load(u10 as u16) as u32;
     let u14: u32 = u19.wrapping_sub(0x1u32) & 0xff;
     bus.store(u10 as u16, u14 as u8);
-    let r15_c: u32 = (((u14 <= (s.a as u32)) as u32) as u8) as u32;
-    let u20: u32 = (s.a as u32).wrapping_sub(u14) & 0xff;
-    let r17_z: u32 = (((u20 == 0x0u32) as u32) as u8) as u32;
-    let u21: u32 = (u20 & 0x80u32) & 0xff;
-    let r19_n: u32 = (((u21 != 0x0u32) as u32) as u8) as u32;
-    s.c = r15_c as u8;
-    s.z = r17_z as u8;
-    s.n = r19_n as u8;
+    alu_d3(s, u14);
     s.pc = pc.wrapping_add(2);
     8
 }
@@ -4842,14 +5718,9 @@ fn op_d4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     4
 }
 
-// CMP zpx
-#[inline(always)]
-fn op_d5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u2: u32 = (b1 + (s.x as u32)) & 0xff;
-    let u0: u32 = u2;
-    let u3: u32 = bus.load(u0 as u16) as u32;
+/// CMP zpx: its work after its last bus access.
+#[inline]
+fn alu_d5(s: &mut Cpu, u3: u32) {
     let r3_c: u32 = (((u3 <= (s.a as u32)) as u32) as u8) as u32;
     let u4: u32 = (s.a as u32).wrapping_sub(u3) & 0xff;
     let r5_z: u32 = (((u4 == 0x0u32) as u32) as u8) as u32;
@@ -4858,8 +5729,29 @@ fn op_d5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.c = r3_c as u8;
     s.z = r5_z as u8;
     s.n = r7_n as u8;
+}
+
+// CMP zpx
+#[inline(always)]
+fn op_d5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u2: u32 = (b1 + (s.x as u32)) & 0xff;
+    let u0: u32 = u2;
+    let u3: u32 = bus.load(u0 as u16) as u32;
+    alu_d5(s, u3);
     s.pc = pc.wrapping_add(2);
     4
+}
+
+/// DEC zpx: its work after its last bus access.
+#[inline]
+fn alu_d6(s: &mut Cpu, u3: u32) {
+    let r6_z: u32 = (((u3 == 0x0u32) as u32) as u8) as u32;
+    let u5: u32 = (u3 & 0x80u32) & 0xff;
+    let r8_n: u32 = (((u5 != 0x0u32) as u32) as u8) as u32;
+    s.z = r6_z as u8;
+    s.n = r8_n as u8;
 }
 
 // DEC zpx
@@ -4872,13 +5764,22 @@ fn op_d6<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u4: u32 = bus.load(u0 as u16) as u32;
     let u3: u32 = u4.wrapping_sub(0x1u32) & 0xff;
     bus.store(u0 as u16, u3 as u8);
-    let r6_z: u32 = (((u3 == 0x0u32) as u32) as u8) as u32;
-    let u5: u32 = (u3 & 0x80u32) & 0xff;
-    let r8_n: u32 = (((u5 != 0x0u32) as u32) as u8) as u32;
-    s.z = r6_z as u8;
-    s.n = r8_n as u8;
+    alu_d6(s, u3);
     s.pc = pc.wrapping_add(2);
     6
+}
+
+/// DCP zpx: its work after its last bus access.
+#[inline]
+fn alu_d7(s: &mut Cpu, u3: u32) {
+    let r6_c: u32 = (((u3 <= (s.a as u32)) as u32) as u8) as u32;
+    let u5: u32 = (s.a as u32).wrapping_sub(u3) & 0xff;
+    let r8_z: u32 = (((u5 == 0x0u32) as u32) as u8) as u32;
+    let u6: u32 = (u5 & 0x80u32) & 0xff;
+    let r10_n: u32 = (((u6 != 0x0u32) as u32) as u8) as u32;
+    s.c = r6_c as u8;
+    s.z = r8_z as u8;
+    s.n = r10_n as u8;
 }
 
 // DCP zpx
@@ -4891,26 +5792,38 @@ fn op_d7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u4: u32 = bus.load(u0 as u16) as u32;
     let u3: u32 = u4.wrapping_sub(0x1u32) & 0xff;
     bus.store(u0 as u16, u3 as u8);
-    let r6_c: u32 = (((u3 <= (s.a as u32)) as u32) as u8) as u32;
-    let u5: u32 = (s.a as u32).wrapping_sub(u3) & 0xff;
-    let r8_z: u32 = (((u5 == 0x0u32) as u32) as u8) as u32;
-    let u6: u32 = (u5 & 0x80u32) & 0xff;
-    let r10_n: u32 = (((u6 != 0x0u32) as u32) as u8) as u32;
-    s.c = r6_c as u8;
-    s.z = r8_z as u8;
-    s.n = r10_n as u8;
+    alu_d7(s, u3);
     s.pc = pc.wrapping_add(2);
     6
+}
+
+/// CLD impl: its work after its last bus access.
+#[inline]
+fn alu_d8(s: &mut Cpu) {
+    let r0_d: u32 = ((0x0u32) as u8) as u32;
+    s.d = r0_d as u8;
 }
 
 // CLD impl
 #[inline(always)]
 fn op_d8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
-    let r0_d: u32 = ((0x0u32) as u8) as u32;
-    s.d = r0_d as u8;
+    alu_d8(s);
     s.pc = pc.wrapping_add(1);
     2
+}
+
+/// CMP absy: its work after its last bus access.
+#[inline]
+fn alu_d9(s: &mut Cpu, u11: u32) {
+    let r8_c: u32 = (((u11 <= (s.a as u32)) as u32) as u8) as u32;
+    let u12: u32 = (s.a as u32).wrapping_sub(u11) & 0xff;
+    let r10_z: u32 = (((u12 == 0x0u32) as u32) as u8) as u32;
+    let u13: u32 = (u12 & 0x80u32) & 0xff;
+    let r12_n: u32 = (((u13 != 0x0u32) as u32) as u8) as u32;
+    s.c = r8_c as u8;
+    s.z = r10_z as u8;
+    s.n = r12_n as u8;
 }
 
 // CMP absy
@@ -4927,14 +5840,7 @@ fn op_d9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u8: u32 = (u6 | u0) & 0xffff;
     let u10: u32 = (u8 != u2) as u32;
     let u11: u32 = bus.load(u2 as u16) as u32;
-    let r8_c: u32 = (((u11 <= (s.a as u32)) as u32) as u8) as u32;
-    let u12: u32 = (s.a as u32).wrapping_sub(u11) & 0xff;
-    let r10_z: u32 = (((u12 == 0x0u32) as u32) as u8) as u32;
-    let u13: u32 = (u12 & 0x80u32) & 0xff;
-    let r12_n: u32 = (((u13 != 0x0u32) as u32) as u8) as u32;
-    s.c = r8_c as u8;
-    s.z = r10_z as u8;
-    s.n = r12_n as u8;
+    alu_d9(s, u11);
     s.pc = pc.wrapping_add(3);
     4 + cross(w, s.y)
 }
@@ -4945,6 +5851,19 @@ fn op_da<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     s.pc = pc.wrapping_add(1);
     2
+}
+
+/// DCP absy: its work after its last bus access.
+#[inline]
+fn alu_db(s: &mut Cpu, u6: u32) {
+    let r10_c: u32 = (((u6 <= (s.a as u32)) as u32) as u8) as u32;
+    let u12: u32 = (s.a as u32).wrapping_sub(u6) & 0xff;
+    let r12_z: u32 = (((u12 == 0x0u32) as u32) as u8) as u32;
+    let u13: u32 = (u12 & 0x80u32) & 0xff;
+    let r14_n: u32 = (((u13 != 0x0u32) as u32) as u8) as u32;
+    s.c = r10_c as u8;
+    s.z = r12_z as u8;
+    s.n = r14_n as u8;
 }
 
 // DCP absy
@@ -4962,14 +5881,7 @@ fn op_db<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u11: u32 = bus.load(u2 as u16) as u32;
     let u6: u32 = u11.wrapping_sub(0x1u32) & 0xff;
     bus.store(u2 as u16, u6 as u8);
-    let r10_c: u32 = (((u6 <= (s.a as u32)) as u32) as u8) as u32;
-    let u12: u32 = (s.a as u32).wrapping_sub(u6) & 0xff;
-    let r12_z: u32 = (((u12 == 0x0u32) as u32) as u8) as u32;
-    let u13: u32 = (u12 & 0x80u32) & 0xff;
-    let r14_n: u32 = (((u13 != 0x0u32) as u32) as u8) as u32;
-    s.c = r10_c as u8;
-    s.z = r12_z as u8;
-    s.n = r14_n as u8;
+    alu_db(s, u6);
     s.pc = pc.wrapping_add(3);
     7
 }
@@ -4992,6 +5904,19 @@ fn op_dc<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     4 + cross(w, s.x)
 }
 
+/// CMP absx: its work after its last bus access.
+#[inline]
+fn alu_dd(s: &mut Cpu, u11: u32) {
+    let r8_c: u32 = (((u11 <= (s.a as u32)) as u32) as u8) as u32;
+    let u12: u32 = (s.a as u32).wrapping_sub(u11) & 0xff;
+    let r10_z: u32 = (((u12 == 0x0u32) as u32) as u8) as u32;
+    let u13: u32 = (u12 & 0x80u32) & 0xff;
+    let r12_n: u32 = (((u13 != 0x0u32) as u32) as u8) as u32;
+    s.c = r8_c as u8;
+    s.z = r10_z as u8;
+    s.n = r12_n as u8;
+}
+
 // CMP absx
 #[inline(always)]
 fn op_dd<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
@@ -5006,16 +5931,19 @@ fn op_dd<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u8: u32 = (u6 | u0) & 0xffff;
     let u10: u32 = (u8 != u2) as u32;
     let u11: u32 = bus.load(u2 as u16) as u32;
-    let r8_c: u32 = (((u11 <= (s.a as u32)) as u32) as u8) as u32;
-    let u12: u32 = (s.a as u32).wrapping_sub(u11) & 0xff;
-    let r10_z: u32 = (((u12 == 0x0u32) as u32) as u8) as u32;
-    let u13: u32 = (u12 & 0x80u32) & 0xff;
-    let r12_n: u32 = (((u13 != 0x0u32) as u32) as u8) as u32;
-    s.c = r8_c as u8;
-    s.z = r10_z as u8;
-    s.n = r12_n as u8;
+    alu_dd(s, u11);
     s.pc = pc.wrapping_add(3);
     4 + cross(w, s.x)
+}
+
+/// DEC absx: its work after its last bus access.
+#[inline]
+fn alu_de(s: &mut Cpu, u6: u32) {
+    let r10_z: u32 = (((u6 == 0x0u32) as u32) as u8) as u32;
+    let u12: u32 = (u6 & 0x80u32) & 0xff;
+    let r12_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
+    s.z = r10_z as u8;
+    s.n = r12_n as u8;
 }
 
 // DEC absx
@@ -5033,13 +5961,22 @@ fn op_de<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u11: u32 = bus.load(u2 as u16) as u32;
     let u6: u32 = u11.wrapping_sub(0x1u32) & 0xff;
     bus.store(u2 as u16, u6 as u8);
-    let r10_z: u32 = (((u6 == 0x0u32) as u32) as u8) as u32;
-    let u12: u32 = (u6 & 0x80u32) & 0xff;
-    let r12_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
-    s.z = r10_z as u8;
-    s.n = r12_n as u8;
+    alu_de(s, u6);
     s.pc = pc.wrapping_add(3);
     7
+}
+
+/// DCP absx: its work after its last bus access.
+#[inline]
+fn alu_df(s: &mut Cpu, u6: u32) {
+    let r10_c: u32 = (((u6 <= (s.a as u32)) as u32) as u8) as u32;
+    let u12: u32 = (s.a as u32).wrapping_sub(u6) & 0xff;
+    let r12_z: u32 = (((u12 == 0x0u32) as u32) as u8) as u32;
+    let u13: u32 = (u12 & 0x80u32) & 0xff;
+    let r14_n: u32 = (((u13 != 0x0u32) as u32) as u8) as u32;
+    s.c = r10_c as u8;
+    s.z = r12_z as u8;
+    s.n = r14_n as u8;
 }
 
 // DCP absx
@@ -5057,23 +5994,14 @@ fn op_df<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u11: u32 = bus.load(u2 as u16) as u32;
     let u6: u32 = u11.wrapping_sub(0x1u32) & 0xff;
     bus.store(u2 as u16, u6 as u8);
-    let r10_c: u32 = (((u6 <= (s.a as u32)) as u32) as u8) as u32;
-    let u12: u32 = (s.a as u32).wrapping_sub(u6) & 0xff;
-    let r12_z: u32 = (((u12 == 0x0u32) as u32) as u8) as u32;
-    let u13: u32 = (u12 & 0x80u32) & 0xff;
-    let r14_n: u32 = (((u13 != 0x0u32) as u32) as u8) as u32;
-    s.c = r10_c as u8;
-    s.z = r12_z as u8;
-    s.n = r14_n as u8;
+    alu_df(s, u6);
     s.pc = pc.wrapping_add(3);
     7
 }
 
-// CPX imm
-#[inline(always)]
-fn op_e0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+/// CPX imm: its work after its last bus access.
+#[inline]
+fn alu_e0(s: &mut Cpu, b1: u32) {
     let r0_c: u32 = (((b1 <= (s.x as u32)) as u32) as u8) as u32;
     let u0: u32 = (s.x as u32).wrapping_sub(b1) & 0xff;
     let r2_z: u32 = (((u0 == 0x0u32) as u32) as u8) as u32;
@@ -5082,26 +6010,21 @@ fn op_e0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.c = r0_c as u8;
     s.z = r2_z as u8;
     s.n = r4_n as u8;
+}
+
+// CPX imm
+#[inline(always)]
+fn op_e0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    alu_e0(s, b1);
     s.pc = pc.wrapping_add(2);
     2
 }
 
-// SBC indx
-#[inline(always)]
-fn op_e1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u0: u32 = (b1 + (s.x as u32)) & 0xff;
-    let u1: u32 = (u0 + 0x1u32) & 0xff;
-    let u3: u32 = u0;
-    let u2: u32 = bus.load(u3 as u16) as u32;
-    let u6: u32 = u1;
-    let u5: u32 = bus.load(u6 as u16) as u32;
-    let u12: u32 = u5;
-    let u10: u32 = (u12 << 0x8u32) & 0xffff;
-    let u14: u32 = u2;
-    let u8: u32 = (u10 | u14) & 0xffff;
-    let u16: u32 = bus.load(u8 as u16) as u32;
+/// SBC indx: its work after its last bus access.
+#[inline]
+fn alu_e1(s: &mut Cpu, u16: u32) {
     let u17: u32 = 0x1u32.wrapping_sub((s.c as u32)) & 0xff;
     let u18: u32 = ((s.a as u32) & 0xfu32) & 0xff;
     let u19: u32 = (u16 & 0xfu32) & 0xff;
@@ -5150,6 +6073,25 @@ fn op_e1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r50_a as u8;
     s.z = r51_z as u8;
     s.n = r53_n as u8;
+}
+
+// SBC indx
+#[inline(always)]
+fn op_e1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u0: u32 = (b1 + (s.x as u32)) & 0xff;
+    let u1: u32 = (u0 + 0x1u32) & 0xff;
+    let u3: u32 = u0;
+    let u2: u32 = bus.load(u3 as u16) as u32;
+    let u6: u32 = u1;
+    let u5: u32 = bus.load(u6 as u16) as u32;
+    let u12: u32 = u5;
+    let u10: u32 = (u12 << 0x8u32) & 0xffff;
+    let u14: u32 = u2;
+    let u8: u32 = (u10 | u14) & 0xffff;
+    let u16: u32 = bus.load(u8 as u16) as u32;
+    alu_e1(s, u16);
     s.pc = pc.wrapping_add(2);
     6
 }
@@ -5163,24 +6105,9 @@ fn op_e2<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     2
 }
 
-// ISC indx
-#[inline(always)]
-fn op_e3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u0: u32 = (b1 + (s.x as u32)) & 0xff;
-    let u1: u32 = (u0 + 0x1u32) & 0xff;
-    let u3: u32 = u0;
-    let u2: u32 = bus.load(u3 as u16) as u32;
-    let u6: u32 = u1;
-    let u5: u32 = bus.load(u6 as u16) as u32;
-    let u12: u32 = u5;
-    let u10: u32 = (u12 << 0x8u32) & 0xffff;
-    let u14: u32 = u2;
-    let u8: u32 = (u10 | u14) & 0xffff;
-    let u17: u32 = bus.load(u8 as u16) as u32;
-    let u16: u32 = (u17 + 0x1u32) & 0xff;
-    bus.store(u8 as u16, u16 as u8);
+/// ISC indx: its work after its last bus access.
+#[inline]
+fn alu_e3(s: &mut Cpu, u16: u32) {
     let u18: u32 = 0x1u32.wrapping_sub((s.c as u32)) & 0xff;
     let u19: u32 = ((s.a as u32) & 0xfu32) & 0xff;
     let u20: u32 = (u16 & 0xfu32) & 0xff;
@@ -5229,16 +6156,34 @@ fn op_e3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r53_a as u8;
     s.z = r54_z as u8;
     s.n = r56_n as u8;
+}
+
+// ISC indx
+#[inline(always)]
+fn op_e3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u0: u32 = (b1 + (s.x as u32)) & 0xff;
+    let u1: u32 = (u0 + 0x1u32) & 0xff;
+    let u3: u32 = u0;
+    let u2: u32 = bus.load(u3 as u16) as u32;
+    let u6: u32 = u1;
+    let u5: u32 = bus.load(u6 as u16) as u32;
+    let u12: u32 = u5;
+    let u10: u32 = (u12 << 0x8u32) & 0xffff;
+    let u14: u32 = u2;
+    let u8: u32 = (u10 | u14) & 0xffff;
+    let u17: u32 = bus.load(u8 as u16) as u32;
+    let u16: u32 = (u17 + 0x1u32) & 0xff;
+    bus.store(u8 as u16, u16 as u8);
+    alu_e3(s, u16);
     s.pc = pc.wrapping_add(2);
     8
 }
 
-// CPX zp
-#[inline(always)]
-fn op_e4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u0: u32 = bus.load(b1 as u16) as u32;
+/// CPX zp: its work after its last bus access.
+#[inline]
+fn alu_e4(s: &mut Cpu, u0: u32) {
     let r1_c: u32 = (((u0 <= (s.x as u32)) as u32) as u8) as u32;
     let u1: u32 = (s.x as u32).wrapping_sub(u0) & 0xff;
     let r3_z: u32 = (((u1 == 0x0u32) as u32) as u8) as u32;
@@ -5247,16 +6192,22 @@ fn op_e4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.c = r1_c as u8;
     s.z = r3_z as u8;
     s.n = r5_n as u8;
+}
+
+// CPX zp
+#[inline(always)]
+fn op_e4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u0: u32 = bus.load(b1 as u16) as u32;
+    alu_e4(s, u0);
     s.pc = pc.wrapping_add(2);
     3
 }
 
-// SBC zp
-#[inline(always)]
-fn op_e5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u0: u32 = bus.load(b1 as u16) as u32;
+/// SBC zp: its work after its last bus access.
+#[inline]
+fn alu_e5(s: &mut Cpu, u0: u32) {
     let u1: u32 = 0x1u32.wrapping_sub((s.c as u32)) & 0xff;
     let u2: u32 = ((s.a as u32) & 0xfu32) & 0xff;
     let u3: u32 = (u0 & 0xfu32) & 0xff;
@@ -5305,8 +6256,27 @@ fn op_e5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r40_a as u8;
     s.z = r41_z as u8;
     s.n = r43_n as u8;
+}
+
+// SBC zp
+#[inline(always)]
+fn op_e5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u0: u32 = bus.load(b1 as u16) as u32;
+    alu_e5(s, u0);
     s.pc = pc.wrapping_add(2);
     3
+}
+
+/// INC zp: its work after its last bus access.
+#[inline]
+fn alu_e6(s: &mut Cpu, u0: u32) {
+    let r4_z: u32 = (((u0 == 0x0u32) as u32) as u8) as u32;
+    let u2: u32 = (u0 & 0x80u32) & 0xff;
+    let r6_n: u32 = (((u2 != 0x0u32) as u32) as u8) as u32;
+    s.z = r4_z as u8;
+    s.n = r6_n as u8;
 }
 
 // INC zp
@@ -5317,23 +6287,14 @@ fn op_e6<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u1: u32 = bus.load(b1 as u16) as u32;
     let u0: u32 = (u1 + 0x1u32) & 0xff;
     bus.store(b1 as u16, u0 as u8);
-    let r4_z: u32 = (((u0 == 0x0u32) as u32) as u8) as u32;
-    let u2: u32 = (u0 & 0x80u32) & 0xff;
-    let r6_n: u32 = (((u2 != 0x0u32) as u32) as u8) as u32;
-    s.z = r4_z as u8;
-    s.n = r6_n as u8;
+    alu_e6(s, u0);
     s.pc = pc.wrapping_add(2);
     5
 }
 
-// ISC zp
-#[inline(always)]
-fn op_e7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u1: u32 = bus.load(b1 as u16) as u32;
-    let u0: u32 = (u1 + 0x1u32) & 0xff;
-    bus.store(b1 as u16, u0 as u8);
+/// ISC zp: its work after its last bus access.
+#[inline]
+fn alu_e7(s: &mut Cpu, u0: u32) {
     let u2: u32 = 0x1u32.wrapping_sub((s.c as u32)) & 0xff;
     let u3: u32 = ((s.a as u32) & 0xfu32) & 0xff;
     let u4: u32 = (u0 & 0xfu32) & 0xff;
@@ -5382,14 +6343,24 @@ fn op_e7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r43_a as u8;
     s.z = r44_z as u8;
     s.n = r46_n as u8;
+}
+
+// ISC zp
+#[inline(always)]
+fn op_e7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u1: u32 = bus.load(b1 as u16) as u32;
+    let u0: u32 = (u1 + 0x1u32) & 0xff;
+    bus.store(b1 as u16, u0 as u8);
+    alu_e7(s, u0);
     s.pc = pc.wrapping_add(2);
     5
 }
 
-// INX impl
-#[inline(always)]
-fn op_e8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
+/// INX impl: its work after its last bus access.
+#[inline]
+fn alu_e8(s: &mut Cpu) {
     let r0_x: u32 = ((((s.x as u32) + 0x1u32) & 0xff) as u8) as u32;
     let r1_z: u32 = (((r0_x == 0x0u32) as u32) as u8) as u32;
     let u0: u32 = (r0_x & 0x80u32) & 0xff;
@@ -5397,15 +6368,20 @@ fn op_e8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.x = r0_x as u8;
     s.z = r1_z as u8;
     s.n = r3_n as u8;
+}
+
+// INX impl
+#[inline(always)]
+fn op_e8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    alu_e8(s);
     s.pc = pc.wrapping_add(1);
     2
 }
 
-// SBC imm
-#[inline(always)]
-fn op_e9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+/// SBC imm: its work after its last bus access.
+#[inline]
+fn alu_e9(s: &mut Cpu, b1: u32) {
     let u0: u32 = 0x1u32.wrapping_sub((s.c as u32)) & 0xff;
     let u1: u32 = ((s.a as u32) & 0xfu32) & 0xff;
     let u2: u32 = (b1 & 0xfu32) & 0xff;
@@ -5454,6 +6430,14 @@ fn op_e9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r39_a as u8;
     s.z = r40_z as u8;
     s.n = r42_n as u8;
+}
+
+// SBC imm
+#[inline(always)]
+fn op_e9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    alu_e9(s, b1);
     s.pc = pc.wrapping_add(2);
     2
 }
@@ -5466,11 +6450,9 @@ fn op_ea<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     2
 }
 
-// SBC imm
-#[inline(always)]
-fn op_eb<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+/// SBC imm: its work after its last bus access.
+#[inline]
+fn alu_eb(s: &mut Cpu, b1: u32) {
     let u0: u32 = 0x1u32.wrapping_sub((s.c as u32)) & 0xff;
     let u1: u32 = ((s.a as u32) & 0xfu32) & 0xff;
     let u2: u32 = (b1 & 0xfu32) & 0xff;
@@ -5519,8 +6501,29 @@ fn op_eb<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r39_a as u8;
     s.z = r40_z as u8;
     s.n = r42_n as u8;
+}
+
+// SBC imm
+#[inline(always)]
+fn op_eb<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    alu_eb(s, b1);
     s.pc = pc.wrapping_add(2);
     2
+}
+
+/// CPX abs: its work after its last bus access.
+#[inline]
+fn alu_ec(s: &mut Cpu, u0: u32) {
+    let r1_c: u32 = (((u0 <= (s.x as u32)) as u32) as u8) as u32;
+    let u1: u32 = (s.x as u32).wrapping_sub(u0) & 0xff;
+    let r3_z: u32 = (((u1 == 0x0u32) as u32) as u8) as u32;
+    let u2: u32 = (u1 & 0x80u32) & 0xff;
+    let r5_n: u32 = (((u2 != 0x0u32) as u32) as u8) as u32;
+    s.c = r1_c as u8;
+    s.z = r3_z as u8;
+    s.n = r5_n as u8;
 }
 
 // CPX abs
@@ -5531,26 +6534,14 @@ fn op_ec<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
     let w = b1 | (b2 << 8);
     let u0: u32 = bus.load(w as u16) as u32;
-    let r1_c: u32 = (((u0 <= (s.x as u32)) as u32) as u8) as u32;
-    let u1: u32 = (s.x as u32).wrapping_sub(u0) & 0xff;
-    let r3_z: u32 = (((u1 == 0x0u32) as u32) as u8) as u32;
-    let u2: u32 = (u1 & 0x80u32) & 0xff;
-    let r5_n: u32 = (((u2 != 0x0u32) as u32) as u8) as u32;
-    s.c = r1_c as u8;
-    s.z = r3_z as u8;
-    s.n = r5_n as u8;
+    alu_ec(s, u0);
     s.pc = pc.wrapping_add(3);
     4
 }
 
-// SBC abs
-#[inline(always)]
-fn op_ed<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
-    let w = b1 | (b2 << 8);
-    let u0: u32 = bus.load(w as u16) as u32;
+/// SBC abs: its work after its last bus access.
+#[inline]
+fn alu_ed(s: &mut Cpu, u0: u32) {
     let u1: u32 = 0x1u32.wrapping_sub((s.c as u32)) & 0xff;
     let u2: u32 = ((s.a as u32) & 0xfu32) & 0xff;
     let u3: u32 = (u0 & 0xfu32) & 0xff;
@@ -5599,8 +6590,29 @@ fn op_ed<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r40_a as u8;
     s.z = r41_z as u8;
     s.n = r43_n as u8;
+}
+
+// SBC abs
+#[inline(always)]
+fn op_ed<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
+    let w = b1 | (b2 << 8);
+    let u0: u32 = bus.load(w as u16) as u32;
+    alu_ed(s, u0);
     s.pc = pc.wrapping_add(3);
     4
+}
+
+/// INC abs: its work after its last bus access.
+#[inline]
+fn alu_ee(s: &mut Cpu, u0: u32) {
+    let r4_z: u32 = (((u0 == 0x0u32) as u32) as u8) as u32;
+    let u2: u32 = (u0 & 0x80u32) & 0xff;
+    let r6_n: u32 = (((u2 != 0x0u32) as u32) as u8) as u32;
+    s.z = r4_z as u8;
+    s.n = r6_n as u8;
 }
 
 // INC abs
@@ -5613,25 +6625,14 @@ fn op_ee<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u1: u32 = bus.load(w as u16) as u32;
     let u0: u32 = (u1 + 0x1u32) & 0xff;
     bus.store(w as u16, u0 as u8);
-    let r4_z: u32 = (((u0 == 0x0u32) as u32) as u8) as u32;
-    let u2: u32 = (u0 & 0x80u32) & 0xff;
-    let r6_n: u32 = (((u2 != 0x0u32) as u32) as u8) as u32;
-    s.z = r4_z as u8;
-    s.n = r6_n as u8;
+    alu_ee(s, u0);
     s.pc = pc.wrapping_add(3);
     6
 }
 
-// ISC abs
-#[inline(always)]
-fn op_ef<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
-    let w = b1 | (b2 << 8);
-    let u1: u32 = bus.load(w as u16) as u32;
-    let u0: u32 = (u1 + 0x1u32) & 0xff;
-    bus.store(w as u16, u0 as u8);
+/// ISC abs: its work after its last bus access.
+#[inline]
+fn alu_ef(s: &mut Cpu, u0: u32) {
     let u2: u32 = 0x1u32.wrapping_sub((s.c as u32)) & 0xff;
     let u3: u32 = ((s.a as u32) & 0xfu32) & 0xff;
     let u4: u32 = (u0 & 0xfu32) & 0xff;
@@ -5680,6 +6681,19 @@ fn op_ef<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r43_a as u8;
     s.z = r44_z as u8;
     s.n = r46_n as u8;
+}
+
+// ISC abs
+#[inline(always)]
+fn op_ef<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
+    let w = b1 | (b2 << 8);
+    let u1: u32 = bus.load(w as u16) as u32;
+    let u0: u32 = (u1 + 0x1u32) & 0xff;
+    bus.store(w as u16, u0 as u8);
+    alu_ef(s, u0);
     s.pc = pc.wrapping_add(3);
     6
 }
@@ -5692,23 +6706,9 @@ fn op_f0<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     2 + s.branch(s.z == 1, pc, b1)
 }
 
-// SBC indy
-#[inline(always)]
-fn op_f1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u0: u32 = bus.load(b1 as u16) as u32;
-    let u1: u32 = bus.load(((b1 + 1) & 0xff) as u16) as u32;
-    let u4: u32 = u1;
-    let u2: u32 = (u4 << 0x8u32) & 0xffff;
-    let u8: u32 = u0;
-    let u6: u32 = (u2 | u8) & 0xffff;
-    let u12: u32 = (s.y as u32);
-    let u10: u32 = (u6 + u12) & 0xffff;
-    let u14: u32 = (u10 & 0xffu32) & 0xffff;
-    let u16: u32 = (u14 | u2) & 0xffff;
-    let u18: u32 = (u16 != u10) as u32;
-    let u19: u32 = bus.load(u10 as u16) as u32;
+/// SBC indy: its work after its last bus access.
+#[inline]
+fn alu_f1(s: &mut Cpu, u19: u32) {
     let u20: u32 = 0x1u32.wrapping_sub((s.c as u32)) & 0xff;
     let u21: u32 = ((s.a as u32) & 0xfu32) & 0xff;
     let u22: u32 = (u19 & 0xfu32) & 0xff;
@@ -5757,6 +6757,26 @@ fn op_f1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r52_a as u8;
     s.z = r53_z as u8;
     s.n = r55_n as u8;
+}
+
+// SBC indy
+#[inline(always)]
+fn op_f1<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u0: u32 = bus.load(b1 as u16) as u32;
+    let u1: u32 = bus.load(((b1 + 1) & 0xff) as u16) as u32;
+    let u4: u32 = u1;
+    let u2: u32 = (u4 << 0x8u32) & 0xffff;
+    let u8: u32 = u0;
+    let u6: u32 = (u2 | u8) & 0xffff;
+    let u12: u32 = (s.y as u32);
+    let u10: u32 = (u6 + u12) & 0xffff;
+    let u14: u32 = (u10 & 0xffu32) & 0xffff;
+    let u16: u32 = (u14 | u2) & 0xffff;
+    let u18: u32 = (u16 != u10) as u32;
+    let u19: u32 = bus.load(u10 as u16) as u32;
+    alu_f1(s, u19);
     s.pc = pc.wrapping_add(2);
     5 + cross(u6, s.y)
 }
@@ -5769,24 +6789,9 @@ fn op_f2<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     2
 }
 
-// ISC indy
-#[inline(always)]
-fn op_f3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u0: u32 = bus.load(b1 as u16) as u32;
-    let u1: u32 = bus.load(((b1 + 1) & 0xff) as u16) as u32;
-    let u4: u32 = u1;
-    let u2: u32 = (u4 << 0x8u32) & 0xffff;
-    let u8: u32 = u0;
-    let u6: u32 = (u2 | u8) & 0xffff;
-    let u12: u32 = (s.y as u32);
-    let u10: u32 = (u6 + u12) & 0xffff;
-    let u15: u32 = (u10 & 0xffu32) & 0xffff;
-    let u17: u32 = (u15 | u2) & 0xffff;
-    let u19: u32 = bus.load(u10 as u16) as u32;
-    let u14: u32 = (u19 + 0x1u32) & 0xff;
-    bus.store(u10 as u16, u14 as u8);
+/// ISC indy: its work after its last bus access.
+#[inline]
+fn alu_f3(s: &mut Cpu, u14: u32) {
     let u20: u32 = 0x1u32.wrapping_sub((s.c as u32)) & 0xff;
     let u21: u32 = ((s.a as u32) & 0xfu32) & 0xff;
     let u22: u32 = (u14 & 0xfu32) & 0xff;
@@ -5835,6 +6840,27 @@ fn op_f3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r54_a as u8;
     s.z = r55_z as u8;
     s.n = r57_n as u8;
+}
+
+// ISC indy
+#[inline(always)]
+fn op_f3<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u0: u32 = bus.load(b1 as u16) as u32;
+    let u1: u32 = bus.load(((b1 + 1) & 0xff) as u16) as u32;
+    let u4: u32 = u1;
+    let u2: u32 = (u4 << 0x8u32) & 0xffff;
+    let u8: u32 = u0;
+    let u6: u32 = (u2 | u8) & 0xffff;
+    let u12: u32 = (s.y as u32);
+    let u10: u32 = (u6 + u12) & 0xffff;
+    let u15: u32 = (u10 & 0xffu32) & 0xffff;
+    let u17: u32 = (u15 | u2) & 0xffff;
+    let u19: u32 = bus.load(u10 as u16) as u32;
+    let u14: u32 = (u19 + 0x1u32) & 0xff;
+    bus.store(u10 as u16, u14 as u8);
+    alu_f3(s, u14);
     s.pc = pc.wrapping_add(2);
     8
 }
@@ -5851,14 +6877,9 @@ fn op_f4<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     4
 }
 
-// SBC zpx
-#[inline(always)]
-fn op_f5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u2: u32 = (b1 + (s.x as u32)) & 0xff;
-    let u0: u32 = u2;
-    let u3: u32 = bus.load(u0 as u16) as u32;
+/// SBC zpx: its work after its last bus access.
+#[inline]
+fn alu_f5(s: &mut Cpu, u3: u32) {
     let u4: u32 = 0x1u32.wrapping_sub((s.c as u32)) & 0xff;
     let u5: u32 = ((s.a as u32) & 0xfu32) & 0xff;
     let u6: u32 = (u3 & 0xfu32) & 0xff;
@@ -5907,8 +6928,29 @@ fn op_f5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r42_a as u8;
     s.z = r43_z as u8;
     s.n = r45_n as u8;
+}
+
+// SBC zpx
+#[inline(always)]
+fn op_f5<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u2: u32 = (b1 + (s.x as u32)) & 0xff;
+    let u0: u32 = u2;
+    let u3: u32 = bus.load(u0 as u16) as u32;
+    alu_f5(s, u3);
     s.pc = pc.wrapping_add(2);
     4
+}
+
+/// INC zpx: its work after its last bus access.
+#[inline]
+fn alu_f6(s: &mut Cpu, u3: u32) {
+    let r6_z: u32 = (((u3 == 0x0u32) as u32) as u8) as u32;
+    let u5: u32 = (u3 & 0x80u32) & 0xff;
+    let r8_n: u32 = (((u5 != 0x0u32) as u32) as u8) as u32;
+    s.z = r6_z as u8;
+    s.n = r8_n as u8;
 }
 
 // INC zpx
@@ -5921,25 +6963,14 @@ fn op_f6<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u4: u32 = bus.load(u0 as u16) as u32;
     let u3: u32 = (u4 + 0x1u32) & 0xff;
     bus.store(u0 as u16, u3 as u8);
-    let r6_z: u32 = (((u3 == 0x0u32) as u32) as u8) as u32;
-    let u5: u32 = (u3 & 0x80u32) & 0xff;
-    let r8_n: u32 = (((u5 != 0x0u32) as u32) as u8) as u32;
-    s.z = r6_z as u8;
-    s.n = r8_n as u8;
+    alu_f6(s, u3);
     s.pc = pc.wrapping_add(2);
     6
 }
 
-// ISC zpx
-#[inline(always)]
-fn op_f7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u2: u32 = (b1 + (s.x as u32)) & 0xff;
-    let u0: u32 = u2;
-    let u4: u32 = bus.load(u0 as u16) as u32;
-    let u3: u32 = (u4 + 0x1u32) & 0xff;
-    bus.store(u0 as u16, u3 as u8);
+/// ISC zpx: its work after its last bus access.
+#[inline]
+fn alu_f7(s: &mut Cpu, u3: u32) {
     let u5: u32 = 0x1u32.wrapping_sub((s.c as u32)) & 0xff;
     let u6: u32 = ((s.a as u32) & 0xfu32) & 0xff;
     let u7: u32 = (u3 & 0xfu32) & 0xff;
@@ -5988,34 +7019,42 @@ fn op_f7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r45_a as u8;
     s.z = r46_z as u8;
     s.n = r48_n as u8;
+}
+
+// ISC zpx
+#[inline(always)]
+fn op_f7<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let u2: u32 = (b1 + (s.x as u32)) & 0xff;
+    let u0: u32 = u2;
+    let u4: u32 = bus.load(u0 as u16) as u32;
+    let u3: u32 = (u4 + 0x1u32) & 0xff;
+    bus.store(u0 as u16, u3 as u8);
+    alu_f7(s, u3);
     s.pc = pc.wrapping_add(2);
     6
+}
+
+/// SED impl: its work after its last bus access.
+#[inline]
+fn alu_f8(s: &mut Cpu) {
+    let r0_d: u32 = ((0x1u32) as u8) as u32;
+    s.d = r0_d as u8;
 }
 
 // SED impl
 #[inline(always)]
 fn op_f8<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
-    let r0_d: u32 = ((0x1u32) as u8) as u32;
-    s.d = r0_d as u8;
+    alu_f8(s);
     s.pc = pc.wrapping_add(1);
     2
 }
 
-// SBC absy
-#[inline(always)]
-fn op_f9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
-    let w = b1 | (b2 << 8);
-    let u0: u32 = (w & 0xff00u32) & 0xffff;
-    let u4: u32 = (s.y as u32);
-    let u2: u32 = (w + u4) & 0xffff;
-    let u6: u32 = (u2 & 0xffu32) & 0xffff;
-    let u8: u32 = (u6 | u0) & 0xffff;
-    let u10: u32 = (u8 != u2) as u32;
-    let u11: u32 = bus.load(u2 as u16) as u32;
+/// SBC absy: its work after its last bus access.
+#[inline]
+fn alu_f9(s: &mut Cpu, u11: u32) {
     let u12: u32 = 0x1u32.wrapping_sub((s.c as u32)) & 0xff;
     let u13: u32 = ((s.a as u32) & 0xfu32) & 0xff;
     let u14: u32 = (u11 & 0xfu32) & 0xff;
@@ -6064,6 +7103,23 @@ fn op_f9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r47_a as u8;
     s.z = r48_z as u8;
     s.n = r50_n as u8;
+}
+
+// SBC absy
+#[inline(always)]
+fn op_f9<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
+    let w = b1 | (b2 << 8);
+    let u0: u32 = (w & 0xff00u32) & 0xffff;
+    let u4: u32 = (s.y as u32);
+    let u2: u32 = (w + u4) & 0xffff;
+    let u6: u32 = (u2 & 0xffu32) & 0xffff;
+    let u8: u32 = (u6 | u0) & 0xffff;
+    let u10: u32 = (u8 != u2) as u32;
+    let u11: u32 = bus.load(u2 as u16) as u32;
+    alu_f9(s, u11);
     s.pc = pc.wrapping_add(3);
     4 + cross(w, s.y)
 }
@@ -6076,21 +7132,9 @@ fn op_fa<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     2
 }
 
-// ISC absy
-#[inline(always)]
-fn op_fb<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
-    let w = b1 | (b2 << 8);
-    let u0: u32 = (w & 0xff00u32) & 0xffff;
-    let u4: u32 = (s.y as u32);
-    let u2: u32 = (w + u4) & 0xffff;
-    let u7: u32 = (u2 & 0xffu32) & 0xffff;
-    let u9: u32 = (u7 | u0) & 0xffff;
-    let u11: u32 = bus.load(u2 as u16) as u32;
-    let u6: u32 = (u11 + 0x1u32) & 0xff;
-    bus.store(u2 as u16, u6 as u8);
+/// ISC absy: its work after its last bus access.
+#[inline]
+fn alu_fb(s: &mut Cpu, u6: u32) {
     let u12: u32 = 0x1u32.wrapping_sub((s.c as u32)) & 0xff;
     let u13: u32 = ((s.a as u32) & 0xfu32) & 0xff;
     let u14: u32 = (u6 & 0xfu32) & 0xff;
@@ -6139,6 +7183,24 @@ fn op_fb<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r49_a as u8;
     s.z = r50_z as u8;
     s.n = r52_n as u8;
+}
+
+// ISC absy
+#[inline(always)]
+fn op_fb<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
+    let w = b1 | (b2 << 8);
+    let u0: u32 = (w & 0xff00u32) & 0xffff;
+    let u4: u32 = (s.y as u32);
+    let u2: u32 = (w + u4) & 0xffff;
+    let u7: u32 = (u2 & 0xffu32) & 0xffff;
+    let u9: u32 = (u7 | u0) & 0xffff;
+    let u11: u32 = bus.load(u2 as u16) as u32;
+    let u6: u32 = (u11 + 0x1u32) & 0xff;
+    bus.store(u2 as u16, u6 as u8);
+    alu_fb(s, u6);
     s.pc = pc.wrapping_add(3);
     7
 }
@@ -6161,20 +7223,9 @@ fn op_fc<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     4 + cross(w, s.x)
 }
 
-// SBC absx
-#[inline(always)]
-fn op_fd<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
-    let w = b1 | (b2 << 8);
-    let u0: u32 = (w & 0xff00u32) & 0xffff;
-    let u4: u32 = (s.x as u32);
-    let u2: u32 = (w + u4) & 0xffff;
-    let u6: u32 = (u2 & 0xffu32) & 0xffff;
-    let u8: u32 = (u6 | u0) & 0xffff;
-    let u10: u32 = (u8 != u2) as u32;
-    let u11: u32 = bus.load(u2 as u16) as u32;
+/// SBC absx: its work after its last bus access.
+#[inline]
+fn alu_fd(s: &mut Cpu, u11: u32) {
     let u12: u32 = 0x1u32.wrapping_sub((s.c as u32)) & 0xff;
     let u13: u32 = ((s.a as u32) & 0xfu32) & 0xff;
     let u14: u32 = (u11 & 0xfu32) & 0xff;
@@ -6223,8 +7274,35 @@ fn op_fd<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r47_a as u8;
     s.z = r48_z as u8;
     s.n = r50_n as u8;
+}
+
+// SBC absx
+#[inline(always)]
+fn op_fd<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
+    let w = b1 | (b2 << 8);
+    let u0: u32 = (w & 0xff00u32) & 0xffff;
+    let u4: u32 = (s.x as u32);
+    let u2: u32 = (w + u4) & 0xffff;
+    let u6: u32 = (u2 & 0xffu32) & 0xffff;
+    let u8: u32 = (u6 | u0) & 0xffff;
+    let u10: u32 = (u8 != u2) as u32;
+    let u11: u32 = bus.load(u2 as u16) as u32;
+    alu_fd(s, u11);
     s.pc = pc.wrapping_add(3);
     4 + cross(w, s.x)
+}
+
+/// INC absx: its work after its last bus access.
+#[inline]
+fn alu_fe(s: &mut Cpu, u6: u32) {
+    let r10_z: u32 = (((u6 == 0x0u32) as u32) as u8) as u32;
+    let u12: u32 = (u6 & 0x80u32) & 0xff;
+    let r12_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
+    s.z = r10_z as u8;
+    s.n = r12_n as u8;
 }
 
 // INC absx
@@ -6242,30 +7320,14 @@ fn op_fe<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     let u11: u32 = bus.load(u2 as u16) as u32;
     let u6: u32 = (u11 + 0x1u32) & 0xff;
     bus.store(u2 as u16, u6 as u8);
-    let r10_z: u32 = (((u6 == 0x0u32) as u32) as u8) as u32;
-    let u12: u32 = (u6 & 0x80u32) & 0xff;
-    let r12_n: u32 = (((u12 != 0x0u32) as u32) as u8) as u32;
-    s.z = r10_z as u8;
-    s.n = r12_n as u8;
+    alu_fe(s, u6);
     s.pc = pc.wrapping_add(3);
     7
 }
 
-// ISC absx
-#[inline(always)]
-fn op_ff<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
-    bus.sync(s);
-    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
-    let w = b1 | (b2 << 8);
-    let u0: u32 = (w & 0xff00u32) & 0xffff;
-    let u4: u32 = (s.x as u32);
-    let u2: u32 = (w + u4) & 0xffff;
-    let u7: u32 = (u2 & 0xffu32) & 0xffff;
-    let u9: u32 = (u7 | u0) & 0xffff;
-    let u11: u32 = bus.load(u2 as u16) as u32;
-    let u6: u32 = (u11 + 0x1u32) & 0xff;
-    bus.store(u2 as u16, u6 as u8);
+/// ISC absx: its work after its last bus access.
+#[inline]
+fn alu_ff(s: &mut Cpu, u6: u32) {
     let u12: u32 = 0x1u32.wrapping_sub((s.c as u32)) & 0xff;
     let u13: u32 = ((s.a as u32) & 0xfu32) & 0xff;
     let u14: u32 = (u6 & 0xfu32) & 0xff;
@@ -6314,6 +7376,24 @@ fn op_ff<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     s.a = r49_a as u8;
     s.z = r50_z as u8;
     s.n = r52_n as u8;
+}
+
+// ISC absx
+#[inline(always)]
+fn op_ff<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
+    bus.sync(s);
+    let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
+    let b2 = bus.fetch(pc.wrapping_add(2)) as u32;
+    let w = b1 | (b2 << 8);
+    let u0: u32 = (w & 0xff00u32) & 0xffff;
+    let u4: u32 = (s.x as u32);
+    let u2: u32 = (w + u4) & 0xffff;
+    let u7: u32 = (u2 & 0xffu32) & 0xffff;
+    let u9: u32 = (u7 | u0) & 0xffff;
+    let u11: u32 = bus.load(u2 as u16) as u32;
+    let u6: u32 = (u11 + 0x1u32) & 0xff;
+    bus.store(u2 as u16, u6 as u8);
+    alu_ff(s, u6);
     s.pc = pc.wrapping_add(3);
     7
 }

@@ -6,6 +6,7 @@ control class and page-cross penalty) is emitted as straight-line Rust.
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -35,6 +36,27 @@ CTRL = {
 
 def _mask(sz):
     return (1 << (8 * sz)) - 1
+
+
+NAME = re.compile(r"\b(u\d+|r\d+_\w+|b1|b2|w)\b")
+DEF = re.compile(r"^let (\w+): u32 = ")
+TYPE = re.compile(r"(\bas|:) u(8|16|32)\b")
+
+
+def split_alu(lines):
+    """``(bus_part, params, alu)``: ``lines`` up to their last bus access, the names the rest
+    reads from before it, and the rest, which touches only ``s`` and those names."""
+    last = max((k for k, ln in enumerate(lines) if "bus." in ln), default=-1)
+    head, tail = lines[: last + 1], lines[last + 1 :]
+    defined, params = set(), []
+    for ln in tail:
+        for n in NAME.findall(TYPE.sub("", DEF.sub("", ln))):
+            if n not in defined and n not in params:
+                params.append(n)
+        m = DEF.match(ln)
+        if m:
+            defined.add(m.group(1))
+    return head, params, tail
 
 
 class _Op:
@@ -118,12 +140,29 @@ class _Op:
         if length > 2:
             body.append("let b2 = bus.fetch(pc.wrapping_add(2)) as u32;")
             body.append("let w = b1 | (b2 << 8);")
-        body += self.body()
+        computed = self.body()
         assert not (self.live and ctrl[0] in CTRL), "%02X writes registers before %s" % (
             self.op,
             ctrl[0],
         )
-        body += ["s.%s = %s as u8;" % (r, n) for r, n in self.live.items()]
+        computed += ["s.%s = %s as u8;" % (r, n) for r, n in self.live.items()]
+        head, params, alu = split_alu(computed)
+        helper = []
+        if any(DEF.match(ln) for ln in alu):
+            body += head
+            body.append("alu_%02x(s%s);" % (self.op, "".join(", " + n for n in params)))
+            helper = (
+                [
+                    "/// %s %s: its work after its last bus access." % (self.mn, self.mode),
+                    "#[inline]",
+                    "fn alu_%02x(s: &mut Cpu%s) {"
+                    % (self.op, "".join(", %s: u32" % n for n in params)),
+                ]
+                + ["    " + ln for ln in alu]
+                + ["}", ""]
+            )
+        else:
+            body += computed
         cyc = str(self.t.cyc)
         if pen is not None and pen[0] != "branch":
             base = "u%d" % pen[1] if pen[0] == "iy" else "w"
@@ -137,7 +176,7 @@ class _Op:
             cyc = "2"
         else:
             body += CTRL[ctrl[0]].split("\n")
-        return (
+        return helper + (
             [
                 "// %s %s" % (self.mn, self.mode),
                 "#[inline(always)]",
