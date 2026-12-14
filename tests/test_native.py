@@ -873,6 +873,39 @@ def test_a_saved_state_restores_registers_and_memory_on_another_mpu():
         other.load_state(state[:-1])
     with pytest.raises(ValueError):
         other.load_state(state[:5])
+    plain = mpu.save_state()
     mpu.memory.subscribe_to_write([0x10], lambda a, v: v)
-    with pytest.raises(ValueError, match="watched"):
-        mpu.save_state()
+    assert mpu.save_state() == plain
+
+
+def test_hooks_give_the_watches_and_callbacks_a_state_leaves_out():
+    mem = NativeMemory()
+    assert mem.hooks() == (bytes(4 * 0x2000 + 1), {}, {}, None, None)
+
+    def rd(a):
+        return a
+
+    def wr(a, v):
+        return v
+
+    def load(a):
+        return None
+
+    mem.subscribe_to_read([0xD41B], rd)
+    mem.subscribe_to_write(range(0x10, 0x12), wr)
+    mem.observe_data_access(on_read=load, reads=range(0x80, 0x88), stack=True)
+    watches, read, write, on_load, on_store = mem.hooks()
+    assert read == {0xD41B: [rd]} and write == {0x10: [wr], 0x11: [wr]}
+    assert on_load is load and on_store is None
+
+    def bits(k):
+        m = int.from_bytes(watches[k * 0x2000 : (k + 1) * 0x2000], "little")
+        return [a for a in range(0x10000) if m >> a & 1]
+
+    assert (bits(0), bits(1), bits(2), bits(3)) == (
+        [0xD41B],
+        [0x10, 0x11],
+        list(range(0x80, 0x88)),
+        [],
+    )
+    assert watches[-1] == 1

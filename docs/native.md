@@ -142,8 +142,15 @@ current instruction (with no further callbacks) and is raised from the driver or
 the overlaid pages with their images, the I/O blocks, the raster model, the raster's cycle
 count and the last data load). `load_state` restores one, RAM in place, keeping watches and
 observers. An extension linking `jennings-core` drives its own copy of the core on that state
-and gives the result back; `save_state` refuses a memory with a watched or observed address,
-whose accesses would reach hooks the copy does not have.
+and gives the result back.
+
+`NativeMemory.hooks()` gives what the state leaves out: `(watches, read, write, on_load,
+on_store)`, the watched and observed addresses (`FlatMemory::save_watches`), the read and
+write callbacks by address and the data access observers. The extension rebuilds them on its
+copy with `jennings_machine::hooks::Subs::from_py` and runs it over
+`jennings_machine::hooks::PyHooks`, the hooks this core runs on: the same callbacks fire at
+the same accesses in the same order, and the first exception stops the run. The callbacks see
+this MPU's registers and memory as they were when the state was taken.
 
 ## Differences from the P-Code reference
 

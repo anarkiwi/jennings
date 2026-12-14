@@ -332,7 +332,8 @@ class MPU(Py65):  # pylint: disable=too-many-public-methods
 
     def save_state(self):
         """The registers and memory as bytes, for another extension to drive a copy of this
-        MPU on (docs/native.md#state); refused while an address is watched or observed."""
+        MPU on (docs/native.md#state); its memory's watches and callbacks are
+        ``memory.hooks()``."""
         return self._core.save_state()
 
     def load_state(self, state):

@@ -179,6 +179,16 @@ impl Bits {
         self.0[page * 4..page * 4 + 4].iter().any(|w| w.get() != 0)
     }
 
+    fn save(&self, out: &mut Vec<u8>) {
+        out.extend(self.0.iter().flat_map(|w| w.get().to_le_bytes()));
+    }
+
+    fn load(&self, words: &[u8]) {
+        for (w, b) in self.0.iter().zip(words.as_chunks::<8>().0) {
+            w.set(u64::from_le_bytes(*b));
+        }
+    }
+
     /// Replace the set with the union of half-open `ranges`, keeping `flag` in `pages`
     /// equal to [`Bits::page_any`]: only flagged pages are cleared.
     fn replace(
@@ -204,6 +214,12 @@ impl Bits {
         }
     }
 }
+
+/// The bytes of one address bitmap in [`FlatMemory::save_watches`].
+const BITMAP: usize = 0x10000 / 8;
+
+/// The length of a [`FlatMemory::save_watches`].
+pub const WATCHES: usize = 4 * BITMAP + 1;
 
 /// The layout version [`FlatMemory::save_state`] writes first.
 const STATE_VERSION: u8 = 1;
@@ -682,6 +698,35 @@ impl FlatMemory {
             })
     }
 
+    /// The watches and observers a [`load_watches`](Self::load_watches) restores: the
+    /// read-watched, write-watched, load-observed and store-observed addresses as bitmaps,
+    /// then whether stack accesses are observed.
+    pub fn save_watches(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(WATCHES);
+        for b in [&self.rsub, &self.wsub, &self.robs, &self.wobs] {
+            b.save(&mut out);
+        }
+        out.push(self.stack_obs.get() as u8);
+        out
+    }
+
+    /// Replace the watches and observers with a [`save_watches`](Self::save_watches).
+    pub fn load_watches(&self, state: &[u8]) -> Result<(), &'static str> {
+        if state.len() != WATCHES {
+            return Err("watches of another layout");
+        }
+        let (maps, stack) = state.split_at(WATCHES - 1);
+        for (b, words) in [&self.rsub, &self.wsub, &self.robs, &self.wobs]
+            .into_iter()
+            .zip(maps.as_chunks::<BITMAP>().0)
+        {
+            b.load(words);
+        }
+        self.stack_obs.set(stack[0] != 0);
+        (0..256).for_each(|p| self.refresh(p));
+        Ok(())
+    }
+
     /// The state a [`load_state`](Self::load_state) restores: RAM, the overlaid pages and
     /// their images, the I/O blocks, the raster model, the raster's cycle count and the last
     /// data load; watches and observers are the embedder's and not included.
@@ -876,7 +921,25 @@ impl Bus for RamBus<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::Recip;
+    use super::{FlatMemory, Recip, WATCHES};
+
+    #[test]
+    fn watches_round_trip_and_rearm_their_pages() {
+        let m = FlatMemory::new();
+        assert!(!m.watched() && m.save_watches() == vec![0; WATCHES]);
+        m.watch_read(0xD41B, true);
+        m.watch_write(0x0010, true);
+        m.observe_loads([(0x80, 0x88)]);
+        m.observe_stores([(0x2000, 0x2100)]);
+        m.observe_stack(true);
+        let w = m.save_watches();
+        let other = FlatMemory::new();
+        other.load_watches(&w).unwrap();
+        assert!(other.watched() && !other.plain() && other.save_watches() == w);
+        other.load_watches(&vec![0; WATCHES]).unwrap();
+        assert!(!other.watched() && other.plain());
+        assert!(other.load_watches(&w[1..]).is_err());
+    }
 
     #[test]
     fn recip_matches_division() {
