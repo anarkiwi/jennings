@@ -38,7 +38,7 @@ $ jennings dis seq.bin@1000 1000+4 -D INIT=1000 -D PLAY=1003 --auto-labels
 
 Linear, one block per range. `--no-bytes` drops the byte column,
 `--auto-labels` names branch/`JMP`/`JSR` targets inside the ranges `L%04X`. A listing by
-recursive descent from entries is awhbitahl's (`awhbitahl dis`).
+recursive descent from entries is `awhbitahl.coverage.listing.Listing.disassemble`.
 
 `--source` emits ACME source (`!cpu 6510`, `* = $XXXX` per range, labels on their own
 lines, `!byte` data and opcodes ACME would encode differently) that `jennings-acme`
