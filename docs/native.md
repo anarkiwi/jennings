@@ -140,17 +140,19 @@ current instruction (with no further callbacks) and is raised from the driver or
 `MPU.save_state()` gives the registers, flags and counters (`Cpu::save_state`,
 `CPU_STATE` bytes) followed by the memory (`FlatMemory::save_state`: a layout version, RAM,
 the overlaid pages with their images, the I/O blocks, the raster model, the raster's cycle
-count and the last data load). `load_state` restores one, RAM in place, keeping watches and
-observers. An extension linking `jennings-core` drives its own copy of the core on that state
-and gives the result back.
+count and the last data load). `save_state(ram=False)` leaves the RAM out
+(`FlatMemory::save_state_with`). `load_state` restores either, RAM in place when the state has
+it, keeping watches and observers. An extension linking `jennings-core` drives the core's state
+on the memory's own RAM, through its buffer (`FlatMemory::with_shared_ram`), and gives the
+registers and layout back.
 
 `NativeMemory.hooks()` gives what the state leaves out: `(watches, read, write, on_load,
 on_store)`, the watched and observed addresses (`FlatMemory::save_watches`), the read and
-write callbacks by address and the data access observers. The extension rebuilds them on its
-copy with `jennings_machine::hooks::Subs::from_py` and runs it over
+write callbacks by address and the data access observers, or None when nothing is watched or
+observed. The extension rebuilds them on its memory with `jennings_machine::hooks::Subs::from_py` and runs it over
 `jennings_machine::hooks::PyHooks`, the hooks this core runs on: the same callbacks fire at
 the same accesses in the same order, and the first exception stops the run. The callbacks see
-this MPU's registers and memory as they were when the state was taken.
+this MPU's registers as they were when the state was taken and its RAM as the run leaves it.
 
 ## Differences from the P-Code reference
 

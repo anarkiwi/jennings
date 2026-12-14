@@ -434,12 +434,15 @@ impl Memory {
     }
 
     /// ``(watches, read, write, on_load, on_store)``: the watched and observed addresses
-    /// (``jennings_core::FlatMemory::save_watches``), the read and write callbacks by address
-    /// and the data access observers, for another extension to drive a copy of this memory
-    /// with them (``jennings_machine::hooks::Subs::from_py``).
-    fn hooks<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+    /// (``FlatMemory::save_watches``), the read and write callbacks by address and the data
+    /// access observers, for another extension to drive this memory with
+    /// (``jennings_machine::hooks::Subs::from_py``); None when nothing is watched or observed.
+    fn hooks<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
         self.owner.check()?;
-        self.subs(py).to_py(py, &self.flat)
+        if !self.flat.watched() {
+            return Ok(None);
+        }
+        self.subs(py).to_py(py, &self.flat).map(Some)
     }
 
     /// Address of the most recent data LOAD by the CPU; None before the first.
@@ -936,14 +939,15 @@ impl Core {
         self.hot.stop.store(v, Ordering::Relaxed)
     }
 
-    /// The registers and memory as bytes, for another extension to drive a copy of this core
-    /// on (``jennings_core::Cpu::save_state`` then ``FlatMemory::save_state``); refused while
-    /// the core runs. The memory's watches and callbacks are :meth:`NativeMemory.hooks`.
-    fn save_state<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+    /// The registers and memory as bytes (``Cpu::save_state`` then
+    /// ``FlatMemory::save_state_with``), without the RAM unless ``ram``: for another extension
+    /// to drive this core's state, the RAM through the memory's buffer; refused while it runs.
+    #[pyo3(signature = (ram=true))]
+    fn save_state<'py>(&self, py: Python<'py>, ram: bool) -> PyResult<Bound<'py, PyBytes>> {
         let mut out = self.regs_mut()?.save_state();
         let mem = self.mem.get();
         mem.owner.check()?;
-        out.extend(mem.flat.save_state());
+        out.extend(mem.flat.save_state_with(ram));
         Ok(PyBytes::new(py, &out))
     }
 

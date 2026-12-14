@@ -224,6 +224,9 @@ pub const WATCHES: usize = 4 * BITMAP + 1;
 /// The layout version [`FlatMemory::save_state`] writes first.
 const STATE_VERSION: u8 = 1;
 
+/// The version [`FlatMemory::save_state_with`] writes first for a state without RAM.
+const LAYOUT_VERSION: u8 = 2;
+
 /// A cursor over a saved state.
 struct Reader<'a>(&'a [u8]);
 
@@ -731,8 +734,16 @@ impl FlatMemory {
     /// their images, the I/O blocks, the raster model, the raster's cycle count and the last
     /// data load; watches and observers are the embedder's and not included.
     pub fn save_state(&self) -> Vec<u8> {
-        let mut out = vec![STATE_VERSION];
-        out.extend(self.ram.iter().map(Cell::get));
+        self.save_state_with(true)
+    }
+
+    /// A [`save_state`](Self::save_state), without the RAM unless `ram`: for an embedder
+    /// driving this memory's RAM in place ([`with_shared_ram`](Self::with_shared_ram)).
+    pub fn save_state_with(&self, ram: bool) -> Vec<u8> {
+        let mut out = vec![if ram { STATE_VERSION } else { LAYOUT_VERSION }];
+        if ram {
+            out.extend(self.ram.iter().map(Cell::get));
+        }
         let overlay = self.overlay.get();
         out.extend(overlay.to_le_bytes());
         out.extend(self.io.get().to_le_bytes());
@@ -763,15 +774,18 @@ impl FlatMemory {
         out
     }
 
-    /// Restore a [`save_state`](Self::save_state), RAM in place; watches and observers are
-    /// kept. Errs on a state of another layout.
+    /// Restore a [`save_state_with`](Self::save_state_with), RAM in place when it has RAM;
+    /// watches and observers are kept. Errs on a state of another layout.
     pub fn load_state(&self, state: &[u8]) -> Result<(), &'static str> {
         let mut r = Reader(state);
-        if r.take(1)?[0] != STATE_VERSION {
-            return Err("a memory state of another version");
-        }
-        for (c, &b) in self.ram.iter().zip(r.take(0x10000)?) {
-            c.set(b);
+        match r.take(1)?[0] {
+            STATE_VERSION => {
+                for (c, &b) in self.ram.iter().zip(r.take(0x10000)?) {
+                    c.set(b);
+                }
+            }
+            LAYOUT_VERSION => {}
+            _ => return Err("a memory state of another version"),
         }
         let overlay = r.u16()?;
         let io = r.u16()?;
@@ -939,6 +953,25 @@ mod tests {
         other.load_watches(&vec![0; WATCHES]).unwrap();
         assert!(!other.watched() && other.plain());
         assert!(other.load_watches(&w[1..]).is_err());
+    }
+
+    #[test]
+    fn a_state_without_ram_restores_the_layout_and_leaves_the_ram() {
+        let m = FlatMemory::new();
+        m.set_ram(0x1234, 0x56);
+        m.set_page(0xE, Some(&[0xEA; 0x1000]));
+        m.set_io(1 << 0xD);
+        let layout = m.save_state_with(false);
+        assert_eq!(layout.len() + 0x10000, m.save_state().len());
+        let other = FlatMemory::new();
+        other.set_ram(0x1234, 0x99);
+        other.load_state(&layout).unwrap();
+        assert_eq!(other.ram(0x1234), 0x99);
+        other.set_ram(0x1234, 0x56);
+        assert_eq!(other.save_state(), m.save_state());
+        let mut bad = layout.clone();
+        bad[0] = 0;
+        assert!(other.load_state(&bad).is_err());
     }
 
     #[test]

@@ -330,14 +330,14 @@ class MPU(Py65):  # pylint: disable=too-many-public-methods
         out = Trace(pcs, cycles, None), memoryview(log).cast("Q")
         return out + (memoryview(based).cast("H"),) if bases else out
 
-    def save_state(self):
-        """The registers and memory as bytes, for another extension to drive a copy of this
-        MPU on (docs/native.md#state); its memory's watches and callbacks are
-        ``memory.hooks()``."""
-        return self._core.save_state()
+    def save_state(self, ram=True):
+        """The registers and memory as bytes, without the RAM unless ``ram``, for another
+        extension to drive this MPU's state (docs/native.md#state); its memory's watches and
+        callbacks are ``memory.hooks()``."""
+        return self._core.save_state(ram)
 
     def load_state(self, state):
-        """Restore a :meth:`save_state`; the memory's watches and observers are kept."""
+        """Restore a :meth:`save_state`, its RAM if it has one; watches and observers are kept."""
         self._core.load_state(state)
 
     def run_to_rts_until(self, pc, acc, pcs, max_cycles, remap=None):

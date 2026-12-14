@@ -877,10 +877,20 @@ def test_a_saved_state_restores_registers_and_memory_on_another_mpu():
     mpu.memory.subscribe_to_write([0x10], lambda a, v: v)
     assert mpu.save_state() == plain
 
+    layout = mpu.save_state(ram=False)
+    assert len(layout) + 0x10000 == len(plain)
+    third = NativeMPU(memory=NativeMemory())
+    third.load_state(plain)
+    third.memory[0x2000], third.a = 0x99, 0
+    third.load_state(layout)
+    assert third.a == mpu.a and third.memory[0x2000] == 0x99
+    third.memory[0x2000] = 0x42
+    assert third.save_state() == plain
+
 
 def test_hooks_give_the_watches_and_callbacks_a_state_leaves_out():
     mem = NativeMemory()
-    assert mem.hooks() == (bytes(4 * 0x2000 + 1), {}, {}, None, None)
+    assert mem.hooks() is None
 
     def rd(a):
         return a
