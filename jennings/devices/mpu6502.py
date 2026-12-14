@@ -1,73 +1,46 @@
 """NMOS 6502 / 6510 CPU with first-class illegal-opcode support.
 
-A py65-compatible ``MPU`` over deity-informant's hardware-validated ``lift`` +
-``PcodeVM`` engine: all 256 opcodes (incl. the 105 NMOS 6510 illegals py65 stubs)
-execute byte- and cycle-exact. Drop-in for ``py65.devices.mpu6502.MPU``. Over a
-:class:`~jennings.memory.NativeMemory` the MPU is the native core (``native``),
-whose :meth:`run_until` drivers release the GIL.
+A py65-compatible ``MPU`` on the native core: all 256 opcodes (incl. the 105 NMOS 6510
+illegals py65 stubs) execute byte- and cycle-exact, and the :meth:`MPU.run_until` drivers
+release the GIL. Drop-in for ``py65.devices.mpu6502.MPU``; its memory is a
+:class:`~jennings.memory.NativeMemory` (:func:`native_memory` makes one of any other).
 """
 
-from deity_informant import lift, PcodeVM
-from jennings.memory import NATIVE, NativeMemory
-from jennings.opcodes import CYCLES, EXTRA, OPCODES, ILLEGAL_OPCODES, MODE_TOKEN
+from jennings.memory import NativeMemory, ObservableMemory
+from jennings.opcodes import CYCLES, EXTRA, ILLEGAL_OPCODES, MODE_TOKEN, OPCODES
 
-if NATIVE:
-    # pylint: disable-next=import-error,no-name-in-module
-    from jennings._core import (
-        BASE,
-        CONST,
-        MAX_FORKS,
-        MAX_SEGMENTS,
-        REG,
-        Cancel,
-        Census,
-        Core,
-        Digraph,
-        Inputs,
-        Learner,
-        Remap,
-        Stored,
-        Valued,
-        periods_of,
-    )
-else:  # pragma: no cover - sdist install without the native core
-    Cancel = Census = Core = Digraph = Inputs = Learner = Remap = Stored = Valued = None
-    periods_of = None
-    REG = 0x10000
-    CONST = 0x20000
-    BASE = REG + 15
-    MAX_SEGMENTS = 256
-    MAX_FORKS = 1 << 24
+# pylint: disable-next=import-error,no-name-in-module
+from jennings._core import Cancel, Core, Remap
 
 #: The PC the RTS of a call's own frame returns to: one past the return ``run_to_rts`` pushes.
 HOME = 0x0002
 
 __all__ = [
     "MPU",
+    "Py65",
     "NativeMPU",
     "Remap",
-    "Learner",
-    "Census",
-    "Digraph",
     "Cancel",
-    "Valued",
-    "Stored",
-    "Inputs",
-    "periods_of",
-    "REG",
-    "CONST",
-    "BASE",
+    "Trace",
     "HOME",
-    "MAX_SEGMENTS",
-    "MAX_FORKS",
     "ILLEGAL_OPCODES",
+    "native_memory",
 ]
 
-# PcodeVM.reg indices: 0-3 A/X/Y/SP; flags C/Z/I/D/B/V/N at 8-14.
-_A, _X, _Y, _SP = 0, 1, 2, 3
-_FC, _FZ, _FI, _FD, _FB, _FV, _FN = 8, 9, 10, 11, 12, 13, 14
 
-_JAM = frozenset(op for op, (mn, _md) in OPCODES.items() if mn == "JAM")
+def native_memory(memory=None):
+    """``memory`` as a :class:`NativeMemory`: itself, a new one for None, one sharing a writable
+    buffer of the whole address space, an ``ObservableMemory``'s with its observers, else a copy."""
+    if isinstance(memory, NativeMemory):
+        return memory
+    if memory is None:
+        return NativeMemory()
+    if isinstance(memory, ObservableMemory):
+        return memory.native()
+    try:
+        return NativeMemory(memory, share=True)
+    except (TypeError, ValueError, BufferError):
+        return NativeMemory(bytes(memory[:0x10000]))
 
 
 def _disassemble_table():
@@ -92,216 +65,6 @@ def _instruct_table():
         _inst.__name__ = "inst_0x%02x" % op
         tbl.append(_inst)
     return tbl
-
-
-class MPU:
-    RESET = 0xFFFC
-    NMI = 0xFFFA
-    IRQ = 0xFFFE
-
-    NEGATIVE = 128
-    OVERFLOW = 64
-    UNUSED = 32
-    BREAK = 16
-    DECIMAL = 8
-    INTERRUPT = 4
-    ZERO = 2
-    CARRY = 1
-
-    BYTE_WIDTH = 8
-    BYTE_FORMAT = "%02x"
-    ADDR_WIDTH = 16
-    ADDR_FORMAT = "%04x"
-
-    VM = PcodeVM
-    native = False
-
-    disassemble = _disassemble_table()
-    instruct = _instruct_table()
-    cycletime = list(CYCLES)
-    extracycles = list(EXTRA)
-
-    def __new__(cls, memory=None, pc=0x0000):
-        native = cls is MPU and NATIVE and isinstance(memory, NativeMemory)
-        return super().__new__(NativeMPU if native else cls)
-
-    def __init__(self, memory=None, pc=0x0000):
-        self._widths()
-        self.processorCycles = 0
-        self.jammed = False
-        self.pc = 0
-
-        # Engine runs on the caller's memory so ObservableMemory observers fire.
-        self._vm = self.VM(b"")
-        self._cache = {}
-        if memory is None:
-            memory = 0x10000 * [0x00]
-        self.memory = memory
-
-        self.start_pc = pc
-        self.reset()
-
-    def _widths(self):
-        """Name the CPU, derive py65's masks from its widths and clear the cycle extras."""
-        self.name = "6510"
-        self.byteMask = (1 << self.BYTE_WIDTH) - 1
-        self.addrMask = (1 << self.ADDR_WIDTH) - 1
-        self.addrHighMask = self.byteMask << self.BYTE_WIDTH
-        self.spBase = 1 << self.BYTE_WIDTH
-        self.excycles = 0
-        self.addcycles = False
-
-    @property
-    def memory(self):
-        return self._memory
-
-    @memory.setter
-    def memory(self, mem):
-        self._memory = mem
-        self._vm.mem = mem
-
-    @property
-    def bus_dummies(self):
-        """Whether the engine makes an instruction's dummy bus accesses (the throw-away reads and
-        a read-modify-write's dummy write) besides its data accesses. Clear it when the memory is
-        a machine that places them on its own cycles."""
-        return self._vm.dummies
-
-    @bus_dummies.setter
-    def bus_dummies(self, v):
-        self._vm.dummies = bool(v)
-
-    @property
-    def a(self):
-        return self._vm.reg[_A]
-
-    @a.setter
-    def a(self, v):
-        self._vm.reg[_A] = v & self.byteMask
-
-    @property
-    def x(self):
-        return self._vm.reg[_X]
-
-    @x.setter
-    def x(self, v):
-        self._vm.reg[_X] = v & self.byteMask
-
-    @property
-    def y(self):
-        return self._vm.reg[_Y]
-
-    @y.setter
-    def y(self, v):
-        self._vm.reg[_Y] = v & self.byteMask
-
-    @property
-    def sp(self):
-        return self._vm.reg[_SP]
-
-    @sp.setter
-    def sp(self, v):
-        self._vm.reg[_SP] = v & self.byteMask
-
-    @property
-    def p(self):
-        r = self._vm.reg
-        return (
-            r[_FC]
-            | (r[_FZ] << 1)
-            | (r[_FI] << 2)
-            | (r[_FD] << 3)
-            | (r[_FV] << 6)
-            | (r[_FN] << 7)
-            | self.UNUSED
-            | self.BREAK
-        )
-
-    @p.setter
-    def p(self, v):
-        r = self._vm.reg
-        r[_FC] = v & 1
-        r[_FZ] = (v >> 1) & 1
-        r[_FI] = (v >> 2) & 1
-        r[_FD] = (v >> 3) & 1
-        r[_FV] = (v >> 6) & 1
-        r[_FN] = (v >> 7) & 1
-
-    def reset(self):
-        self.pc = self.start_pc
-        if self.pc is None:
-            self.pc = self.WordAt(self.RESET)
-        r = self._vm.reg
-        r[_A] = r[_X] = r[_Y] = 0
-        r[_SP] = self.byteMask
-        for i in (_FC, _FZ, _FI, _FD, _FB, _FV, _FN):
-            r[i] = 0
-        self._vm.cycles = 0
-        self.processorCycles = 0
-        self.jammed = False
-
-    def _push(self, value):
-        self._memory[self.spBase + self._vm.reg[_SP]] = value & self.byteMask
-        self._vm.reg[_SP] = (self._vm.reg[_SP] - 1) & self.byteMask
-
-    def _push_word(self, value):
-        self._push(value >> self.BYTE_WIDTH)
-        self._push(value)
-
-    def irq(self):
-        if self._vm.reg[_FI]:
-            return
-        self._interrupt(self.IRQ)
-
-    def nmi(self):
-        self._interrupt(self.NMI)
-
-    def _interrupt(self, vector):
-        self._push_word(self.pc)
-        self._push((self.p & ~self.BREAK) | self.UNUSED)
-        self._vm.reg[_FI] = 1
-        self.pc = self.WordAt(vector)
-        self.processorCycles += 7
-
-    def ByteAt(self, addr):
-        return self._memory[addr & self.addrMask]
-
-    def WordAt(self, addr):
-        return self.ByteAt(addr) + (self.ByteAt((addr + 1) & self.addrMask) << self.BYTE_WIDTH)
-
-    def ProgramCounter(self):
-        return self.pc
-
-    def step(self):
-        pc = self.pc & self.addrMask
-        if self._memory[pc] in _JAM:
-            # JAM/KIL: flag lock-up, skip a byte + charge cycles (py65-style) so drivers don't hang.
-            self.jammed = True
-            self.pc = (pc + 1) & self.addrMask
-            self._vm.cycles += 2
-            self.processorCycles += 2
-            return self
-        before = self._vm.cycles
-        self.pc = self._vm.step(pc, self._cache, lift)
-        self.processorCycles += self._vm.cycles - before
-        return self
-
-    def reprformat(self):
-        return "%s PC  AC XR YR SP NV-BDIZC\n%s: %04x %02x %02x %02x %02x %s"
-
-    def __repr__(self):
-        flags = bin(self.p)[2:].rjust(self.BYTE_WIDTH, "0")
-        indent = " " * (len(self.name) + 2)
-        return self.reprformat() % (
-            indent,
-            self.name,
-            self.pc,
-            self.a,
-            self.x,
-            self.y,
-            self.sp,
-            flags,
-        )
 
 
 def _core_reg(name, mask):
@@ -334,22 +97,84 @@ class Trace:
         return len(self.pc)
 
 
-class NativeMPU(MPU):  # pylint: disable=too-many-public-methods
-    """:class:`MPU` on the native core; ``MPU(memory=NativeMemory())`` returns one.
+class Py65:
+    """py65's ``MPU`` surface every engine shares: flag and vector constants, the opcode tables,
+    the masks its widths give and memory peeks. A subclass gives the registers, ``_memory``,
+    ``step`` and ``reset``."""
 
-    :meth:`step` works as on the Python engine; :meth:`run_until` and the
-    ``run_to_rts`` drivers are the fast path. Watch callbacks see the registers
-    as at the start of the executing instruction and may set ``stop``.
-    """
+    RESET = 0xFFFC
+    NMI = 0xFFFA
+    IRQ = 0xFFFE
+
+    NEGATIVE = 128
+    OVERFLOW = 64
+    UNUSED = 32
+    BREAK = 16
+    DECIMAL = 8
+    INTERRUPT = 4
+    ZERO = 2
+    CARRY = 1
+
+    BYTE_WIDTH = 8
+    BYTE_FORMAT = "%02x"
+    ADDR_WIDTH = 16
+    ADDR_FORMAT = "%04x"
+
+    disassemble = _disassemble_table()
+    instruct = _instruct_table()
+    cycletime = list(CYCLES)
+    extracycles = list(EXTRA)
+
+    a = x = y = sp = p = pc = 0
+    _memory = ()
+
+    def __init__(self):
+        """Name the CPU, derive py65's masks from its widths and clear the cycle extras."""
+        self.name = "6510"
+        self.byteMask = (1 << self.BYTE_WIDTH) - 1
+        self.addrMask = (1 << self.ADDR_WIDTH) - 1
+        self.addrHighMask = self.byteMask << self.BYTE_WIDTH
+        self.spBase = 1 << self.BYTE_WIDTH
+        self.excycles = 0
+        self.addcycles = False
+
+    def ByteAt(self, addr):
+        return self._memory[addr & self.addrMask]
+
+    def WordAt(self, addr):
+        return self.ByteAt(addr) + (self.ByteAt((addr + 1) & self.addrMask) << self.BYTE_WIDTH)
+
+    def ProgramCounter(self):
+        return self.pc
+
+    def reprformat(self):
+        return "%s PC  AC XR YR SP NV-BDIZC\n%s: %04x %02x %02x %02x %02x %s"
+
+    def __repr__(self):
+        flags = bin(self.p)[2:].rjust(self.BYTE_WIDTH, "0")
+        indent = " " * (len(self.name) + 2)
+        return self.reprformat() % (
+            indent,
+            self.name,
+            self.pc,
+            self.a,
+            self.x,
+            self.y,
+            self.sp,
+            flags,
+        )
+
+
+class MPU(Py65):  # pylint: disable=too-many-public-methods
+    """The CPU on the native core over a :class:`NativeMemory` (:func:`native_memory` of
+    ``memory``). Watch callbacks see the registers as at the start of the executing
+    instruction and may set ``stop``."""
 
     native = True
 
-    def __init__(self, memory=None, pc=0x0000):  # pylint: disable=super-init-not-called
-        if memory is None:
-            memory = NativeMemory()
-        if not isinstance(memory, NativeMemory):
-            raise TypeError("NativeMPU runs on a NativeMemory")
-        self._widths()
+    def __init__(self, memory=None, pc=0x0000):
+        super().__init__()
+        memory = native_memory(memory)
         self._core = Core(memory)
         self._memory = memory
         self.start_pc = pc
@@ -366,7 +191,8 @@ class NativeMPU(MPU):  # pylint: disable=too-many-public-methods
 
     @property
     def bus_dummies(self):
-        """Always clear: the core's bus sees data accesses only."""
+        """Always clear: the core's bus sees data accesses only; a machine places the dummy
+        accesses on their bus cycles."""
         return False
 
     @bus_dummies.setter
@@ -504,114 +330,19 @@ class NativeMPU(MPU):  # pylint: disable=too-many-public-methods
         out = Trace(pcs, cycles, None), memoryview(log).cast("Q")
         return out + (memoryview(based).cast("H"),) if bases else out
 
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-    def orbit(
-        self,
-        pc,
-        acc,
-        max_cycles,
-        limit,
-        keep=None,
-        volatile=None,
-        remap=None,
-        cells=None,
-        machine=None,
-    ):
-        """Calls of ``pc`` with ``acc`` repeated natively until a state repeats.
+    def save_state(self):
+        """The registers and memory as bytes, for another extension to drive a copy of this
+        MPU on (docs/native.md#state); refused while an address is watched or observed."""
+        return self._core.save_state()
 
-        Each call runs as :meth:`run_to_rts_accesses`; before each, the
-        :meth:`~jennings.memory.NativeMemory.digest` of RAM at ``keep`` (default all) is taken
-        and the calls end at one seen before, after ``limit`` calls, or after a call that
-        loads an address of ``volatile`` (spans as ``keep``), jams, does not return within
-        ``max_cycles`` or leaves its frame other than by its own RTS. Returns ``(end, states,
-        accesses, edges)``: ``end`` ``"closed"``, ``"open"``, ``"volatile"``, ``"jam"``,
-        ``"cycles"``, ``"left"`` or ``"stop"``; ``states`` the
-        distinct states; ``accesses`` the distinct access keys
-        (``pc << 17 | write << 16 | addr``, ``remap`` applied) and ``edges`` the distinct
-        ``pc << 16 | next`` of consecutive instructions within a call, both ascending uint64
-        :class:`memoryview`. ``cells``, locations (addresses, :data:`REG` + a register index),
-        are the state hashed in place of ``keep``'s RAM. A :class:`~jennings.machine.Machine`
-        answers its addresses, its relevant parts' states joining the state (docs/devices.md).
-        """
-        mach = None if machine is None else machine.native()
-        end, states, acc_log, edges = self._core.orbit(
-            pc, acc, max_cycles, limit, keep, volatile, remap, cells, mach
-        )
-        return end, states, memoryview(acc_log).cast("Q"), memoryview(edges).cast("Q")
-
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-    def trajectory(self, pc, acc, max_cycles, calls, cells, remap=None):
-        """``(stop, rows)``: ``calls`` calls of ``pc`` with ``acc`` (as :meth:`run_to_rts`),
-        ``rows`` uint8 ``[calls, len(cells)]`` the values of ``cells`` (as :meth:`orbit` takes
-        them) at each call's entry; ``stop`` ``"sp"`` unless the last call ended otherwise."""
-        import numpy as np  # pylint: disable=import-outside-toplevel
-
-        cells = list(cells)
-        stop, rows = self._core.trajectory(pc, acc, max_cycles, calls, cells or [0], remap)
-        return stop, np.frombuffer(rows, np.uint8).reshape(-1, len(cells) or 1)[:, : len(cells)]
-
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-    def fetch_calls(self, pc, acc, max_cycles, calls, mask, held, length, addressing):
-        """``(stop, addr, value, operand, held)``: each fetch by ``calls`` calls of ``pc`` (as
-        :meth:`run_to_rts`, whatever ends them) of a cell of ``mask`` as an opcode or operand
-        byte, as ``jennings.coverage.facts.fetches`` gives them (``Core.fetch_calls``)."""
-        return self._core.fetch_calls(pc, acc, max_cycles, calls, mask, held, length, addressing)
-
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-    def slot_calls(self, pc, acc, max_cycles, calls, code, *tables, pairs_only=False, census=None):
-        """``(stop, keys, pairs, open)``: the data accesses of ``calls`` calls of ``pc`` (as
-        :meth:`run_to_rts`, whatever ends them) placed in their instructions, as
-        ``jennings.coverage.facts.slots`` takes them (``Core.slot_calls``); with ``pairs_only``
-        no slot keys; with a :class:`Census`, the first call of each of its first ``calls``
-        classes, restored, from this core's memory as the census started from it."""
-        return self._core.slot_calls(
-            pc, acc, max_cycles, calls, code, *tables, pairs_only=pairs_only, census=census
-        )
-
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-    def value_calls(self, valued, pc, acc, max_cycles, calls, census=None):
-        """Run ``calls`` calls of ``pc`` with ``acc`` (as :meth:`run_to_rts`) seen at once by a
-        :class:`Valued`'s fetches and pairs and, where given, added to a :class:`Census` that
-        has run as many (``Core.value_calls``); ``"sp"`` unless the last ended otherwise."""
-        return self._core.value_calls(valued, pc, acc, max_cycles, calls, census)
-
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-    def stored_calls(self, stored, pc, acc, max_cycles, calls, census=None):
-        """Run ``calls`` calls of ``pc`` with ``acc`` (as :meth:`run_to_rts`), every value
-        their writes store to a byte of a :class:`Stored` added to it and, where given, each
-        added to a :class:`Census` that has run as many (``Core.stored_calls``); ``"sp"``
-        unless the last ended otherwise."""
-        return self._core.stored_calls(stored, pc, acc, max_cycles, calls, census)
-
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-    def class_accesses(self, census, pc, acc, max_cycles, classes):
-        """``(stop, accesses, counts)``: the data accesses (as :meth:`run_to_rts_accesses`) of
-        the first call of each of the first ``classes`` classes of a :class:`Census`, restored
-        from this core's memory as the census started from it, and uint64 counts per call."""
-        import numpy as np  # pylint: disable=import-outside-toplevel
-
-        stop, log, counts = self._core.class_accesses(census, pc, acc, max_cycles, classes)
-        return stop, np.frombuffer(log, np.uint64), np.frombuffer(counts, np.uint64)
-
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-    def learn(self, learner, pc, acc, max_cycles, calls, remap=None, census=None):
-        """Add ``calls`` calls of ``pc`` with ``acc`` (as :meth:`run_to_rts`) to a
-        :class:`Learner`; ``"sp"`` unless the last call ended otherwise. With a :class:`Census`
-        of them from this core's state at the learner's first call, each class's first runs."""
-        return self._core.learn(learner, pc, acc, max_cycles, calls, remap, census)
-
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-    def census(self, census, pc, acc, max_cycles, calls, remap=None):
-        """Add ``calls`` calls of ``pc`` with ``acc`` (as :meth:`run_to_rts`) to a
-        :class:`Census`; ``"sp"`` unless the last call ended otherwise."""
-        return self._core.census(census, pc, acc, max_cycles, calls, remap)
-
-    def restore(self, census, cls):
-        """Set the registers and memory to the state the first call of class ``cls`` of a
-        :class:`Census` run from this core's memory started from."""
-        self._core.restore(census, cls)
+    def load_state(self, state):
+        """Restore a :meth:`save_state`; the memory's watches and observers are kept."""
+        self._core.load_state(state)
 
     def run_to_rts_until(self, pc, acc, pcs, max_cycles, remap=None):
         """``pysidtracker.emu.run_to_rts_until`` on the native core; a :class:`Remap`
         redirects its instructions' accesses."""
         return self._core.run_to_rts_until(pc, acc, pcs, max_cycles, remap)
+
+
+NativeMPU = MPU

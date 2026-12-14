@@ -7,6 +7,9 @@ pub const NMI: u16 = 0xFFFA;
 pub const RESET: u16 = 0xFFFC;
 pub const IRQ: u16 = 0xFFFE;
 
+/// The length of [`Cpu::save_state`].
+pub const CPU_STATE: usize = 38;
+
 /// Register file as `PcodeVM.reg`: A/X/Y/SP and one byte (0/1) per flag.
 ///
 /// `d` selects the NMOS decimal results of ADC, SBC and ARR. `cycles` is
@@ -45,6 +48,44 @@ pub(crate) fn cross(base: u32, idx: u8) -> u32 {
 }
 
 impl Cpu {
+    /// The registers, flags and counters as bytes, for [`load_state`](Self::load_state).
+    pub fn save_state(&self) -> Vec<u8> {
+        let mut out = vec![
+            self.a,
+            self.x,
+            self.y,
+            self.sp,
+            self.c,
+            self.z,
+            self.i,
+            self.d,
+            self.b,
+            self.v,
+            self.n,
+            self.jammed as u8,
+        ];
+        out.extend(self.pc.to_le_bytes());
+        for v in [self.cycles, self.jams, self.steps] {
+            out.extend(v.to_le_bytes());
+        }
+        out
+    }
+
+    /// Restore a [`save_state`](Self::save_state); errs on one of another length.
+    pub fn load_state(&mut self, state: &[u8]) -> Result<(), &'static str> {
+        if state.len() != CPU_STATE {
+            return Err("a CPU state of another length");
+        }
+        let r = &state[..12];
+        [self.a, self.x, self.y, self.sp, self.c, self.z] = [r[0], r[1], r[2], r[3], r[4], r[5]];
+        [self.i, self.d, self.b, self.v, self.n] = [r[6], r[7], r[8], r[9], r[10]];
+        self.jammed = r[11] != 0;
+        self.pc = u16::from_le_bytes([state[12], state[13]]);
+        let word = |i: usize| u64::from_le_bytes(state[14 + 8 * i..22 + 8 * i].try_into().unwrap());
+        (self.cycles, self.jams, self.steps) = (word(0), word(1), word(2));
+        Ok(())
+    }
+
     pub fn new() -> Self {
         Cpu {
             a: 0,

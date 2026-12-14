@@ -8,7 +8,6 @@ known-answer, plus a coverage sweep that every one of the 105 illegals runs.
 import numpy as np
 import pytest
 
-from deity_informant import MAGIC
 from jennings.devices.mpu6502 import MPU, ILLEGAL_OPCODES
 from helpers import load_regs, mk_p, regs
 
@@ -16,6 +15,9 @@ py65 = pytest.importorskip("py65.devices.mpu6502")
 
 PC = 0x0800
 ZP = 0x40
+
+#: The NMOS constant ANE and LXA OR into A.
+MAGIC = 0xEE
 
 
 def _load(mpu, mem, a, x, y, sp, p):

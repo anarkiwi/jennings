@@ -1,0 +1,12 @@
+[package]
+name = "jennings-machine"
+description = "Machines of jennings devices from Python objects and capsules, for pyo3 extensions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+jennings-core = { path = "../jennings-core" }
+pyo3 = { version = "0.30", features = ["abi3-py312"] }

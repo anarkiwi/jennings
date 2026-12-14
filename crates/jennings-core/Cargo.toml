@@ -1,6 +1,6 @@
 [package]
 name = "jennings-core"
-description = "NMOS 6510 core with opcode semantics generated from deity-informant's lifter"
+description = "NMOS 6510 core with opcode semantics generated from cloudchaymber's P-Code"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,4 +8,3 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-di-sem = { git = "https://github.com/anarkiwi/deity-informant", rev = "f99f2af508395bd84de2e86e7157a56116fe9d20" }

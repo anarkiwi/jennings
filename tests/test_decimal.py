@@ -7,7 +7,7 @@ import pytest
 
 from jennings import testing as ref
 from jennings.devices.mpu6502 import MPU
-from jennings.memory import NATIVE, NativeMemory
+from jennings.memory import NativeMemory
 
 CASES = {
     "ADC": (0x65, ref.adc),
@@ -16,7 +16,7 @@ CASES = {
     "RRA": (0x67, ref.rra),
     "ISC": (0xE7, ref.isc),
 }
-KINDS = ["python"] + (["native"] if NATIVE else [])
+KINDS = ["buffer", "native"]
 N, V, Z, C, D = MPU.NEGATIVE, MPU.OVERFLOW, MPU.ZERO, MPU.CARRY, MPU.DECIMAL
 
 
