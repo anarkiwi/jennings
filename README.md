@@ -4,6 +4,8 @@ A py65-compatible 6502/6510 MPU, assembler and disassembler with all 105 NMOS 65
 opcodes, executed byte- and cycle-exact on a native core. Drop-in for py65: change
 `import py65…` to `import jennings…`.
 
+Part of the stack described in deity-informant's [docs/stack.md](https://github.com/anarkiwi/deity-informant/blob/main/docs/stack.md).
+
 ## Install
 
 ```bash
