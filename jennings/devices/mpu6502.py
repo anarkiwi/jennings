@@ -6,8 +6,9 @@ release the GIL. Drop-in for ``py65.devices.mpu6502.MPU``; its memory is a
 :class:`~jennings.memory.NativeMemory` (:func:`native_memory` makes one of any other).
 """
 
+from cloudchaymber.isa import CYCLES, EXTRA, MODE_TOKEN, OPCODES
+
 from jennings.memory import NativeMemory, ObservableMemory
-from jennings.opcodes import CYCLES, EXTRA, ILLEGAL_OPCODES, MODE_TOKEN, OPCODES
 
 # pylint: disable-next=import-error,no-name-in-module
 from jennings._core import Cancel, Core, Remap
@@ -23,7 +24,6 @@ __all__ = [
     "Cancel",
     "Trace",
     "HOME",
-    "ILLEGAL_OPCODES",
     "native_memory",
 ]
 

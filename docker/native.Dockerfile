@@ -35,7 +35,7 @@ RUN maturin build --release --locked -i python -o /wheels
 FROM python:${PYTHON_VERSION}-slim-trixie AS runtime
 COPY --from=build /wheels /wheels
 COPY tools/imports_alone.py /imports_alone.py
-RUN pip install --no-cache-dir /wheels/*.whl && python /imports_alone.py jennings cloudchaymber
+RUN pip install --no-cache-dir /wheels/*.whl && python /imports_alone.py jennings py65
 
 FROM pydeps AS test
 COPY --from=build /wheels /wheels

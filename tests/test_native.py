@@ -9,9 +9,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from cloudchaymber.isa import pointer_bytes
 from cloudchaymber.vm import PcodeVM
 from jennings.devices.mpu6502 import MPU, NativeMPU, Remap
-from jennings.isa import pointer_bytes
 from jennings.memory import NativeMemory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))

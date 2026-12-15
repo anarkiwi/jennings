@@ -10,8 +10,9 @@ import operator
 import re
 import sys
 
+from cloudchaymber.isa import ILLEGAL_OPCODES, MODE_TOKEN, OPCODES
+
 from jennings.assembler import encoding
-from jennings.opcodes import ILLEGAL_OPCODES, MODE_TOKEN, OPCODES
 
 __all__ = ["Acme", "AcmeError", "assemble", "main", "mnemonics", "read_symbol_list"]
 

@@ -7,8 +7,7 @@
 import importlib
 from collections import namedtuple
 
-from jennings.isa import READ_MNEMONICS, RMW_MNEMONICS, STORE_MNEMONICS
-from jennings.opcodes import CYCLES, EXTRA, OPCODES
+from cloudchaymber.isa import CYCLES, EXTRA, OPCODES, READ_MNEMONICS, RMW_MNEMONICS, STORE_MNEMONICS
 
 #: The flag of a dummy access the 6510 makes.
 DUMMY = 1

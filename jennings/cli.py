@@ -4,12 +4,13 @@ import argparse
 import re
 import sys
 
+from cloudchaymber.isa import is_read, is_rmw, is_store, length, s8
+
 from jennings.acme import canonical
 from jennings.assembler import Assembler
 from jennings.devices.mpu6502 import MPU
 from jennings.disassembler import Disassembler
 from jennings.image import Image, parse_address, read_labels
-from jennings.isa import is_read, is_rmw, is_store, length, s8
 from jennings.memory import NativeMemory
 from jennings.utils.addressing import AddressParser
 

@@ -10,7 +10,7 @@ Part of the stack described in deity-informant's [docs/stack.md](https://github.
 
 ```bash
 pip install jennings          # wheels carry the native core; an sdist builds it (Rust)
-pip install jennings[dev]     # + test/lint tooling and the P-Code reference's cloudchaymber
+pip install jennings[dev]     # + test/lint tooling
 ```
 
 ## Use
@@ -36,10 +36,10 @@ Disassembler(MPU()).instruction_at(pc)   # (len, "SLO $20")
 | `jennings.memory` | `NativeMemory` (banked pages, I/O, raster model, watches, data-access observers) and `ObservableMemory` |
 | `jennings.machine` | device models answering a run's reads on their bus cycles, through a C ABI ([docs/devices.md](docs/devices.md)) |
 | `jennings.acme` | ACME 0.97 sources assembled byte-identically, and `jennings-acme` ([docs/acme.md](docs/acme.md)) |
-| `jennings.isa`, `jennings.opcodes` | opcode classes, the addresses an instruction touches, NMOS ADC/SBC; opcode, cycle and penalty tables |
-| `jennings.testing` | the decimal-mode reference model for tests of other 6502 implementations |
 
-Top-level names import lazily from `jennings` ([docs/api.md](docs/api.md)).
+Top-level names import lazily from `jennings` ([docs/api.md](docs/api.md)). The ISA (opcode,
+mode, length, cycle and penalty tables, opcode classes, the addresses an instruction touches)
+is `cloudchaymber.isa` and the NMOS ALU model `cloudchaymber.alu`; jennings builds from them.
 
 ```python
 from jennings.memory import NativeMemory

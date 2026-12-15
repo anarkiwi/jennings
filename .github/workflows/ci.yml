@@ -108,4 +108,4 @@ jobs:
         run: |
           python -m venv /tmp/venv
           /tmp/venv/bin/pip install dist/*.tar.gz
-          cd /tmp && /tmp/venv/bin/python "$GITHUB_WORKSPACE/tools/imports_alone.py" jennings cloudchaymber
+          cd /tmp && /tmp/venv/bin/python "$GITHUB_WORKSPACE/tools/imports_alone.py" jennings py65
