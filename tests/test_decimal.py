@@ -1,17 +1,18 @@
-"""ADC, SBC, ARR, RRA and ISC on the Python and native MPU, against Bruce Clark's reference.
+"""ADC, SBC, ARR, RRA and ISC on the Python and native MPU, against cloudchaymber's ALU model
+(Bruce Clark's reference).
 
 Every accumulator, operand and carry, with the decimal flag set (invalid BCD included) and clear.
 """
 
 import pytest
 
-from jennings import testing as ref
+from cloudchaymber import alu as ref
 from jennings.devices.mpu6502 import MPU
 from jennings.memory import NativeMemory
 
 CASES = {
-    "ADC": (0x65, ref.adc),
-    "SBC": (0xE5, ref.sbc),
+    "ADC": (0x65, lambda a, m, c, d: ref.adc(a, m, c, d, flags=True)),
+    "SBC": (0xE5, lambda a, m, c, d: ref.sbc(a, m, c, d, flags=True)),
     "ARR": (0x6B, ref.arr),
     "RRA": (0x67, ref.rra),
     "ISC": (0xE7, ref.isc),

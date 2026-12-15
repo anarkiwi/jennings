@@ -7,10 +7,10 @@ compare state, memory, next PC, and cycles. Illegals live in test_illegals.
 import numpy as np
 import pytest
 
+from cloudchaymber.isa import MODE_LEN, OPCODES
 from jennings.devices.mpu6502 import MPU
 from helpers import load_regs, mk_p, regs
 from jennings.memory import NativeMemory, ObservableMemory
-from jennings.opcodes import OPCODES, MODE_LEN
 
 py65 = pytest.importorskip("py65.devices.mpu6502")
 

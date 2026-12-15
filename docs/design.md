@@ -15,7 +15,7 @@ generated from cloudchaymber's P-Code ([native.md](native.md)).
   device's registers fire on the core's data accesses.
 - **`jennings.disassembler` / `jennings.assembler`** — original reimplementations
   that consume the MPU `disassemble` table. Because that table is populated from
-  `jennings.opcodes.OPCODES` (all 256 opcodes), illegal mnemonics decode and
+  `cloudchaymber.isa.OPCODES` (all 256 opcodes), illegal mnemonics decode and
   assemble with no special-casing.
   `Assembler.assemble_program(text, origin)` takes `;`/newline separated statements
   with labels (`name:` alone or before a statement) and returns

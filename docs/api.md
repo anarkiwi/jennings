@@ -12,7 +12,7 @@
 | `Disassembler` | `jennings.disassembler` |
 | `AddressParser` | `jennings.utils.addressing` |
 | `ObservableMemory`, `NativeMemory` | `jennings.memory` |
-| `OPCODES` | `jennings.opcodes` |
 
 The py65 module paths (`jennings.devices.mpu6502`, `jennings.utils.addressing`, ...) remain the
-canonical homes; there are no alias modules.
+canonical homes; there are no alias modules. The opcode tables and their helpers are
+`cloudchaymber.isa`'s, which jennings does not re-export.

@@ -232,7 +232,7 @@ whose `DEVICES` is true). This is CPU knowledge, the same for every machine.
 ### Cycles
 
 Each data access reaches the device on the bus cycle the NMOS 6510 makes it, counted from
-the instruction's first cycle (`jennings_core::timing`, generated from `jennings.opcodes`):
+the instruction's first cycle (`jennings_core::timing`, generated from `cloudchaymber.isa`):
 
 - A load's data read falls on the last cycle, after any page-crossing cycle. A store's write
   also falls on the last cycle.
@@ -265,5 +265,5 @@ written`), a free-running counter (reads give the cycle phase modulo a period), 
 `next_entry` enters each call after the `JMP *` in progress when it wraps, so entries jitter
 with where calls return. The tests check their contracts, the bus cycles each access falls on
 (dummy accesses included), the call schedule, and the generated cycle table against
-`jennings.isa` for every opcode. awhbitahl's orbits and proofs with a machine are tested on
+`cloudchaymber.isa` for every opcode. awhbitahl's orbits and proofs with a machine are tested on
 them there.

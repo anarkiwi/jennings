@@ -21,7 +21,6 @@ EXPORTS = {
     "AddressParser": "jennings.utils.addressing",
     "ObservableMemory": "jennings.memory",
     "NativeMemory": "jennings.memory",
-    "OPCODES": "jennings.opcodes",
 }
 
 __all__ = ["EXPORTS", "__version__", *EXPORTS]

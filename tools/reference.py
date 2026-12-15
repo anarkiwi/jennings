@@ -2,17 +2,14 @@
 :class:`~cloudchaymber.vm.PcodeVM` on any indexable memory, every access made one by one."""
 
 from cloudchaymber.isa import lift
-from cloudchaymber.vm import PcodeVM
+from cloudchaymber.vm import JAM, PcodeVM
 from jennings.devices.mpu6502 import Py65
-from jennings.opcodes import OPCODES
 
-__all__ = ["PcodeMPU", "JAM"]
+__all__ = ["PcodeMPU"]
 
 # PcodeVM.reg indices: 0-3 A/X/Y/SP; flags C/Z/I/D/B/V/N at 8-14.
 _A, _X, _Y, _SP = 0, 1, 2, 3
 _FC, _FZ, _FI, _FD, _FB, _FV, _FN = 8, 9, 10, 11, 12, 13, 14
-
-JAM = frozenset(op for op, (mn, _md) in OPCODES.items() if mn == "JAM")
 
 
 class PcodeMPU(Py65):
