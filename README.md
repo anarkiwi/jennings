@@ -1,7 +1,6 @@
 # jennings
 
-A py65-compatible 6502/6510 MPU, assembler and disassembler with all 105 NMOS 6510 illegal
-opcodes, executed byte- and cycle-exact on a native core. Drop-in for py65: change
+A py65-compatible 6502/6510 MPU and assembler with all 105 NMOS 6510 illegal opcodes, executed byte- and cycle-exact on a native core. Drop-in for py65: change
 `import py65…` to `import jennings…`.
 
 Part of the stack described in deity-informant's [docs/stack.md](https://github.com/anarkiwi/deity-informant/blob/main/docs/stack.md).
@@ -18,7 +17,6 @@ pip install jennings[dev]     # + test/lint tooling
 ```python
 from jennings.devices.mpu6502 import MPU
 from jennings.memory import ObservableMemory
-from jennings.disassembler import Disassembler
 from jennings.assembler import Assembler
 
 mpu = MPU(memory=ObservableMemory())     # same API as py65.devices.mpu6502.MPU
@@ -27,7 +25,6 @@ mpu.step()                               # a, x <- mem[$10]; cycle-exact
 
 Assembler(MPU()).assemble("SLO $20")     # [0x07, 0x20]
 Assembler(MPU()).assemble_program("loop: DEX; BNE loop", 0x1000)  # (b"\xca\xd0\xfd", {"loop": 0x1000})
-Disassembler(MPU()).instruction_at(pc)   # (len, "SLO $20")
 ```
 
 | Module | What |
@@ -40,6 +37,8 @@ Disassembler(MPU()).instruction_at(pc)   # (len, "SLO $20")
 Top-level names import lazily from `jennings` ([docs/api.md](docs/api.md)). The ISA (opcode,
 mode, length, cycle and penalty tables, opcode classes, the addresses an instruction touches)
 is `cloudchaymber.isa` and the NMOS ALU model `cloudchaymber.alu`; jennings builds from them.
+Disassembly is [dejennings](https://github.com/anarkiwi/dejennings)' (`dejennings.insn_text`
+for py65's `instruction_at` text, `dejennings` CLI listings and ACME source).
 
 ```python
 from jennings.memory import NativeMemory
@@ -53,9 +52,8 @@ mpu.run_to_rts(play, 0, 200_000)
 ## Command line
 
 ```bash
-jennings dis prog.bin@0800 0810:0900 --source > g.a  # ACME source that reassembles
-jennings xref rom.bin@e000 0300 --labels rom.lbl   # who reads/writes an address
-jennings find prog.bin@1000 "8d ?? b4" --dis       # byte pattern search
+jennings hex prog.bin@0800 0810:0900               # hex dump
+jennings find prog.bin@1000 "8d ?? b4"             # byte pattern search
 jennings run prog.bin@1000 -D INIT=1000 -D PLAY=1003 --init --play 1000  # cycles, registers, changed memory
 ```
 
@@ -66,7 +64,7 @@ See [docs/cli.md](docs/cli.md).
 Mirrors the py65 API surface used in practice: `devices.mpu6502.MPU`
 (`.step/.reset/.irq/.nmi`, `a/x/y/sp/p/pc/memory/processorCycles`, `ByteAt/WordAt`,
 `disassemble/instruct/cycletime/extracycles`), `memory.ObservableMemory`,
-`disassembler.Disassembler`, `assembler.Assembler`, `utils.addressing.AddressParser`. Every
+`assembler.Assembler`, `utils.addressing.AddressParser`. Every
 legal opcode is checked against py65 and every illegal against its NMS decomposition. See
 [docs/design.md](docs/design.md), [docs/illegal-opcodes.md](docs/illegal-opcodes.md) and
 [docs/migrating-from-py65.md](docs/migrating-from-py65.md).

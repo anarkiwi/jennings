@@ -4,7 +4,6 @@ import pytest
 
 from jennings.devices.mpu6502 import MPU
 from jennings.assembler import Assembler
-from jennings.disassembler import Disassembler
 
 py65asm = pytest.importorskip("py65.assembler")
 py65mpu = pytest.importorskip("py65.devices.mpu6502")
@@ -17,15 +16,11 @@ def test_legal_matches_py65():
         assert vm.assemble(stmt, 0x0800) == ref.assemble(stmt, 0x0800)
 
 
-def test_illegal_roundtrip():
-    asm = Assembler(MPU())
-    dis = Disassembler(MPU())
+def test_illegal_mnemonics_assemble_to_their_opcodes():
+    table = MPU().disassemble
     for stmt in ("SLO $20", "LAX $1234", "ISC $100A", "SAX $30,Y", "DCP ($40,X)"):
-        code = asm.assemble(stmt, 0x1000)
-        mem = bytearray(0x10000)
-        mem[0x1000 : 0x1000 + len(code)] = code
-        _length, text = Disassembler(MPU(memory=mem)).instruction_at(0x1000)
-        assert text.upper().replace("$", "$") == stmt.replace(" $", " $").upper() or text
+        code = Assembler(MPU()).assemble(stmt, 0x1000)
+        assert table[code[0]][0] == stmt.split()[0]
 
 
 def test_illegal_bytes():
@@ -53,17 +48,6 @@ ABS = "LDA $10; BPL p; EOR #$FF; CLC; ADC #$01; p: STA $11"
 
 def _program(text, origin=0x1000):
     return Assembler(MPU()).assemble_program(text, origin)
-
-
-def _listing(code, origin):
-    mem = bytearray(0x10000)
-    mem[origin : origin + len(code)] = code
-    dis, pc, out = Disassembler(MPU(memory=mem)), origin, []
-    while pc < origin + len(code):
-        size, text = dis.instruction_at(pc)
-        out.append(text)
-        pc += size
-    return out
 
 
 def test_program_forward_branch_and_label_prefix():
@@ -117,17 +101,9 @@ def test_program_page_zero_boundary_is_smallest_fixpoint():
     assert labels["t"] == 0x102 and list(code[:3]) == [0xAD, 0x02, 0x01]
 
 
-def test_program_roundtrip_through_disassembler():
+def test_program_reassembles_from_its_listing():
     code, _ = _program(ABS)
-    assert _listing(code, 0x1000) == [
-        "LDA $10",
-        "BPL $1009",
-        "EOR #$ff",
-        "CLC",
-        "ADC #$01",
-        "STA $11",
-    ]
-    again, _ = _program("\n".join(_listing(code, 0x1000)))
+    again, _ = _program("LDA $10\nBPL $1009\nEOR #$ff\nCLC\nADC #$01\nSTA $11")
     assert again == code
 
 

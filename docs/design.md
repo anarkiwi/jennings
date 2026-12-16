@@ -13,10 +13,10 @@ generated from cloudchaymber's P-Code ([native.md](native.md)).
   observer memory. An MPU over one runs on `ObservableMemory.native()`, a `NativeMemory`
   over its subject with its read/write observers (and any subscribed later), so traps on a
   device's registers fire on the core's data accesses.
-- **`jennings.disassembler` / `jennings.assembler`** — original reimplementations
-  that consume the MPU `disassemble` table. Because that table is populated from
-  `cloudchaymber.isa.OPCODES` (all 256 opcodes), illegal mnemonics decode and
-  assemble with no special-casing.
+- **`jennings.assembler`** — an original reimplementation that consumes the MPU
+  `disassemble` table. Because that table is populated from `cloudchaymber.isa.OPCODES`
+  (all 256 opcodes), illegal mnemonics assemble with no special-casing. Disassembly is
+  dejennings'.
   `Assembler.assemble_program(text, origin)` takes `;`/newline separated statements
   with labels (`name:` alone or before a statement) and returns
   `(bytes, {label: address})`. Labels work wherever an operand takes a number

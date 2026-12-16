@@ -1,48 +1,21 @@
-"""jennings: disassemble, dump, search, cross-reference, assemble and run 6502 images."""
+"""jennings: dump, search, assemble and run 6502 images."""
 
 import argparse
 import re
 import sys
 
-from cloudchaymber.isa import is_read, is_rmw, is_store, length, s8
-
-from jennings.acme import canonical
 from jennings.assembler import Assembler
 from jennings.devices.mpu6502 import MPU
-from jennings.disassembler import Disassembler
 from jennings.image import Image, parse_address, read_labels
 from jennings.memory import NativeMemory
-from jennings.utils.addressing import AddressParser
 
 __all__ = ["main"]
 
-_TABLE = MPU.disassemble
-_LEN = [length(op) for op in range(256)]
-_WORD = frozenset(("abs", "abx", "aby", "ind", "iax"))
-_BYTE = frozenset(("zpg", "zpx", "zpy", "inx", "iny", "zpi"))
-_JSR, _JMP = 0x20, 0x4C
-_IDENT = re.compile(r"(?![AaXxYy]\Z)[A-Za-z_]\w*\Z")
-_DATA_ROW, _TEXT_ROW = 8, 32
 _PRINTABLE = "".join(chr(b) if 0x20 <= b < 0x7F else "." for b in range(256))
 
 
 class CliError(Exception):
     pass
-
-
-class _Names(AddressParser):
-    """Dict-backed :class:`AddressParser` that records the addresses it names."""
-
-    def __init__(self, names):
-        super().__init__()
-        self.names, self.used = names, set()
-
-    def label_for(self, address, default=None):
-        name = self.names.get(address)
-        if name is None:
-            return default
-        self.used.add(address)
-        return name
 
 
 def _num(text, labels, top=0xFFFF):
@@ -106,140 +79,6 @@ def _load(args):
     return img, labels, {a: name for name, a in labels.items()}
 
 
-def _operand(mem, a):
-    """``(kind, address)`` of the instruction at ``a``'s operand, ``(None, None)`` if none."""
-    op = mem[a]
-    mn, md = _TABLE[op]
-    if md == "rel":
-        return "branch", (a + 2 + s8(mem[(a + 1) & 0xFFFF])) & 0xFFFF
-    if md in _BYTE:
-        target = mem[(a + 1) & 0xFFFF]
-    elif md in _WORD:
-        target = mem[(a + 1) & 0xFFFF] | mem[(a + 2) & 0xFFFF] << 8
-    else:
-        return None, None
-    kind = (
-        "call"
-        if op == _JSR
-        else (
-            "jump"
-            if mn == "JMP"
-            else next(
-                (k for k, f in (("rmw", is_rmw), ("write", is_store), ("read", is_read)) if f(op)),
-                "ref",
-            )
-        )
-    )
-    return kind, target
-
-
-def _target(mem, a):
-    """The static transfer target (branch, ``JMP abs``, ``JSR``) of the instruction at ``a``."""
-    kind, t = _operand(mem, a)
-    return t if kind == "branch" or mem[a] in (_JSR, _JMP) else None
-
-
-def _text(b):
-    return 0x20 <= b < 0x7F
-
-
-def _rows(mem, lo, hi, count=None, starts=None, breaks=()):
-    """``(address, length, is_code)`` rows from ``lo`` to ``hi``: instructions at every row
-    (or only at ``starts``) that end by ``hi``, the rest data rows, which end at code,
-    ``breaks`` and changes between printable and other bytes."""
-    a, k = lo, 0
-    while a < hi and (count is None or k < count):
-        n = _LEN[mem[a]]
-        if (starts is None or a in starts) and a + n <= hi:
-            yield a, n, True
-        else:
-            n, text = 1, _text(mem[a])
-            while (
-                a + n < hi
-                and n < (_TEXT_ROW if text else _DATA_ROW)
-                and _text(mem[a + n]) == text
-                and a + n not in breaks
-                and (starts is None or a + n not in starts)
-            ):
-                n += 1
-            yield a, n, False
-        a, k = a + n, k + 1
-
-
-def _ascii(data):
-    return '  ; "%s"' % data.decode("latin-1") if all(map(_text, data)) else ""
-
-
-def _strip(line, keep):
-    return line if keep else line[:6] + line[16:]
-
-
-def _dis_lines(mem, rows, dis, names):
-    for a, n, code in rows:
-        label = names.get(a, "")
-        hexb = " ".join("%02X" % mem[a + i] for i in range(n)) if code else ""
-        text = dis.instruction_at(a)[1] if code else ".byte " + _hexlist(mem[a : a + n])
-        tail = "" if code else _ascii(mem[a : a + n])
-        yield ("%04X  %-8s  %-7s%s" % (a, hexb, label + ":" if label else "", text)).rstrip() + tail
-
-
-def _hexlist(data):
-    return ",".join("$%02X" % b for b in data)
-
-
-def _source(img, spans, starts, names):
-    """ACME source reproducing the bytes of ``spans`` (``[(lo, hi)]``)."""
-    mem, ok = img.mem, canonical("6510", _TABLE)
-    names = {a: n for a, n in names.items() if _IDENT.match(n)}
-    parser = _Names(names)
-    dis = Disassembler(MPU(memory=mem), parser)
-    body, placed = [], set()
-    for lo, hi in spans:
-        body.append("\n* = $%04X" % lo)
-        for a, n, code in _rows(mem, lo, hi, starts=starts, breaks=names):
-            if a in names:
-                body.append(names[a])
-                placed.add(a)
-            if code and mem[a] in ok:
-                mn, md = _TABLE[mem[a]]
-                text = mn if md == "acc" else dis.instruction_at(a)[1]
-                word = mem[a + 1] | mem[a + 2] << 8 if n == 3 else None
-                if word is not None and word < 0x100 and word in names and md != "ind":
-                    text = text.replace(" ", "+2 ", 1)
-                body.append("        " + text)
-            else:
-                body.append("        !byte " + _hexlist(mem[a : a + n]) + _ascii(mem[a : a + n]))
-    defs = ["%s = $%0*X" % (names[a], 2 + 2 * (a > 0xFF), a) for a in sorted(parser.used - placed)]
-    return "\n".join(["!cpu 6510"] + defs + body) + "\n"
-
-
-def _labelled(img, ranges, names, starts=None):
-    names = dict(names)
-    span = [(lo, hi) for lo, hi, _ in ranges]
-    for lo, hi, n in ranges:
-        for a, _, code in _rows(img.mem, lo, hi, n, starts):
-            t = _target(img.mem, a) if code else None
-            if t is not None and t not in names and any(x <= t < y for x, y in span):
-                names[t] = "L%04X" % t
-    return names
-
-
-def cmd_dis(img, args, labels, names):
-    ranges = _ranges(args, img, labels, args.count)
-    if args.auto_labels:
-        names = _labelled(img, ranges, names)
-    if args.source:
-        spans = [(lo, hi) for lo, hi, n in ranges if n is None] or img.merged()
-        print(_source(img, spans, None, names), end="")
-        return
-    dis = Disassembler(MPU(memory=img.mem), _Names(names))
-    for i, (lo, hi, n) in enumerate(ranges):
-        if i:
-            print()
-        for line in _dis_lines(img.mem, _rows(img.mem, lo, hi, n, breaks=names), dis, names):
-            print(_strip(line, not args.no_bytes))
-
-
 def cmd_hex(img, args, labels, names):
     chars = _PRINTABLE
     w = args.width
@@ -267,25 +106,9 @@ def cmd_find(img, args, labels, names):
             for i in range(0, len(digits), 2)
         )
     rx = re.compile(b"(?=" + pattern + b")", re.DOTALL)
-    dis = Disassembler(MPU(memory=img.mem), _Names(names))
     for lo, hi in img.merged():
         for m in rx.finditer(bytes(img.mem[lo:hi])):
-            a = lo + m.start()
-            print("%04X" % a + ("  " + dis.instruction_at(a)[1] if args.dis else ""))
-
-
-def cmd_xref(img, args, labels, names):
-    want = [(a, a + 1) for a in (_num(t, labels) for t in args.addresses)]
-    want += [_span(r, labels, 1) for r in args.range]
-    if not want:
-        raise CliError("give ADDR or --range")
-    spans = [(lo, hi, None) for lo, hi in img.merged()]
-    dis = Disassembler(MPU(memory=img.mem), _Names(names))
-    for lo, hi, _ in spans:
-        for a, _, code in _rows(img.mem, lo, hi):
-            kind, t = _operand(img.mem, a) if code else (None, None)
-            if kind and any(x <= t < y for x, y in want):
-                print("%04X  %-6s  %s" % (a, kind, dis.instruction_at(a)[1]))
+            print("%04X" % (lo + m.start()))
 
 
 def cmd_asm(args):
@@ -303,11 +126,11 @@ def cmd_asm(args):
             f.write(code)
 
 
-def _call(mpu, pc, regs, budget, dis):
+def _call(mpu, pc, regs, budget):
     """Call ``pc`` with ``regs`` (A, X, Y) to its RTS: ``(cycles, returned)``."""
     mpu.x, mpu.y = regs[1], regs[2]
     c0, sp0 = mpu.processorCycles, mpu.sp
-    if mpu.native and dis is None:
+    if mpu.native:
         mpu.run_to_rts(pc, regs[0], budget)
     else:
         for b in (0x00, 0x01):
@@ -315,11 +138,7 @@ def _call(mpu, pc, regs, budget, dis):
             mpu.sp -= 1
         mpu.a, mpu.pc, end = regs[0], pc, c0 + budget + 1
         while mpu.sp < sp0 and mpu.processorCycles < end:
-            at = mpu.pc
-            text = dis.instruction_at(at)[1] if dis else ""
             mpu.step()
-            if dis:
-                print("  %04X  %-16s %s" % (at, text, _regs(mpu)))
     return mpu.processorCycles - c0, mpu.sp >= sp0
 
 
@@ -344,16 +163,15 @@ def cmd_run(img, args, labels, names):
         raise CliError("nothing to run: give --call, --init or --play")
     mem = NativeMemory(bytes(img.mem))
     mpu = MPU(memory=mem)
-    dis = Disassembler(mpu, _Names(names)) if args.trace else None
     for name, pc, regs in calls:
-        cycles, ok = _call(mpu, pc, regs, args.max_cycles, dis)
+        cycles, ok = _call(mpu, pc, regs, args.max_cycles)
         print(
             "%s $%04X  %d cycles%s  %s" % (name, pc, cycles, "" if ok else " (budget)", _regs(mpu))
         )
     if args.play:
         pc, spent, short = labels["PLAY"], [], 0
         for _ in tqdm(range(args.play), desc="PLAY", file=sys.stderr, disable=None):
-            cycles, ok = _call(mpu, pc, (0, 0, 0), args.max_cycles, dis)
+            cycles, ok = _call(mpu, pc, (0, 0, 0), args.max_cycles)
             spent.append(cycles)
             short += not ok
         print(
@@ -402,17 +220,6 @@ def _arg(*flags, **kw):
 
 _RANGES = _arg("ranges", nargs="*", metavar="RANGE", help="LO:HI, LO-HI, LO+N or LO")
 _COMMANDS = {
-    "dis": (
-        cmd_dis,
-        "disassemble ranges (or the loaded span)",
-        [
-            _RANGES,
-            _arg("-n", "--count", type=int, default=32, help="instructions for a bare LO"),
-            _arg("--no-bytes", action="store_true"),
-            _arg("--auto-labels", action="store_true", help="name branch/JMP/JSR targets"),
-            _arg("--source", action="store_true", help="emit ACME source"),
-        ],
-    ),
     "hex": (
         cmd_hex,
         "hex dump",
@@ -428,15 +235,6 @@ _COMMANDS = {
         [
             _arg("pattern", nargs="*", metavar="PATTERN", help='e.g. "8d ?? d4"'),
             _arg("--text"),
-            _arg("--dis", action="store_true", help="disassemble at each match"),
-        ],
-    ),
-    "xref": (
-        cmd_xref,
-        "instructions referencing addresses",
-        [
-            _arg("addresses", nargs="*", metavar="ADDR"),
-            _arg("--range", action="append", default=[], metavar="LO:HI"),
         ],
     ),
     "run": (
@@ -447,7 +245,6 @@ _COMMANDS = {
             _arg("--init", nargs="?", const="", metavar="A", help="call INIT with A (default 0)"),
             _arg("--play", type=int, default=0, metavar="N", help="call PLAY N times"),
             _arg("--max-cycles", type=int, default=1_000_000, help="per call"),
-            _arg("--trace", action="store_true", help="print every instruction"),
             _arg("--dump", action="append", default=[], metavar="RANGE"),
         ],
     ),

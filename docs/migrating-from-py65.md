@@ -5,7 +5,7 @@ jennings mirrors py65's module layout, so migration is a mechanical import swap:
 ```python
 from py65.devices.mpu6502 import MPU        # ->  from jennings.devices.mpu6502 import MPU
 from py65.memory import ObservableMemory    # ->  from jennings.memory import ObservableMemory
-from py65.disassembler import Disassembler  # ->  from jennings.disassembler import Disassembler
+from py65.disassembler import Disassembler  # ->  dejennings.insn_text(mem, pc, upper=True)
 from py65.assembler import Assembler        # ->  from jennings.assembler import Assembler
 from py65.utils.addressing import AddressParser  # -> from jennings.utils.addressing ...
 ```
