@@ -17,7 +17,6 @@ except PackageNotFoundError:  # pragma: no cover - source tree without install m
 EXPORTS = {
     "MPU": "jennings.devices.mpu6502",
     "Assembler": "jennings.assembler",
-    "Disassembler": "jennings.disassembler",
     "AddressParser": "jennings.utils.addressing",
     "ObservableMemory": "jennings.memory",
     "NativeMemory": "jennings.memory",

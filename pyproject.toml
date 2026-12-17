@@ -4,13 +4,13 @@ build-backend = "maturin"
 
 [project]
 name = "jennings"
-version = "0.39.0"
-description = "py65-compatible 6502/6510 MPU, assembler, and disassembler with first-class NMOS illegal-opcode support."
+version = "0.40.0"
+description = "py65-compatible 6502/6510 MPU and assembler with first-class NMOS illegal-opcode support."
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "Apache-2.0" }
 authors = [{ name = "Josh Bailey", email = "josh@overlyspecific.com" }]
-keywords = ["6502", "6510", "py65", "emulator", "assembler", "disassembler", "illegal-opcodes"]
+keywords = ["6502", "6510", "py65", "emulator", "assembler", "illegal-opcodes"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
@@ -18,7 +18,6 @@ classifiers = [
     "Operating System :: POSIX :: Linux",
     "License :: OSI Approved :: Apache Software License",
     "Topic :: Software Development :: Assemblers",
-    "Topic :: Software Development :: Disassemblers",
     "Topic :: System :: Emulators",
 ]
 dependencies = ["cloudchaymber>=0.9.0", "tqdm>=4.60"]

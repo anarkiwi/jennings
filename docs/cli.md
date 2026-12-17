@@ -1,11 +1,12 @@
 # Command line
 
-`jennings` (or `python -m jennings`) disassembles, dumps, searches, cross-references,
-assembles and runs 6502 images without writing a script. Full ACME sources go to
-`jennings-acme` ([acme.md](acme.md)).
+`jennings` (or `python -m jennings`) dumps, searches, assembles and runs 6502 images
+without writing a script. Full ACME sources go to `jennings-acme` ([acme.md](acme.md)).
+Listings, cross-references, disassembly at search matches and ACME source from an image are
+[dejennings](https://github.com/anarkiwi/dejennings)'.
 
 ```
-jennings {dis,hex,find,xref,run,info} IMAGE [options]
+jennings {hex,find,run,info} IMAGE [options]
 jennings asm "STATEMENTS" [--org ADDR] [-o OUT]
 ```
 
@@ -19,30 +20,14 @@ ROM. Commands default to the loaded spans.
 ## Addresses, ranges and labels
 
 An address is hex (`c000`, `$c000`, `0xc000`), a label, or `label+hex`/`label-hex`.
-A `RANGE` is `LO:HI` or `LO-HI` (half-open), `LO+N` (N instructions for `dis`, N bytes
-otherwise, N decimal) or a bare `LO` (`-n` units). Use `:` when a bound needs arithmetic
+A `RANGE` is `LO:HI` or `LO-HI` (half-open), `LO+N` (N bytes, N decimal) or a bare `LO`
+(`-n` units). Use `:` when a bound needs arithmetic
 (`INIT+4:INIT+20`).
 
 Labels come from `--labels FILE` (repeatable; each line an ACME symbol list entry, an
 ld65 `-Ln` entry `al C:1234 .name` or `al 1234 name`, or `name = $1234` /
 `name=0x1234`) and `-D NAME=ADDR`. Later sources win. A machine's register names are a
 label file the caller supplies.
-
-## dis
-
-```
-$ jennings dis seq.bin@1000 1000+4 -D INIT=1000 -D PLAY=1003 --auto-labels
-1000  4C 06 10  INIT:  JMP $1006
-1003  4C 72 11  PLAY:  JMP $1172
-```
-
-Linear, one block per range. `--no-bytes` drops the byte column,
-`--auto-labels` names branch/`JMP`/`JSR` targets inside the ranges `L%04X`. A listing by
-recursive descent from entries is `awhbitahl.coverage.listing.Listing.disassemble`.
-
-`--source` emits ACME source (`!cpu 6510`, `* = $XXXX` per range, labels on their own
-lines, `!byte` data and opcodes ACME would encode differently) that `jennings-acme`
-assembles back to the same bytes.
 
 ## hex
 
@@ -57,24 +42,11 @@ $ jennings hex seq.bin@1000 12e5+20
 ## find
 
 ```
-$ jennings find seq.bin@1000 "8d ?? b4" --dis
-1050  STA $b418
+$ jennings find seq.bin@1000 "8d ?? b4"
+1050
 ```
 
 Hex bytes with `??` wildcards (spaces optional), or `--text STRING`.
-
-## xref
-
-```
-$ jennings xref dump.bin 7c00 --labels ports.lbl
-0500  read    LDA PORTB_PB
-054C  write   STA PORTB_PB
-054F  rmw     INC PORTB_PB
-```
-
-Instructions whose operand (indexed modes by their base) or branch target is an `ADDR`
-or within `--range LO:HI`, with the kind: `read`, `write`, `rmw`, `jump`, `call`,
-`branch` or `ref`. A linear sweep of the image.
 
 ## run
 
@@ -89,8 +61,8 @@ changed 00E2:00E6  B3 08 18 9C
 Calls the `INIT` label with `--init [A]` (A default 0), each
 `--call ADDR[:A[:X[:Y]]]` in order, then `PLAY` `--play N` times (with a progress bar),
 each to its `RTS` within `--max-cycles` (`(budget)` if it ran out). Then lists memory that
-changed as `LO:HI` ranges; `--dump RANGE` hex dumps after the run, `--trace` prints every
-instruction with the registers after it.
+changed as `LO:HI` ranges; `--dump RANGE` hex dumps after the run. A per-instruction trace is
+`dejennings trace`.
 
 ## info
 

@@ -9,7 +9,6 @@
 | --- | --- |
 | `MPU` | `jennings.devices.mpu6502` |
 | `Assembler` | `jennings.assembler` |
-| `Disassembler` | `jennings.disassembler` |
 | `AddressParser` | `jennings.utils.addressing` |
 | `ObservableMemory`, `NativeMemory` | `jennings.memory` |
 

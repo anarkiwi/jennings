@@ -110,59 +110,6 @@ def test_read_labels_formats():
     }
 
 
-def test_dis_linear(capsys, tmp_path):
-    out = run(capsys, "dis", PRG, "1000+3", "1006:100a")
-    assert out.splitlines() == [
-        "1000  4C 06 10         JMP $1006",
-        "1003  4C 72 11         JMP $1172",
-        "1006  AA               TAX",
-        "",
-        "1006  AA               TAX",
-        "1007  BD E5 12         LDA $12e5,X",
-    ]
-    out = run(capsys, "dis", PRG, "1000", "-n", "2", "--no-bytes", "-D", "INIT=1000")
-    assert out.splitlines() == ["1000  INIT:  JMP $1006", "1003         JMP $1172"]
-    labels = tmp_path / "l.txt"
-    labels.write_text("al C:1006 .start\nspeed = $138a\n")
-    out = run(capsys, "dis", PRG, "1000-100d", "--labels", labels, "--auto-labels")
-    assert "1000  4C 06 10         JMP start" in out
-    assert "1003  4C 72 11         JMP $1172" in out
-    assert "1006  AA        start: TAX" in out and "STA speed" in out
-    out = run(capsys, "dis", PRG, "1000:1002")
-    assert out.splitlines() == [
-        '1000                   .byte $4C  ; "L"',
-        "1001                   .byte $06",
-    ]
-    assert (
-        run(capsys, "dis", PRG, "1000:1003", "--auto-labels").splitlines()[0].endswith("JMP $1006")
-    )
-
-
-def test_dis_default_span_and_text(capsys, odd):
-    path, code = odd
-    out = run(capsys, "dis", path)
-    assert "C000  0A               ASL A" in out and "LAX $10" in out and "SLO ($20),Y" in out
-    assert "C008  BD 10 00         LDA $0010,X" in out and "C00B  12               JAM" in out
-    assert "C014  49 21            EOR #$21" in out and "C016                   .byte $8D" in out
-    assert out.splitlines()[-1] == 'C017                   .byte $21  ; "!"'
-    assert len(out.splitlines()) == 14
-
-
-def test_source_roundtrip_linear(capsys, odd):
-    path, code = odd
-    src, acme = roundtrip(capsys, path, "-D", "zp=10")
-    assert "        ASL\n" in src and "LDA+2 zp,X" in src and "        LAX zp" in src
-    assert "        LDA+2 zp\n" in src and "        NOP $1234\n" in src
-    assert "!byte $12" in src and "!byte $1A" in src and "zp = $10\n" in src
-    assert acme.image() == (0xC000, code)
-
-
-def test_source_roundtrip_sequencer(capsys):
-    code = BIN.read_bytes()
-    src, acme = roundtrip(capsys, PRG)
-    assert acme.image() == (0x1000, code)
-
-
 def test_hex(capsys, tmp_path):
     raw = tmp_path / "s.bin"
     raw.write_bytes(b"\x41\x61\xc1\x01\x20\x7f" + bytes(range(0x30, 0x3A)) + b"\xff")
@@ -177,27 +124,11 @@ def test_hex(capsys, tmp_path):
 def test_find(capsys, odd):
     path, _ = odd
     assert run(capsys, "find", path, "13 ?? 0B").splitlines() == ["C003"]
-    assert run(capsys, "find", path, "a7", "10", "--dis").splitlines() == ["C001  LAX $10"]
+    assert run(capsys, "find", path, "a7", "10").splitlines() == ["C001"]
     assert run(capsys, "find", path, "--text", "HI").splitlines() == ["C013"]
     assert run(capsys, "find", path, "12??").splitlines() == ["C00B", "C00F"]
     assert "bad pattern" in fail(capsys, "find", path, "1")
     assert "PATTERN or --text" in fail(capsys, "find", path)
-
-
-def test_xref(capsys, drive, ports):
-    out = run(capsys, "xref", drive, "7c00", "--labels", ports)
-    assert out.splitlines() == [
-        "0500  read    LDA PORTB_PB",
-        "0549  read    ORA PORTB_PB",
-        "054C  write   STA PORTB_PB",
-        "054F  rmw     INC PORTB_PB",
-    ]
-    assert "ADDR or --range" in fail(capsys, "xref", drive)
-
-
-def test_xref_ref_kind(capsys, odd):
-    path, _ = odd
-    assert run(capsys, "xref", path, "1234").splitlines() == ["C00D  ref     NOP $1234"]
 
 
 def test_asm(capsys, tmp_path):
@@ -240,13 +171,6 @@ def test_run_init_and_play(capsys):
     assert "changed B418:B419  0F" in out
 
 
-def test_run_trace(capsys):
-    out = run(capsys, "run", *SEQ, "--call", "INIT:0", "--trace").splitlines()
-    assert out[0] == "  1000  JMP $1006        A=00 X=00 Y=00 SP=FD P=30"
-    assert out[1].startswith("  1006  TAX") and out[2].startswith("  1007  LDA $12e5,X  ")
-    assert "INIT $1000  525 cycles" in "\n".join(out)
-
-
 def test_run_errors(capsys, odd):
     path, _ = odd
     assert "nothing to run" in fail(capsys, "run", path)
@@ -263,16 +187,16 @@ def test_info(capsys, tmp_path):
 
 
 def test_errors(capsys, tmp_path):
-    assert "bad address or unknown label" in fail(capsys, "dis", PRG, "nolabel")
-    assert "bad address" in fail(capsys, "dis", PRG, "10 00")
-    assert "out of range" in fail(capsys, "dis", PRG, "ffff+2:10001")
-    assert "NAME=ADDR" in fail(capsys, "dis", PRG, "-D", "x")
-    assert "decimal N" in fail(capsys, "dis", PRG, "1000+x")
-    assert "No such file" in fail(capsys, "dis", tmp_path / "missing.bin")
+    assert "bad address or unknown label" in fail(capsys, "hex", PRG, "nolabel")
+    assert "bad address" in fail(capsys, "hex", PRG, "10 00")
+    assert "out of range" in fail(capsys, "hex", PRG, "ffff+2:10001")
+    assert "NAME=ADDR" in fail(capsys, "hex", PRG, "-D", "x")
+    assert "decimal N" in fail(capsys, "hex", PRG, "1000+x")
+    assert "No such file" in fail(capsys, "hex", tmp_path / "missing.bin")
 
 
 def test_module_entry(monkeypatch, capsys):
-    monkeypatch.setattr(sys, "argv", ["jennings", "dis", PRG, "1000+1"])
+    monkeypatch.setattr(sys, "argv", ["jennings", "hex", PRG, "1000+1"])
     with pytest.raises(SystemExit) as e:
         runpy.run_path(str(Path(cli.__file__).with_name("__main__.py")), run_name="__main__")
-    assert e.value.code == 0 and "JMP $1006" in capsys.readouterr().out
+    assert e.value.code == 0 and capsys.readouterr().out.startswith("1000  4C")
