@@ -6,7 +6,7 @@ from jennings import machine as M
 from jennings.assembler import Assembler
 from jennings.devices.mpu6502 import MPU, StopInfo
 from jennings.memory import NativeMemory
-from jennings.replay import Recorder
+from jennings.replay import Checkpoints, MPUMachine, Nondeterministic, Recorder
 
 from helpers import machine_state
 
@@ -154,3 +154,123 @@ def test_a_machine_run_saves_loads_and_checks_its_layout():
     assert run.save() == saved
     with pytest.raises(ValueError):
         run.load(saved[:-1])
+
+
+class Counter:
+    """A machine of the snapshot protocol that is not a CPU: instruction ``i`` takes
+    ``2 + i % 3`` cycles and adds ``i`` to ``total``; ``noise`` makes runs nondeterministic."""
+
+    noise = 0
+
+    def __init__(self, i=0, cycle=0, total=0):
+        self.i, self._cycle, self.total = i, cycle, total
+
+    def clone(self):
+        return Counter(self.i, self._cycle, self.total)
+
+    def digest(self):
+        return bytes([self.i & 0xFF, self.total & 0xFF, self._cycle & 0xFF])
+
+    @property
+    def cycle(self):
+        return self._cycle
+
+    def run(self, limit):
+        while self._cycle < limit:
+            self._cycle += 2 + self.i % 3
+            self.total += self.i + Counter.noise
+            self.i += 1
+        return self._cycle
+
+
+def boundaries(machine, until):
+    """Each instruction boundary of a fresh ``machine`` up to ``until``, with its state."""
+    out = [(machine.cycle, machine.digest())]
+    while machine.cycle < until:
+        machine.run(machine.cycle + 1)
+        out.append((machine.cycle, machine.digest()))
+    return out
+
+
+def recorded():
+    mpu = cpu()
+    return MPUMachine(mpu, timer(), irq_period=None), mpu
+
+
+def test_checkpoints_are_taken_as_the_machine_runs_and_kept_to_a_bound():
+    cps = Checkpoints(Counter(), every=10, keep=4)
+    assert cps.run(95) == 95 and cps.cycle == 95
+    assert [c.cycle for c in cps.saved] == [59, 72, 83, 95]
+    assert all(c.state.cycle == c.cycle for c in cps.saved)
+    for every, keep in ((0, None), (5, 0)):
+        with pytest.raises(ValueError):
+            Checkpoints(Counter(), every=every, keep=keep)
+
+
+def test_a_seek_replays_to_the_same_state_a_straight_run_reaches():
+    straight = boundaries(Counter(), 200)
+    cps = Checkpoints(Counter(), every=25)
+    cps.run(200)
+    for at in (0, 17, 51, 133, 199):
+        got = cps.seek(at)
+        want = next(b for b in straight if b[0] >= at)
+        assert (got, cps.machine.digest()) == want
+        assert all(c.cycle <= got for c in cps.saved)
+    with pytest.raises(ValueError):
+        Checkpoints(Counter(), keep=1).seek(-1)
+
+
+def test_step_back_undoes_instructions_across_checkpoints():
+    straight = boundaries(Counter(), 300)
+    cps = Checkpoints(Counter(), every=20)
+    end = cps.run(300)
+    i = [b[0] for b in straight].index(end)
+    for n in (1, 3, 9):
+        assert cps.step_back(n) == straight[i - n][0]
+        assert cps.machine.digest() == straight[i - n][1]
+        i -= n
+    with pytest.raises(ValueError):
+        cps.step_back(10_000)
+
+
+def test_last_change_stops_just_after_the_last_instruction_that_changed_the_probe():
+    machine, _ = recorded()
+    cps = Checkpoints(machine, every=1500, progress=False)
+    end = cps.run(9000)
+    fresh, mpu = recorded()
+    last = None
+    seen = mpu.memory[0x60]
+    while fresh.cycle < end:
+        fresh.run(fresh.cycle + 1)
+        if mpu.memory[0x60] != seen:
+            seen, last = mpu.memory[0x60], fresh.cycle
+    assert last is not None
+    got = cps.last_change(lambda m: m.mpu.memory[0x60])
+    assert got == last and cps.machine.mpu.memory[0x60] == seen
+    assert cps.last_change(lambda m: m.mpu.memory[0x7F]) is None
+    assert cps.cycle == got
+
+
+def test_a_replay_that_differs_from_a_checkpoint_is_reported():
+    cps = Checkpoints(Counter(), every=10)
+    cps.run(100)
+    Counter.noise = 1
+    try:
+        with pytest.raises(Nondeterministic):
+            cps.step_back(20)
+    finally:
+        Counter.noise = 0
+
+
+def test_an_mpu_machine_clones_independently_and_runs_to_a_boundary():
+    machine, mpu = recorded()
+    assert machine.run(500) >= 500 and machine.run(10) == machine.cycle
+    copy = machine.clone()
+    assert copy.digest() == machine.digest() and copy.cycle == machine.cycle
+    machine.run(machine.cycle + 2000)
+    assert copy.digest() != machine.digest()
+    copy.run(machine.cycle)
+    assert copy.digest() == machine.digest()
+    assert machine_state(copy.mpu) == machine_state(mpu)
+    plain = MPUMachine(cpu())
+    assert plain.clone().digest() == plain.digest()

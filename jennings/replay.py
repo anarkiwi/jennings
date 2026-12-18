@@ -1,11 +1,15 @@
 """Checkpoints and deterministic replay of a run: step back, and run back to the last write of
 an address (docs/replay.md)."""
 
+import hashlib
 from collections import namedtuple
 
-from jennings.devices.mpu6502 import Breakpoints
+from tqdm import tqdm
 
-__all__ = ["Checkpoint", "Recorder"]
+from jennings.devices.mpu6502 import MPU, Breakpoints
+from jennings.memory import NativeMemory
+
+__all__ = ["Checkpoint", "Checkpoints", "MPUMachine", "Nondeterministic", "Recorder", "Saved"]
 
 #: Instruction and cycle counts, the core's ``snapshot()`` and the machine run's ``save()``.
 Checkpoint = namedtuple("Checkpoint", "steps cycles core machine")
@@ -15,6 +19,14 @@ def _cap(now, target):
     """The ``max_cycles`` that stops a run at the first instruction boundary at or past
     ``target``, from ``now``."""
     return max(target - now - 1, 0) if target > now else None
+
+
+def _latest(entries, field, at):
+    """The last of ``entries`` whose ``field`` is at or before ``at``."""
+    found = [e for e in entries if getattr(e, field) <= at]
+    if not found:
+        raise ValueError("no checkpoint at or before %s %d" % (field, at))
+    return found[-1]
 
 
 class Recorder:
@@ -91,10 +103,7 @@ class Recorder:
 
     def _base(self, steps):
         """The latest checkpoint at or before instruction ``steps``."""
-        cps = [c for c in self.checkpoints if c.steps <= steps]
-        if not cps:
-            raise ValueError("no checkpoint at or before instruction %d" % steps)
-        return cps[-1]
+        return _latest(self.checkpoints, "steps", steps)
 
     def seek(self, steps):
         """Replay to just after instruction ``steps`` from the latest checkpoint before it,
@@ -125,4 +134,175 @@ class Recorder:
                 self.seek(found[0])
                 return found[1]
         self.seek(here)
+        return None
+
+
+#: A :class:`Checkpoints` entry: the cycle, an untouched ``clone()`` and its ``digest()``.
+Saved = namedtuple("Saved", "cycle state digest")
+
+
+class Nondeterministic(RuntimeError):
+    """A replay reached a checkpoint's cycle in another state than the checkpoint's."""
+
+
+class MPUMachine:
+    """A jennings ``mpu``, with a :class:`~jennings.machine.Machine`'s devices, as the
+    snapshot protocol :class:`Checkpoints` replays: ``clone()``, ``digest()``, ``cycle`` and
+    ``run(limit)``. ``irq_period`` is ``run_until``'s. A clone's memory has no watches,
+    observers or callbacks."""
+
+    def __init__(self, mpu, machine=None, *, irq_period=None, _run=None):
+        self.mpu, self.machine, self.irq_period = mpu, machine, irq_period
+        if _run is None and machine is not None:
+            _run = machine.start()
+        self.machine_run = _run
+
+    def clone(self):
+        """An independent copy."""
+        mpu = MPU(memory=NativeMemory())
+        mpu.restore(self.mpu.snapshot())
+        run = None
+        if self.machine_run is not None:
+            run = self.machine.start()
+            run.load(self.machine_run.save())
+        return MPUMachine(mpu, self.machine, irq_period=self.irq_period, _run=run)
+
+    def digest(self):
+        """A hash of the whole state."""
+        h = hashlib.blake2b(self.mpu.snapshot(), digest_size=16)
+        if self.machine_run is not None:
+            h.update(self.machine_run.save())
+        return h.digest()
+
+    @property
+    def cycle(self):
+        """The cycle count: where the next instruction starts."""
+        return self.mpu.processorCycles
+
+    def run(self, limit):
+        """Run to the first instruction boundary at or after cycle ``limit``."""
+        cap = _cap(self.cycle, limit)
+        if cap is not None:
+            self.mpu.run_until(
+                max_cycles=cap,
+                machine=self.machine_run,
+                irq_period=self.irq_period,
+                stop_on_jam=False,
+            )
+        return self.cycle
+
+
+class Checkpoints:
+    """A ring of checkpoints of ``machine`` taken every ``every`` cycles as it runs, and
+    replays from them, over the snapshot protocol: ``clone()`` an independent copy,
+    ``digest()`` bytes, ``cycle`` and ``run(limit)`` to the first instruction boundary at or
+    after cycle ``limit`` (:class:`MPUMachine` gives it to a jennings MPU).
+
+    ``keep`` bounds the checkpoints, dropping the oldest. A replay reaching a checkpoint's
+    cycle checks its digest and raises :class:`Nondeterministic` on a difference.
+    ``progress`` shows replays that scan back across checkpoints.
+    """
+
+    def __init__(self, machine, every=100_000, keep=None, progress=None):
+        if every <= 0 or (keep is not None and keep < 1):
+            raise ValueError("every and keep must be positive")
+        self.machine = machine
+        self.every, self.keep, self.progress = every, keep, progress
+        self.saved = []
+        self.checkpoint()
+
+    @property
+    def cycle(self):
+        """The live machine's cycle."""
+        return self.machine.cycle
+
+    def checkpoint(self):
+        """Take a checkpoint where the machine stands."""
+        m = self.machine
+        cp = Saved(m.cycle, m.clone(), m.digest())
+        while self.saved and self.saved[-1].cycle >= cp.cycle:
+            self.saved.pop()
+        self.saved.append(cp)
+        if self.keep is not None:
+            del self.saved[: -self.keep]
+        return cp
+
+    def run(self, limit):
+        """Run to the first instruction boundary at or after cycle ``limit``, checkpointing
+        every ``every`` cycles; the cycle reached."""
+        while self.cycle < limit:
+            due = self.saved[-1].cycle + self.every
+            before = self.cycle
+            self.machine.run(min(due, limit))
+            if self.cycle >= due:
+                self.checkpoint()
+            if self.cycle == before:
+                break
+        return self.cycle
+
+    def _base(self, cycle):
+        return _latest(self.saved, "cycle", cycle)
+
+    def seek(self, cycle):
+        """Replay from the latest checkpoint at or before ``cycle`` to the first instruction
+        boundary at or after it, dropping the checkpoints past it; the cycle reached."""
+        m = self._base(cycle).state.clone()
+        m.run(cycle)
+        self.machine = m
+        self.saved = [c for c in self.saved if c.cycle <= m.cycle]
+        return m.cycle
+
+    def _boundaries(self, m, until):
+        """Step ``m`` an instruction at a time to cycle ``until``, checking checkpoints;
+        each boundary reached."""
+        digests = {c.cycle: c.digest for c in self.saved}
+        while m.cycle < until:
+            before = m.cycle
+            m.run(before + 1)
+            if m.cycle == before:
+                return
+            want = digests.get(m.cycle)
+            if want is not None and want != m.digest():
+                raise Nondeterministic("replay differs at cycle %d" % m.cycle)
+            yield m.cycle
+
+    def step_back(self, n=1):
+        """Undo the last ``n`` instructions; the cycle reached."""
+        here = self.cycle
+        for cp in reversed(self.saved):
+            if cp.cycle >= here:
+                continue
+            m = cp.state.clone()
+            marks = [cp.cycle] + list(self._boundaries(m, here))
+            if len(marks) > n:
+                return self.seek(marks[-1 - n])
+        raise ValueError("fewer than %d instructions since the oldest checkpoint" % n)
+
+    def last_change(self, probe):
+        """Run back to the boundary just after the last instruction that changed
+        ``probe(machine)``, as a memory read or a register, that the run has since passed;
+        the cycle there, or None, leaving the machine here, when none did since the oldest
+        checkpoint."""
+        here = self.cycle
+        ends = [c.cycle for c in self.saved[1:]] + [here]
+        segments = [(cp, end) for cp, end in zip(self.saved, ends) if cp.cycle < here]
+        shown = tqdm(
+            total=here - segments[0][0].cycle if segments else 0,
+            desc="last change",
+            unit="cycle",
+            disable=not self.progress,
+        )
+        try:
+            for cp, end in reversed(segments):
+                m = cp.state.clone()
+                last, found = probe(m), None
+                for at in self._boundaries(m, min(end, here)):
+                    value = probe(m)
+                    if value != last:
+                        found, last = at, value
+                shown.update(min(end, here) - cp.cycle)
+                if found is not None:
+                    return self.seek(found)
+        finally:
+            shown.close()
         return None

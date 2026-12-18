@@ -38,3 +38,44 @@ A position is an instruction count (`mpu.steps`). A replay runs the same instruc
 the same interrupts, so it reaches the same state when the run is deterministic: the
 devices are, and Python callbacks must answer the same way again. A replay does not stop on
 JAM or `mpu.stop`.
+
+## Checkpoints over any machine
+
+`Checkpoints` keeps a ring of checkpoints of any machine that offers the snapshot protocol,
+and replays from them by cycle:
+
+| | |
+|---|---|
+| `clone()` | an independent copy |
+| `digest()` | bytes that differ when the state does |
+| `cycle` | the cycle count, where the next instruction starts |
+| `run(limit)` | run to the first instruction boundary at or after cycle `limit` |
+
+vagrant-moses' `Machine` offers it, and `MPUMachine(mpu, machine=None, *, irq_period=None)`
+gives it to a jennings MPU with a `Machine`'s devices (a clone's memory has no watches,
+observers or callbacks).
+
+```python
+from jennings.replay import Checkpoints, MPUMachine
+
+cps = Checkpoints(MPUMachine(mpu, machine), every=100_000, keep=64)
+cps.run(10**8)                                  # checkpoint every 100,000 cycles
+cps.step_back(10)                               # undo the last 10 instructions
+cps.seek(123_456)                               # the first boundary at or after a cycle
+at = cps.last_change(lambda m: m.mpu.memory[0xD418])   # just after the last change
+```
+
+| | |
+|---|---|
+| `Checkpoints(machine, every=100_000, keep=None, progress=None)` | checkpoint `machine` now and every `every` cycles of its runs; `keep` bounds them, dropping the oldest; `progress` shows `last_change`'s replays |
+| `run(limit)` | run to the first boundary at or after cycle `limit`; the cycle reached |
+| `seek(cycle)` | replay from the latest checkpoint at or before `cycle` to the first boundary at or after it; later checkpoints are dropped |
+| `step_back(n=1)` | undo the last `n` instructions |
+| `last_change(probe)` | replay back to the boundary just after the last instruction that changed `probe(machine)` (a memory byte, a register, a device's state); its cycle, or None (the machine stays put) when none did since the oldest checkpoint |
+| `machine`, `cycle`, `checkpoint()`, `saved` | the live machine (replaced by a replay), its cycle; take a checkpoint now; the list of `Saved(cycle, state, digest)` |
+
+A checkpoint keeps an untouched clone, and every replay starts from a fresh clone of it. An
+instruction-by-instruction replay (`step_back`, `last_change`) checks the digest at each
+checkpoint's cycle it reaches and raises `Nondeterministic` when the state differs, so a
+machine whose runs are not deterministic is caught rather than replayed wrongly. A change
+is a different `probe` value, so a write of the same value is not one.
