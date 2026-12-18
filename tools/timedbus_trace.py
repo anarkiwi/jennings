@@ -396,7 +396,6 @@ class Plugin:
     """pytest plugin: one Recorder per test, written at teardown."""
 
     def __init__(self, config):
-
         self.out = pathlib.Path(config.getoption("timedbus_out"))
         self.out.mkdir(parents=True, exist_ok=True)
         self.max_ops = config.getoption("timedbus_max_ops")
@@ -645,7 +644,7 @@ def load_manifest(manifest):
     return entries
 
 
-def print_report(entries, out=sys.stdout):
+def print_report(entries, out=None):
     """Print the traces written and the tests dropped."""
     files = sorted((f for e in entries for f in e["files"]), key=lambda f: f["name"])
     for f in files:
@@ -660,7 +659,7 @@ def print_report(entries, out=sys.stdout):
     )
 
 
-def verify(paths, out=sys.stdout):
+def verify(paths, out=None):
     """Replay traces and print usage totals; the number of mismatching results."""
     totals = dict.fromkeys(STATS, 0)
     for path in tqdm(paths, desc="verify", unit="trace", file=sys.stderr):
@@ -703,6 +702,8 @@ def parse_args(argv=None):
     args = ap.parse_args(argv)
     if not args.verify_only and args.nybulah is None:
         ap.error("--nybulah is required")
+    if args.nybulah is not None and not args.nybulah.is_dir():
+        ap.error(f"--nybulah: no such directory: {args.nybulah}")
     return args
 
 
