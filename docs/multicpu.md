@@ -171,6 +171,10 @@ generator, each line's rise time, the history kept, and every source with its ki
 own rise times and drive log. `load` checks the cores, clocks and layouts and restores exactly
 that.
 
+`Wires::save` and `Wires::load` do the same for the wires alone: the format version and the
+number of cores, then the wires' part above. `Wires::load` takes a save of wires with the same
+cores and clocks, between runs, and changes nothing when the state does not read whole.
+
 ## Python
 
 ```python

@@ -1065,7 +1065,29 @@ impl Wires {
         }
     }
 
-    fn save(&self, out: &mut Vec<u8>) {
+    /// The wires' state alone: every source's drives, the clocks, access points, jitter,
+    /// rise times and history, for [`Wires::load`] into wires of the same cores and clocks.
+    pub fn save(&self) -> Vec<u8> {
+        let mut out = STATE_VERSION.to_le_bytes().to_vec();
+        out.extend((self.cores() as u64).to_le_bytes());
+        self.save_into(&mut out);
+        out
+    }
+
+    /// Restore a [`Wires::save`] of wires of the same cores and clocks, between runs; on an
+    /// error nothing changes.
+    pub fn load(&self, state: &[u8]) -> Result<(), &'static str> {
+        if state.len() < 4 || state[..4] != STATE_VERSION.to_le_bytes() {
+            return Err("a wires state of another version");
+        }
+        let mut s = &state[4..];
+        if take_u64(&mut s)? != self.cores() as u64 {
+            return Err("a wires state of other cores");
+        }
+        self.load_from(&mut s, true)
+    }
+
+    fn save_into(&self, out: &mut Vec<u8>) {
         for c in 0..self.cores() {
             out.extend(self.start_cycle[c].get().to_le_bytes());
             let segs = self.segs[c].borrow();
@@ -1093,7 +1115,9 @@ impl Wires {
         }
     }
 
-    fn load(&self, s: &mut &[u8]) -> Result<(), &'static str> {
+    /// Read wires state from `s`, applying it only when all of it reads (and, with `whole`,
+    /// nothing is left after it).
+    fn load_from(&self, s: &mut &[u8], whole: bool) -> Result<(), &'static str> {
         let mut cores = Vec::new();
         for c in 0..self.cores() {
             let start = take_u64(s)?;
@@ -1147,6 +1171,9 @@ impl Wires {
             }
             src.push(x);
         }
+        if whole && !s.is_empty() {
+            return Err("a wires state with bytes left over");
+        }
         for (c, (start, segs, offset, access, jitter)) in cores.into_iter().enumerate() {
             self.start_cycle[c].set(start);
             self.last[c].set(*segs.last().expect("nonempty"));
@@ -1159,6 +1186,7 @@ impl Wires {
         self.history.set(history);
         self.gate_inputs.set(inputs);
         *self.src.borrow_mut() = src;
+        self.version.set(self.version.get() + 1);
         Ok(())
     }
 }
@@ -1386,7 +1414,7 @@ impl<'a> System<'a> {
             out.extend((s.len() as u64).to_le_bytes());
             out.extend(s);
         }
-        self.wires.save(&mut out);
+        self.wires.save_into(&mut out);
         out
     }
 
@@ -1415,7 +1443,7 @@ impl<'a> System<'a> {
         for (c, p) in self.cores.iter_mut().zip(parts) {
             c.load(p)?;
         }
-        self.wires.load(&mut s)?;
+        self.wires.load_from(&mut s, false)?;
         if !s.is_empty() {
             return Err("a system state with bytes left over");
         }
