@@ -31,6 +31,7 @@ Assembler(MPU()).assemble_program("loop: DEX; BNE loop", 0x1000)  # (b"\xca\xd0\
 |---|---|
 | `jennings.devices.mpu6502` | `MPU` on the native core: py65 surface, `run_until`/`run_to_rts` drivers that release the GIL, `save_state`/`load_state` ([docs/native.md](docs/native.md)); IRQ/NMI/SO lines, each access's bus cycle, ANE/LXA constant and halting JAM ([docs/lines.md](docs/lines.md)); breakpoints, watchpoints and steps ([docs/breakpoints.md](docs/breakpoints.md)) |
 | `jennings.replay` | `Recorder`: periodic checkpoints of the core, memory and devices; step back, seek and run back to the last write of an address ([docs/replay.md](docs/replay.md)) |
+| `jennings.system` | `System`: several CPUs on one exact timeline, sharing open-collector wires, synced by catch-up; save and load ([docs/multicpu.md](docs/multicpu.md)) |
 | `jennings.memory` | `NativeMemory` (banked pages, I/O, raster model, watches, data-access observers) and `ObservableMemory` |
 | `jennings.machine` | device models answering a run's reads on their bus cycles, through a C ABI ([docs/devices.md](docs/devices.md)) |
 | `jennings.acme` | ACME 0.97 sources assembled byte-identically, and `jennings-acme` ([docs/acme.md](docs/acme.md)) |

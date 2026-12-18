@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize
 use std::sync::{Arc, Mutex};
 
 mod machine;
+mod system;
 
 use jennings_core::device::access_offset;
 use jennings_core::DevBus;
@@ -1689,5 +1690,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyMachine>()?;
     m.add_class::<PyMachineRun>()?;
     m.add_class::<machine::PyMem>()?;
+    m.add_class::<machine::PyWires>()?;
+    m.add_class::<system::PySystem>()?;
     Ok(())
 }

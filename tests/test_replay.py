@@ -8,6 +8,8 @@ from jennings.devices.mpu6502 import MPU, StopInfo
 from jennings.memory import NativeMemory
 from jennings.replay import Recorder
 
+from helpers import machine_state
+
 ORG, IRQ_AT, TIMER = 0x1000, 0x2000, 0xD000
 PROG = """
     CLI
@@ -44,23 +46,17 @@ def timer():
     return M.Machine([M.Timer(TIMER, 300)], period=10**9)
 
 
-def state(mpu):
-    return (mpu.pc, mpu.a, mpu.x, mpu.y, mpu.sp, mpu.p, mpu.processorCycles, mpu.steps), bytes(
-        mpu.memory[0:0x10000]
-    )
-
-
 def test_a_snapshot_restores_registers_lines_irq_cadence_and_memory():
     mpu = cpu()
     mpu.set_irq(True, 3)
     mpu.irq_due = 1234
     mpu.run_until(max_cycles=500, irq_period=700)
-    snap, before = mpu.snapshot(), state(mpu)
+    snap, before = mpu.snapshot(), machine_state(mpu)
     mpu.set_irq(False, 3)
     mpu.run_until(max_cycles=5000, irq_period=700)
     mpu.memory[0x50] ^= 0xFF
     mpu.restore(snap)
-    assert state(mpu) == before and mpu.irq_sources == 8 and mpu.irq_due == snap_due(snap)
+    assert machine_state(mpu) == before and mpu.irq_sources == 8 and mpu.irq_due == snap_due(snap)
     with pytest.raises(ValueError):
         mpu.restore(snap[:20])
 
@@ -75,7 +71,7 @@ def test_chunked_runs_match_one_run_with_a_periodic_irq():
     one, rec = cpu(), Recorder(cpu(), interval=997, irq_period=1500)
     one.run_until(max_cycles=50_000, irq_period=1500)
     assert rec.run(max_cycles=50_000) == "cycles"
-    assert state(rec.mpu) == state(one) and len(rec.checkpoints) > 40
+    assert machine_state(rec.mpu) == machine_state(one) and len(rec.checkpoints) > 40
 
 
 def test_chunked_runs_match_one_run_with_devices():
@@ -84,7 +80,7 @@ def test_chunked_runs_match_one_run_with_devices():
     one.run_until(max_cycles=20_000, machine=run)
     rec = Recorder(cpu(), timer(), interval=613)
     rec.run(max_cycles=20_000)
-    assert state(rec.mpu) == state(one) and rec.mpu.memory[0x51] > 50
+    assert machine_state(rec.mpu) == machine_state(one) and rec.mpu.memory[0x51] > 50
     assert rec.machine.save() == run.save() and run.entered
 
 
@@ -95,15 +91,15 @@ def test_seek_and_step_back_replay_exactly(machine):
     at = {}
     for n in (1, 500, 1234, 2500):
         ref.run_until(max_steps=n - ref.steps, machine=ref_machine)
-        at[n] = state(ref)
+        at[n] = machine_state(ref)
     rec = Recorder(cpu(), None if machine is None else machine(), interval=1000)
     rec.run(max_steps=3000)
     for n in (2500, 1234, 1):
         rec.seek(n)
-        assert state(rec.mpu) == at[n] and rec.steps == n
+        assert machine_state(rec.mpu) == at[n] and rec.steps == n
     rec.run(max_steps=1233)
     rec.step_back(1233 - 499)
-    assert state(rec.mpu) == at[500]
+    assert machine_state(rec.mpu) == at[500]
 
 
 def test_last_write_runs_back_to_the_writer():
@@ -121,8 +117,8 @@ def test_last_write_runs_back_to_the_writer():
 def test_last_write_without_one_stays_put():
     rec = Recorder(cpu(), interval=500)
     rec.run(max_cycles=3000)
-    here = state(rec.mpu)
-    assert rec.last_write(0x9000) is None and state(rec.mpu) == here
+    here = machine_state(rec.mpu)
+    assert rec.last_write(0x9000) is None and machine_state(rec.mpu) == here
 
 
 def test_keep_bounds_checkpoints_and_seek_refuses_before_them():

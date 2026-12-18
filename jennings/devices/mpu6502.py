@@ -228,6 +228,11 @@ class MPU(Py65):  # pylint: disable=too-many-public-methods
     processorCycles = _core_reg("cycles", (1 << 64) - 1)
 
     @property
+    def native_core(self):
+        """The ``jennings._core.Core`` this MPU wraps, for a ``jennings.system.System``."""
+        return self._core
+
+    @property
     def steps(self):
         """Instructions executed since reset; in a watch callback, the executing one's index."""
         return self._core.steps
