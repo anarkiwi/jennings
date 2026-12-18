@@ -16,7 +16,24 @@ struct Owned(Box<Wires>);
 // SAFETY: used only under `PySystem::wires`' lock, by the thread that holds it.
 unsafe impl Send for Owned {}
 
+/// A core's clock, or the clocks it may run at, starting at the first.
+#[derive(FromPyObject)]
+enum Clocks {
+    One(u64),
+    Many(Vec<u64>),
+}
+
+impl Clocks {
+    fn list(&self) -> Vec<u64> {
+        match self {
+            Clocks::One(f) => vec![*f],
+            Clocks::Many(v) => v.clone(),
+        }
+    }
+}
+
 /// Cores on one timeline, the first leading: ``System([(core, hz, run), ...], quantum)``,
+/// ``hz`` a clock or a list of the clocks the core may run at, starting at the first;
 /// ``run`` a ``MachineRun`` or None (docs/multicpu.md).
 #[pyclass(module = "jennings._core", name = "System", frozen)]
 pub struct PySystem {
@@ -120,7 +137,7 @@ impl PySystem {
     #[new]
     fn new(
         py: Python<'_>,
-        cores: Vec<(Py<Core>, u64, Option<Py<PyMachineRun>>)>,
+        cores: Vec<(Py<Core>, Clocks, Option<Py<PyMachineRun>>)>,
         quantum: u64,
     ) -> PyResult<Self> {
         if quantum == 0 || cores.is_empty() {
@@ -128,8 +145,14 @@ impl PySystem {
                 "a system needs cores and a positive quantum",
             ));
         }
-        let hz: Vec<u64> = cores.iter().map(|c| c.1).collect();
-        let wires = Wires::new(&hz).map_err(PyValueError::new_err)?;
+        let clocks: Vec<Vec<u64>> = cores.iter().map(|c| c.1.list()).collect();
+        let lists: Vec<&[u64]> = clocks.iter().map(|c| c.as_slice()).collect();
+        let wires = Wires::with_clocks(&lists).map_err(PyValueError::new_err)?;
+        let cores: Vec<_> = cores
+            .into_iter()
+            .zip(&clocks)
+            .map(|((c, _, r), f)| (c, f[0], r))
+            .collect();
         for (i, (core, _, run)) in cores.iter().enumerate() {
             let Some(run) = run else { continue };
             let run = run.bind(py).get();
@@ -163,6 +186,36 @@ impl PySystem {
     fn load(&self, py: Python<'_>, state: Vec<u8>) -> PyResult<()> {
         self.with(py, |s| s.load(&state))?
             .map_err(PyValueError::new_err)
+    }
+
+    /// Run core ``core`` at ``hz`` from its cycle ``cycles`` on (default: its next
+    /// instruction), replacing any change planned from there.
+    #[pyo3(signature = (core, hz, cycles=None))]
+    fn set_clock(&self, core: usize, hz: u64, cycles: Option<u64>) -> PyResult<()> {
+        let at = match cycles {
+            Some(c) => c,
+            None => {
+                self.cores
+                    .get(core)
+                    .ok_or_else(|| PyValueError::new_err("no such core"))?
+                    .0
+                    .get()
+                    .regs()?
+                    .cycles
+            }
+        };
+        let wires = self.wires.lock().unwrap_or_else(|e| e.into_inner());
+        wires
+            .0
+            .set_clock(core as u32, hz, at)
+            .map_err(PyValueError::new_err)
+    }
+
+    /// Each core's clock in Hz at its current instruction.
+    #[getter]
+    fn clocks(&self) -> Vec<u64> {
+        let wires = self.wires.lock().unwrap_or_else(|e| e.into_inner());
+        (0..wires.0.cores()).map(|i| wires.0.hz(i)).collect()
     }
 
     /// Ticks per second: the least common multiple of the clocks.

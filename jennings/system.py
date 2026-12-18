@@ -9,14 +9,16 @@ __all__ = ["System"]
 class System:
     """``cores``, each ``(mpu, hz)`` or ``(mpu, hz, machine)``, the first leading; the others
     run only to catch up with it, when its devices touch the wires and every ``quantum`` of
-    its cycles. ``machine`` is a :class:`~jennings.machine.Machine` or a ``MachineRun``."""
+    its cycles. ``hz`` is a clock, or a list of the clocks the core may run at, starting at
+    the first. ``machine`` is a :class:`~jennings.machine.Machine` or a ``MachineRun``."""
 
     def __init__(self, cores, quantum):
         core = importlib.import_module("jennings._core")
         self.mpus, self.machines = [], []
         native = []
         for entry in cores:
-            mpu, hz = entry[0], int(entry[1])
+            mpu, hz = entry[0], entry[1]
+            hz = [int(f) for f in hz] if isinstance(hz, (list, tuple)) else int(hz)
             machine = entry[2] if len(entry) > 2 else None
             if machine is not None and hasattr(machine, "start"):
                 machine = machine.start()
@@ -36,6 +38,16 @@ class System:
     def load(self, state):
         """Restore a :meth:`save` of this system."""
         self._sys.load(state)
+
+    def set_clock(self, core, hz, cycles=None):
+        """Run core ``core`` at ``hz`` from its cycle ``cycles`` on (default: its next
+        instruction)."""
+        self._sys.set_clock(int(core), int(hz), None if cycles is None else int(cycles))
+
+    @property
+    def clocks(self):
+        """Each core's clock in Hz at its current instruction."""
+        return self._sys.clocks
 
     @property
     def ticks_per_second(self):

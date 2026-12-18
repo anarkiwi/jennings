@@ -419,11 +419,13 @@ class ByteReady(_Device):
 class Port(_Device):
     """A test device: an 8-line port on wires ``first..first + 8`` at ``addr``; a read gives
     each line's level as a bit, a write pulls low the lines of its set bits and releases the
-    rest. With ``irq_line``, it holds IRQ low while that wire is low."""
+    rest. With ``irq_line``, it holds IRQ low while that wire is low. With ``clocks``, a write
+    to ``addr + 1`` runs its core at ``clocks[v % len(clocks)]`` from the next cycle on."""
 
-    def __init__(self, addr, first=0, irq_line=None, out=0):
+    def __init__(self, addr, first=0, irq_line=None, out=0, clocks=None):
         self.addr, self.first, self.irq_line, self.out = addr, first, irq_line, out
-        self.parts = [Part([(addr, addr + 1)], 1)]
+        self.clocks = clocks
+        self.parts = [Part([(addr, addr + (2 if clocks else 1))], 1)]
         self.wires = None
         if irq_line is not None:
             self.drives = LINE_IRQ
@@ -438,6 +440,10 @@ class Port(_Device):
         return sum(self.wires.level(self.first + i, t) << i for i in range(8))
 
     def write(self, addr, v, t, flags):
+        if addr != self.addr:
+            if self.wires is not None:
+                self.wires.clock(self.clocks[v % len(self.clocks)], t + 1)
+            return
         self.out = v
         if self.wires is not None:
             for i in range(8):
@@ -457,4 +463,4 @@ class Port(_Device):
         self.out = state[0]
 
     def clone(self):
-        return Port(self.addr, self.first, self.irq_line, self.out)
+        return Port(self.addr, self.first, self.irq_line, self.out, self.clocks)

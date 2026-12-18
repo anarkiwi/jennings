@@ -15,6 +15,33 @@ multiple of the system's clocks (`Wires::lcm`; PAL and 1 MHz give 30,789,000,000
 `c` of a core at `f` Hz is tick `c * L / f` (`Wires::ticks_per_cycle`). `Wires::new` refuses
 clocks whose multiple overflows 64 bits.
 
+### Clock changes
+
+A core may switch clocks while it runs, as the 1571 switches between 1 and 2 MHz through
+VIA1 PA5. `Wires::with_clocks(&[&[985_248], &[1_000_000, 2_000_000]])` gives each core the
+clocks it may run at, starting at the first, and `L` covers them all. Each core's time is
+then a list of runs of cycles at one clock, and `Wires::tick_of(core, cycles)` maps a cycle
+through them, so ticks stay continuous across a change.
+
+- A device asks for a change through ABI 3's `w->clock(w, core, hz, t)` (Rust
+  `Wire::clock`, Python `wires.clock(hz, t)`). The core runs at `hz` from its machine
+  cycle `t` on, and `t + 1` makes the change take effect after the cycle of the access.
+- The host asks through `Wires::set_clock(core, hz, cycles)` (Python
+  `System.set_clock(core, hz, cycles=None)`, where None means the core's next
+  instruction).
+- `t` may be ahead of the core but not before its current instruction. A later request
+  from the same cycle or earlier replaces any change already planned from there.
+- `clock` is the last field of `jn_wires`. A device reads it only when `w->size` covers
+  it, and it is refused (0) for a clock the core was not given.
+- A lagger catching up stops at the first instruction starting on or after the leader's
+  tick, under the clocks as they are when it gets there (`Wires::started` returns false
+  there). Catch-up, the wire logs and every read therefore stay exact across changes, on
+  either side.
+- The tests switch both cores' clocks at random points and hold catch-up to a quantum-1
+  lockstep run.
+- `System::save` keeps each core's clock runs (state version 2), so a load resumes at the
+  clock the core was at, with any change still planned.
+
 ## Cores
 
 ```rust
@@ -46,7 +73,8 @@ Devices reach the wires through device ABI 3 ([devices.md](devices.md)):
 `attach(ctx, const jn_wires *w, uint32_t core)` on each instance of a machine connected to
 the system (`Wires::connect`), and `attach(ctx, NULL, core)` as it leaves.
 `w->drive(w, core, line, low, t)` pulls `line` low or releases it and `w->level(w, core,
-line, t)` is 1 while it is high, `t` the device's own machine cycle. Within a core, one
+line, t)` is 1 while it is high, `t` the device's own machine cycle; `w->clock(w, core, hz,
+t)` changes the core's clock ([above](#clock-changes)). Within a core, one
 device drives a given line. The lines carry no names in jennings: the embedder numbers them
 (vagrant-moses: ATN, CLK, DATA, SRQ, RESET). Rust models implement `Model::attach` with
 `WIRES = true` and get a `Wire`; Python devices define `attach(wires)` and get a
@@ -103,10 +131,12 @@ system.load(state)
 system.low                 # the wires held low now, one bit each
 ```
 
-Each entry is `(mpu, hz)` or `(mpu, hz, machine)`, `machine` a `Machine` (started for the
+Each entry is `(mpu, hz)` or `(mpu, hz, machine)`, `hz` a clock or a list of the clocks
+the core may run at (`System.clocks` gives each core's current one), `machine` a `Machine` (started for the
 system) or a `MachineRun`, whose instances then keep their state with the system's. A core's
 memory has nothing watched or observed. `jennings.machine.Port` is a test device: an 8-line
-port on the wires, optionally holding IRQ while a wire is low.
+port on the wires, optionally holding IRQ while a wire is low, and with `clocks` switching
+its core's clock on writes to its second register.
 
 ## Performance
 
