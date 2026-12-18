@@ -78,6 +78,33 @@ pub trait Bus {
     #[inline(always)]
     fn begin(&mut self, _cpu: &Cpu) {}
 
+    /// Before an interrupt sequence (with [`Bus::DEVICES`] only); its accesses follow `BRK`'s
+    /// bus cycles.
+    #[inline(always)]
+    fn begin_interrupt(&mut self, _cpu: &Cpu) {}
+
+    /// The lines ([`crate::LINE_IRQ`], [`crate::LINE_NMI`], [`crate::LINE_SO`]) devices on this
+    /// bus drive (with [`Bus::DEVICES`] only).
+    #[inline(always)]
+    fn drives(&self) -> u32 {
+        0
+    }
+
+    /// The `which` lines the devices drive as they stand on the CPU's cycle count `t`: IRQ
+    /// and NMI low, and SO's falling edges since last asked (with [`Bus::DEVICES`] only).
+    #[inline(always)]
+    fn lines(&mut self, _t: u64, _which: u32) -> u32 {
+        0
+    }
+
+    /// Whether the host may change the lines while the CPU runs ([`Bus::host_lines`]).
+    const HOST_LINES: bool = false;
+
+    /// After an instruction (with [`Bus::HOST_LINES`] only): apply the [`crate::LineOp`]s the
+    /// host asked for during it.
+    #[inline(always)]
+    fn host_lines(&mut self, _cpu: &mut Cpu) {}
+
     /// After an instruction of `n` cycles (with [`Bus::DEVICES`] only): the cycles stolen.
     #[inline(always)]
     fn settle(&mut self, _n: u32) -> u32 {
@@ -160,6 +187,27 @@ pub trait Bus {
 macro_rules! forward_devices {
     ($inner:ty, $($f:tt)+) => {
         const DEVICES: bool = <$inner as $crate::Bus>::DEVICES;
+        const HOST_LINES: bool = <$inner as $crate::Bus>::HOST_LINES;
+
+        #[inline(always)]
+        fn begin_interrupt(&mut self, cpu: &$crate::Cpu) {
+            self.$($f)+.begin_interrupt(cpu)
+        }
+
+        #[inline(always)]
+        fn drives(&self) -> u32 {
+            self.$($f)+.drives()
+        }
+
+        #[inline(always)]
+        fn lines(&mut self, t: u64, which: u32) -> u32 {
+            self.$($f)+.lines(t, which)
+        }
+
+        #[inline(always)]
+        fn host_lines(&mut self, cpu: &mut $crate::Cpu) {
+            self.$($f)+.host_lines(cpu)
+        }
 
         #[inline(always)]
         fn begin(&mut self, cpu: &$crate::Cpu) {

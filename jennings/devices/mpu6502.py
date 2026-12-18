@@ -15,6 +15,10 @@ from jennings._core import Cancel, Core, Remap
 
 #: The PC the RTS of a call's own frame returns to: one past the return ``run_to_rts`` pushes.
 HOME = 0x0002
+#: The constant ANE and LXA OR into A on most NMOS 6510s; others show ``0xFF`` or ``0x00``.
+MAGIC = 0xEE
+#: Line bits a device's ``lines(t)`` gives and its ``drives`` names (docs/devices.md#lines).
+LINE_IRQ, LINE_NMI, LINE_SO = 1, 2, 4
 
 __all__ = [
     "MPU",
@@ -24,6 +28,10 @@ __all__ = [
     "Cancel",
     "Trace",
     "HOME",
+    "MAGIC",
+    "LINE_IRQ",
+    "LINE_NMI",
+    "LINE_SO",
     "native_memory",
 ]
 
@@ -168,16 +176,19 @@ class Py65:
 class MPU(Py65):  # pylint: disable=too-many-public-methods
     """The CPU on the native core over a :class:`NativeMemory` (:func:`native_memory` of
     ``memory``). Watch callbacks see the registers as at the start of the executing
-    instruction and may set ``stop``."""
+    instruction and may set ``stop``. ``magic`` is the constant ANE and LXA OR into A;
+    ``jam_halts`` stops the CPU on a JAM instead of skipping a byte (docs/lines.md)."""
 
     native = True
 
-    def __init__(self, memory=None, pc=0x0000):
+    def __init__(self, memory=None, pc=0x0000, *, magic=MAGIC, jam_halts=False):
         super().__init__()
         memory = native_memory(memory)
         self._core = Core(memory)
         self._memory = memory
         self.start_pc = pc
+        self.magic = magic
+        self.jam_halts = jam_halts
         self.reset()
 
     @property
@@ -226,6 +237,72 @@ class MPU(Py65):  # pylint: disable=too-many-public-methods
         self._core.jammed = bool(v)
 
     @property
+    def magic(self):
+        """The constant ANE and LXA OR into A (:data:`MAGIC`, ``0xFF`` or ``0x00``)."""
+        return self._core.magic
+
+    @magic.setter
+    def magic(self, v):
+        self._core.magic = v & 0xFF
+
+    @property
+    def jam_halts(self):
+        """Whether a JAM halts the CPU on it (PC left there, no interrupt taken until
+        :meth:`reset`) instead of skipping a byte."""
+        return self._core.jam_halts
+
+    @jam_halts.setter
+    def jam_halts(self, v):
+        self._core.jam_halts = bool(v)
+
+    @property
+    def jam_pc(self):
+        """The PC of the last JAM executed since reset, else None."""
+        return self._core.jam_pc
+
+    @property
+    def access_offset(self):
+        """In a callback, the bus cycle of its access counted from the instruction's first
+        (0 the opcode fetch, the instruction's cycles less one its last); else None."""
+        return self._core.access_offset
+
+    @property
+    def access_cycle(self):
+        """In a callback, the cycle count of its access's bus cycle (:attr:`processorCycles`
+        at the instruction's start plus :attr:`access_offset`); else None."""
+        off = self._core.access_offset
+        return None if off is None else self._core.cycles + off
+
+    def so(self):
+        """A falling edge on SO: V is set (from a callback, after the instruction in
+        progress)."""
+        self._core.so()
+
+    def set_irq(self, asserted=True, source=0):
+        """Hold IRQ low for ``source`` (0 to 31), or release it: the line is the wired-OR of
+        its sources, polled where the 6502 polls it (docs/lines.md)."""
+        self._core.set_irq(asserted, source)
+
+    def set_nmi(self, asserted=True):
+        """Hold NMI low, or release it: the CPU takes each falling edge once."""
+        self._core.set_nmi(asserted)
+
+    @property
+    def irq_sources(self):
+        """The IRQ sources holding the line low, one bit each."""
+        return self._core.irq_sources
+
+    @property
+    def irq_line(self):
+        """Whether the host holds IRQ low."""
+        return self._core.irq_sources != 0
+
+    @property
+    def nmi_line(self):
+        """Whether the host holds NMI low."""
+        return self._core.nmi_line
+
+    @property
     def stop(self):
         return self._core.stop
 
@@ -268,6 +345,7 @@ class MPU(Py65):  # pylint: disable=too-many-public-methods
         stop_on_idle=False,
         stop_on_irq=False,
         remap=None,
+        machine=None,
     ):
         """Run with the GIL released.
 
@@ -284,7 +362,9 @@ class MPU(Py65):  # pylint: disable=too-many-public-methods
 
         With ``trace`` (or ``regs``, which implies it) returns ``(reason, Trace)``, one
         row per executed instruction; ``regs`` adds A/X/Y/SP/P after each. A :class:`Remap`
-        redirects its instructions' accesses.
+        redirects its instructions' accesses. A :class:`~jennings.machine.Machine`'s devices,
+        fresh from their templates, answer their addresses and drive the lines (on a memory
+        with nothing mapped, watched or observed).
         """
         reason, cols = self._core.run_until(
             max_cycles,
@@ -297,6 +377,7 @@ class MPU(Py65):  # pylint: disable=too-many-public-methods
             stop_on_idle,
             stop_on_irq,
             remap,
+            None if machine is None else machine.native(),
         )
         if cols is None:
             return reason

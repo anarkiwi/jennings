@@ -68,6 +68,9 @@ impl Subs {
 /// Where [`PyHooks`] finds the callbacks, read only with the GIL held.
 pub trait Subscribers: Sync {
     fn subs(&self, py: Python<'_>) -> &Subs;
+
+    /// The access a callback is about to be called for: of `addr`, a write where `write`.
+    fn note(&self, _addr: u16, _write: bool) {}
 }
 
 impl Subscribers for Subs {
@@ -123,6 +126,7 @@ impl Hooks for PyHooks<'_> {
         if self.err.is_some() {
             return None;
         }
+        self.m.note(addr, false);
         Python::attach(|py| {
             let mut out = None;
             for cb in self.m.subs(py).callbacks(py, addr, true) {
@@ -142,6 +146,7 @@ impl Hooks for PyHooks<'_> {
         if self.err.is_some() {
             return v;
         }
+        self.m.note(addr, true);
         Python::attach(|py| {
             let mut v = v;
             for cb in self.m.subs(py).callbacks(py, addr, false) {
@@ -159,6 +164,7 @@ impl Hooks for PyHooks<'_> {
 
     fn observe_load(&mut self, _mem: &FlatMemory, addr: u16) {
         if self.err.is_none() {
+            self.m.note(addr, false);
             Python::attach(|py| {
                 if let Some(cb) = self.observer(py, true) {
                     if let Err(e) = cb.call1(py, (addr,)) {
@@ -171,6 +177,7 @@ impl Hooks for PyHooks<'_> {
 
     fn observe_store(&mut self, _mem: &FlatMemory, addr: u16, v: u8) {
         if self.err.is_none() {
+            self.m.note(addr, true);
             Python::attach(|py| {
                 if let Some(cb) = self.observer(py, false) {
                     if let Err(e) = cb.call1(py, (addr, v)) {

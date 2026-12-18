@@ -87,7 +87,7 @@ and a core its memory, so an owner subscribing its own bound methods is freed wi
 ## Drivers
 
 `MPU.run_until(max_cycles=None, stop_pcs=None, sp_above=None, stop_on_jam=True,
-irq_period=None)` steps with the GIL released until, before an instruction, SP exceeds
+irq_period=None, machine=None)` steps with the GIL released until, before an instruction, SP exceeds
 `sp_above`, more than `max_cycles` have elapsed, or PC is in `stop_pcs` or a half-open `(lo, hi)` of `stop_ranges`; or, after one, a
 JAM ran or a callback set `mpu.stop = True`. `stop_on_irq=True` also stops before an instruction when I is clear (`"irq"`), and
 `stop_on_idle=True` after one that leaves PC and SP unchanged (`"idle"`); both are constant-time,
@@ -95,7 +95,10 @@ so no `stop_pcs` RAM scan is needed. It returns `"sp"`, `"cycles"`, `"pc"`,
 `"jam"`, `"stop"`, `"idle"` or `"irq"`. With `irq_period`, the instruction that brings the cycle count to
 `mpu.irq_due` is followed by `irq()` (dropped if I is set, as `MPU.irq()` does) and
 `irq_due` advances by the period; it persists across runs (unset: one period from the
-run's start), so a playroutine's IRQ cadence never returns to Python. `run_to_rts(pc, acc, max_cycles)` and `run_to_rts_until(pc, acc, pcs,
+run's start), so a playroutine's IRQ cadence never returns to Python. With `machine`, a
+[`Machine`](devices.md)'s devices, cloned fresh from their templates for the run, answer
+their addresses and drive the interrupt lines ([lines.md](lines.md)) on a memory with nothing
+mapped, watched or observed; it takes no `remap`. `run_to_rts(pc, acc, max_cycles)` and `run_to_rts_until(pc, acc, pcs,
 max_cycles)` are `vagrant_moses.cpu.run_to_rts` and `pysidtracker.emu.run_to_rts_until`
 (dummy `$0100` return pushed, stop once SP rises above its start, `pcs` checked before
 each instruction). `run_until(..., trace=True)` (returns `(reason, Trace)`) and
@@ -134,7 +137,9 @@ as the general path.
 A driver claims its core and memory for the running thread. Other threads touching
 either get `RuntimeError` until it returns; independent MPUs run in parallel threads.
 Callbacks re-acquire the GIL, see the registers as at the start of the executing
-instruction, and may not assign registers. An exception from a callback ends the
+instruction (and `mpu.access_offset`/`access_cycle`, the bus cycle of their access,
+[lines.md](lines.md#the-bus-cycle-of-an-access)), and may not assign registers; they may
+change the interrupt lines and SO, which apply after the instruction. An exception from a callback ends the
 current instruction (with no further callbacks) and is raised from the driver or
 `step()`.
 
