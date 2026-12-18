@@ -236,7 +236,7 @@ pub struct Wires {
     /// The tick the laggers' next instructions start on, the earliest of them, while they
     /// are set.
     lag_next: Cell<u64>,
-    /// The tick below which a trim has nothing to forget.
+    /// The tick the drives were last trimmed to since a load, else 0.
     trimmed: Cell<u64>,
     /// The tick of the first change a [`System::run_until`] in progress has seen, else MAX.
     tau: Cell<u64>,
@@ -248,6 +248,10 @@ pub struct Wires {
     /// Ticks per second.
     pub lcm: u64,
 }
+
+/// The least ticks between the points drives are trimmed to: each a multiple of it, so what a
+/// trim keeps depends on the ticks reached alone.
+const TRIM_GRID: u64 = 1 << 16;
 
 /// An empty [`Wires`] low cache.
 const NO_LOW: (u64, u64, u32) = (1, 0, 0);
@@ -1141,11 +1145,12 @@ impl Wires {
     /// Forget drives and clocks no core can reach any more: those before `at` but the last.
     fn trim(&self, at: u64) {
         let keep = self.keep();
-        let cut = at.saturating_sub(keep);
-        if cut < self.trimmed.get() {
+        let grid = keep.max(TRIM_GRID);
+        let cut = at.saturating_sub(keep) / grid * grid;
+        if cut <= self.trimmed.get() {
             return;
         }
-        self.trimmed.set(cut.saturating_add(keep.max(1 << 16)));
+        self.trimmed.set(cut);
         for s in self.src.borrow_mut().iter_mut() {
             s.trim(cut);
         }
@@ -1277,6 +1282,7 @@ impl Wires {
         self.history.set(history);
         self.gate_inputs.set(inputs);
         *self.src.borrow_mut() = src;
+        self.trimmed.set(0);
         self.bump(u32::MAX);
         Ok(())
     }

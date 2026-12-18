@@ -378,3 +378,27 @@ fn a_lines_version_moves_only_with_its_own_drives_and_rise_times() {
     assert!(moved(&w));
     assert_eq!(w.version_of(0), 0);
 }
+
+#[test]
+fn a_run_from_a_loaded_state_saves_the_same_bytes() {
+    let m = FlatMemory::new();
+    let mut c = Cpu::new();
+    let w = Wires::new(&[1]).expect("wires");
+    let host = w.add_source();
+    let toggles: Vec<(u64, u32)> = (1..400).map(|i| (i * 997, i as u32 & 1)).collect();
+    w.schedule(host, None, &toggles, 1).expect("host");
+    let mut s = System::new(&w, vec![nop_core(&mut c, &m, 1, 0)], 1000).expect("system");
+    s.run(150_001);
+    let state = s.save();
+    let mut runs = Vec::new();
+    for _ in 0..2 {
+        let hits: Vec<Option<u64>> = [(2, 300_000), (1, 400_000), (2, 700_000)]
+            .iter()
+            .map(|&(mask, limit)| s.run_until(mask, limit))
+            .collect();
+        runs.push((hits, s.save()));
+        s.load(&state).expect("load");
+    }
+    assert_eq!(runs[0], runs[1]);
+    assert!(runs[0].1.len() < state.len());
+}

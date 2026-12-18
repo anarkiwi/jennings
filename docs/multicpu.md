@@ -176,6 +176,9 @@ that.
 number of cores, then the wires' part above. `Wires::load` takes a save of wires with the same
 cores and clocks, between runs, and changes nothing when the state does not read whole.
 
+Drives older than any read can reach are forgotten at points on a fixed grid of ticks, so
+the same run from the same state saves the same bytes however the state was reached.
+
 ## Python
 
 ```python
