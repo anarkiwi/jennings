@@ -1,6 +1,6 @@
 # Several CPUs on one timeline (design)
 
-Status: proposal, for approval before any code.
+Status: approved design; the decisions are [at the end](#decisions).
 
 A C64 with a 1541 or 1571 drive is two 6502-family CPUs, each with its own bus and devices,
 clocked differently, and coupled by the IEC lines. The C64 sees the IEC lines through CIA2
@@ -67,10 +67,21 @@ time, so a read at tick `τ` gives the level as of `τ` even when another core h
 past `τ`. The log is trimmed as the slowest core advances.
 
 Devices reach `Wires` through ABI 3: `attach(ctx, const jn_wires *w, uint32_t core)` at clone
-time, with `w->drive(w, core, line, low, t)` and `w->level(w, line, t)`, `t` the device's own
+time, with `w->drive(w, core, line, low, t)` and `w->level(w, line, t)` for lines 0 to 31,
+`t` the device's own
 machine cycle (the system converts it). A device that touches no wires leaves `attach` NULL,
 and ABI 1 and 2 devices keep working unchanged. The lines carry no names in jennings: the
 embedder numbers them (vagrant-moses: ATN, CLK, DATA, SRQ, RESET).
+
+**Parallel cables** (port to port, 8 lines, as a parallel-cable drive speed-up uses) are part
+of the design but implemented later. A port is 8 lines in the same log, numbered from 32: up
+to four ports, lines 32 to 63. Unlike a serial line, a port line is driven by whichever side
+has it as an output, and reads float high where neither does. Each side writes its 8 output
+values and its direction mask at its access cycle (`w->drive_port(w, core, port, out, ddr,
+t)`), and reads the 8 levels as of its access cycle (`w->port(w, port, t)`). A port's handshake
+lines (a strobe into the other side's interrupt input) are ordinary serial lines, waking where
+they raise an interrupt. ABI 3's `jn_wires` carries `drive_port` and `port` from the start,
+NULL until ports are implemented, and a `size` field, so adding them changes no layout.
 
 A line that can raise an interrupt on another core (SRQ into the C64's CIA1 FLAG in 1571
 burst mode, ATN into the drive's VIA1 CA1) is marked `waking` by the device that senses it.
@@ -157,11 +168,10 @@ None of it names a chip, a machine or a protocol.
 nybulah's drive simulator and jennings-handler's `--run` with a mounted disk then sit on
 these (nybulah issue 81, steps 4 and 6).
 
-## Open questions for approval
+## Decisions
 
-- The leader is the C64 by construction. A system with no clear leader (two drives talking
-  to each other) would choose by most recent wire access; it is out of scope here.
-- The quantum's length: a frame keeps save points aligned with video; shorter quanta cost
-  more syncs and no accuracy.
-- Whether `Wires` should also carry parallel cables (port to port, 8 lines), which the same
-  log handles.
+- **Leader:** the C64, fixed. Systems with no clear leader (two drives talking to each other)
+  are out of scope.
+- **Quantum:** one video frame of the leader, so save points align with frames.
+- **Parallel cables:** designed into `Wires` now (8-line ports on the same log, lines 32 to
+  63, [above](#shared-lines)) and implemented later; ABI 3 reserves `drive_port` and `port`.
