@@ -336,3 +336,45 @@ fn a_parked_lagger_changes_no_run_until() {
     assert_eq!(got[0], got[1]);
     assert!(got[0].iter().filter(|g| g.0.is_some()).count() >= 4);
 }
+
+#[test]
+fn a_lines_version_moves_only_with_its_own_drives_and_rise_times() {
+    let w = Wires::new(&[1]).expect("wires");
+    let host = w.add_source();
+    let watched = 1 << 4 | 1 << 5;
+    let mut v = w.version_of(watched);
+    let mut moved = |w: &Wires| {
+        let now = w.version_of(watched);
+        let m = now != v;
+        v = now;
+        m
+    };
+    w.drive(0, 1, true, 3);
+    w.drive_source(host, 2, true, 4).expect("drive");
+    w.schedule(host, None, &[(9, 1 << 2)], 1 << 2 | 1 << 3)
+        .expect("other lines");
+    w.set_rise(1, 4).expect("rise");
+    w.set_rise_for(host, 2, Some(3)).expect("own");
+    assert!(!moved(&w));
+    w.drive(0, 4, true, 5);
+    assert!(moved(&w));
+    w.drive(0, 4, true, 6);
+    assert!(!moved(&w));
+    w.drive_source(host, 5, true, 7).expect("drive");
+    assert!(moved(&w));
+    w.schedule(host, Some(7), &[(12, 0)], 1 << 5)
+        .expect("schedule");
+    assert!(moved(&w));
+    w.set_rise(4, 2).expect("rise");
+    assert!(moved(&w));
+    w.set_rise_for(host, 5, Some(1)).expect("own");
+    assert!(moved(&w));
+    w.gate(0, 4, 2, false, 0).expect("gate");
+    assert!(moved(&w));
+    w.drive(0, 1, false, 20);
+    assert!(!moved(&w));
+    let saved = w.save();
+    w.load(&saved).expect("load");
+    assert!(moved(&w));
+    assert_eq!(w.version_of(0), 0);
+}

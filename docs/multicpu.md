@@ -79,7 +79,8 @@ runs as before. nybulah's timed drive simulations sit on it.
   change.
 - **Events.** `next_event(after)` is the first tick after `after` on which any source asserts
   a line or a release's rise ends, whether or not the wired level changes. `version()` counts
-  the changes to the drives.
+  the changes to the drives, and `version_of(mask)` those to the drives and rise times of the
+  lines in `mask` alone, so a cache keyed on it survives changes to other lines.
 - **Run until a change.** `System::run_until(mask, limit)` runs until the level of a line in
   `mask` differs from its level at the call, or to tick `limit`. It returns the tick of the
   change, or None at the limit. The leader stops at its first instruction boundary at or
