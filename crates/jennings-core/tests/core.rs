@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use jennings_core::{
     access_key, run_to_rts, run_until, Access, Accesses, AddrSet, Bus, Cpu, FlatMemory, Hooks,
-    NoHooks, Periodic, RamBus, Raster, Remap, Stop, Until, AS_IS, ZERO,
+    NoHooks, Periodic, RamBus, Raster, Remap, Stop, Until, AS_IS, LINES_STATE, ZERO,
 };
 
 fn ram(prog: &[(u16, &[u8])]) -> Box<[u8; 0x10000]> {
@@ -508,4 +508,51 @@ fn a_plain_memory_runs_on_its_ram_alone() {
     assert_eq!((bus.peek(0x2000), mem.last_load()), (5, Some(0x1000)));
     mem.set_io(1 << 0xD);
     assert!(RamBus::of(&mem).is_none());
+}
+
+#[test]
+fn lines_and_chip_settings_save_and_load_apart_from_the_registers() {
+    let mut m = ram(&[(0x1000, &[0xEA, 0xEA])]);
+    let mut c = Cpu::new();
+    c.pc = 0x1000;
+    c.magic = 0xFF;
+    c.jam_halts = true;
+    c.lines.set_irq(1 << 5, true, 3);
+    c.lines.set_nmi(true, 9);
+    c.step(&mut *m);
+    let s = c.save_lines();
+    assert_eq!(s.len(), LINES_STATE);
+    let mut d = Cpu::new();
+    d.load_lines(&s).unwrap();
+    assert_eq!(
+        (d.magic, d.jam_halts, d.lines.clone()),
+        (0xFF, true, c.lines.clone())
+    );
+    assert!(d.load_lines(&s[1..]).is_err());
+    assert!(c.lines.live && c.lines.nmi);
+}
+
+#[test]
+fn a_held_irq_waits_for_cli_and_nmi_edges_are_taken_once() {
+    let mut m = ram(&[
+        (0xFFFA, &[0x00, 0x50, 0x00, 0x40, 0x00, 0x30]),
+        (0x1000, &[0x78, 0x58, 0xEA, 0xEA]),
+        (0x3000, &[0x58, 0xEA, 0xEA]),
+        (0x5000, &[0xEA, 0xEA]),
+    ]);
+    let mut c = Cpu::new();
+    c.pc = 0x1000;
+    c.lines.set_irq(1, true, 0);
+    assert_eq!(c.step(&mut *m), 2 + 7, "SEI polls with I clear");
+    assert_eq!(c.pc, 0x3000);
+    c.step(&mut *m);
+    assert_eq!(c.pc, 0x3001, "CLI polls with I set");
+    c.step(&mut *m);
+    assert_eq!(c.pc, 0x3000);
+    c.lines.set_irq(1, false, c.cycles);
+    c.lines.set_nmi(true, c.cycles);
+    c.step(&mut *m);
+    assert_eq!(c.pc, 0x5000);
+    c.step(&mut *m);
+    assert_eq!(c.pc, 0x5001);
 }

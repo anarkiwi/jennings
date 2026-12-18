@@ -329,3 +329,83 @@ class Irq(Counter):
 
     def clone(self):
         return Irq(self.addr, self.period, self.origin)
+
+
+#: Line bits a device's ``lines(t)`` gives and its ``drives`` names.
+LINE_IRQ, LINE_NMI, LINE_SO = 1, 2, 4
+
+
+class Timer(_Device):
+    """A test device: a one-shot timer at ``addr`` holding the ``drives`` line (IRQ or NMI) low
+    from cycle ``due`` until the register is read; a read gives ``$80`` while it is held, and
+    writing ``v`` re-arms it ``v`` cycles later."""
+
+    # pylint: disable-next=too-many-arguments
+    def __init__(self, addr, due, drives=LINE_IRQ, *, acked=False):
+        self.addr, self.due, self.drives, self.acked = addr, due, drives, acked
+        self.parts = [Part([(addr, addr + 1)], 1)]
+
+    # pylint: disable=missing-function-docstring,unused-argument
+    def held(self, t):
+        return not self.acked and t >= self.due
+
+    def lines(self, t):
+        return self.drives if self.held(t) else 0
+
+    def read(self, addr, t, flags):
+        held = self.held(t)
+        self.acked |= held
+        return 0x80 if held else 0
+
+    def write(self, addr, v, t, flags):
+        self.due, self.acked = t + v, False
+
+    def canon(self, part, t):
+        return bytes([self.held(t)])
+
+    def save(self):
+        return self.due.to_bytes(8, "little") + bytes([self.acked])
+
+    def load(self, state):
+        self.due, self.acked = int.from_bytes(state[:8], "little"), bool(state[8])
+
+    def clone(self):
+        return Timer(self.addr, self.due, self.drives, acked=self.acked)
+
+
+class ByteReady(_Device):
+    """A test device: a falling edge on SO every ``period`` cycles from ``origin``, as a
+    drive's BYTE READY is; ``addr`` reads how many edges have passed."""
+
+    drives = LINE_SO
+
+    def __init__(self, addr, period, origin=0, told=0):
+        self.addr, self.period, self.origin, self.told = addr, period, origin, told
+        self.parts = [Part([(addr, addr + 1)], 1)]
+
+    # pylint: disable=missing-function-docstring,unused-argument
+    def edges(self, t):
+        return 0 if t < self.origin else (t - self.origin) // self.period + 1
+
+    def lines(self, t):
+        n = self.edges(t)
+        fell, self.told = n > self.told, max(self.told, n)
+        return LINE_SO if fell else 0
+
+    def read(self, addr, t, flags):
+        return self.edges(t) & 0xFF
+
+    def write(self, addr, v, t, flags):
+        pass
+
+    def canon(self, part, t):
+        return bytes([(t - self.origin) % self.period & 0xFF])
+
+    def save(self):
+        return self.told.to_bytes(8, "little")
+
+    def load(self, state):
+        self.told = int.from_bytes(state, "little")
+
+    def clone(self):
+        return ByteReady(self.addr, self.period, self.origin, self.told)

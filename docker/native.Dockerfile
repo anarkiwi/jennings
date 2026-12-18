@@ -17,6 +17,12 @@ COPY --from=rust /usr/local/rustup /usr/local/rustup
 COPY --from=rust /usr/local/cargo /usr/local/cargo
 RUN pip install --no-cache-dir maturin
 
+# Rust and the Python dev dependencies, for tools/dev.sh to build and test a checkout in place.
+FROM toolchain AS dev
+COPY --from=pydeps /requirements.txt /requirements.txt
+RUN pip install --no-cache-dir -r /requirements.txt \
+    && rustup component add rustfmt clippy
+
 FROM toolchain AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./

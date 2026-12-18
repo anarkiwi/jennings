@@ -26,4 +26,9 @@ toolchain.
 - **Memory runs natively.** The MPU runs on a `NativeMemory`: a writable 64 KiB `bytearray`
   is shared, so the caller sees the MPU's writes; a `list` (py65's default) is copied, so read
   and write `mpu.memory` instead. An `ObservableMemory` keeps its observers.
+- **Interrupt and SO inputs.** `irq()` and `nmi()` behave as py65's. For hardware timing,
+  `set_irq`/`set_nmi` hold the lines, polled where the 6502 polls them, and `so()` is an SO
+  edge, in place of `mpu.p |= 0x40` ([lines.md](lines.md)).
+- **Cycle of an access.** Inside a callback `mpu.processorCycles` is the count at the
+  instruction's start, as in py65; `mpu.access_cycle` adds the access's own bus cycle.
 - **`py65.monitor` is not provided.**

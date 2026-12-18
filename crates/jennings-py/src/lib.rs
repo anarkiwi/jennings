@@ -8,16 +8,17 @@
 use std::cell::{RefCell, UnsafeCell};
 use std::collections::HashMap;
 use std::ffi::{c_int, c_void};
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod machine;
 
+use jennings_core::device::access_offset;
 use jennings_core::DevBus;
 use jennings_core::Raster;
 use jennings_core::{
-    run_to_rts, run_until, Accesses, AddrSet, Bus, Cpu, FlatBus, FlatMemory, Periodic, RamBus,
-    Remap, Stop, Trace, Until, CPU_STATE,
+    run_to_rts, run_until, Accesses, AddrSet, Bus, Cpu, FlatBus, FlatMemory, LineOp, Periodic,
+    RamBus, Remap, Stop, Trace, Until, CPU_STATE,
 };
 use jennings_machine::hooks::{PyHooks, Subs, Subscribers};
 use machine::PyMachine;
@@ -125,6 +126,8 @@ pub struct Memory {
     owner: Owner,
     /// The exported buffer a `share=True` memory runs on; keeps it alive and pinned.
     _shared: Option<PyBuffer<u8>>,
+    /// The access the last callback was called for: `write << 16 | addr`.
+    hit: AtomicU32,
 }
 
 // SAFETY: every access holds the GIL; while a driver runs detached, `owner`
@@ -236,6 +239,7 @@ impl Memory {
                 subs: UnsafeCell::default(),
                 owner: Owner::default(),
                 _shared: Some(buf),
+                hit: AtomicU32::new(0),
             });
         }
         let m = Memory {
@@ -243,6 +247,7 @@ impl Memory {
             subs: UnsafeCell::default(),
             owner: Owner::default(),
             _shared: None,
+            hit: AtomicU32::new(0),
         };
         if let Some(d) = data.map(octets).transpose()? {
             if d.len() > 0x10000 {
@@ -567,12 +572,18 @@ impl Subscribers for Memory {
     fn subs(&self, py: Python<'_>) -> &Subs {
         Memory::subs(self, py)
     }
+
+    fn note(&self, addr: u16, write: bool) {
+        self.hit
+            .store((write as u32) << 16 | addr as u32, Ordering::Relaxed);
+    }
 }
 
-/// The memory bus plus where callbacks find the instruction-start registers.
+/// The memory bus plus where callbacks find the instruction-start registers, the access in
+/// progress and the line changes they ask for.
 struct PyBus<'a, 'h> {
     inner: FlatBus<'h, PyHooks<'a>>,
-    live: &'h AtomicPtr<Cpu>,
+    hot: &'h Hot,
 }
 
 impl Bus for PyBus<'_, '_> {
@@ -604,6 +615,15 @@ impl Bus for PyBus<'_, '_> {
     fn stack_write(&mut self, addr: u16, v: u8) {
         self.inner.stack_write(addr, v)
     }
+
+    const HOST_LINES: bool = true;
+
+    #[inline(always)]
+    fn host_lines(&mut self, cpu: &mut Cpu) {
+        if self.hot.pending_any.load(Ordering::Relaxed) {
+            self.hot.apply(cpu);
+        }
+    }
     #[inline(always)]
     fn peek(&mut self, addr: u16) -> u8 {
         self.inner.peek(addr)
@@ -615,7 +635,8 @@ impl Bus for PyBus<'_, '_> {
     #[inline(always)]
     fn sync(&mut self, cpu: &Cpu) {
         self.inner.sync(cpu);
-        self.live
+        self.hot
+            .live
             .store(cpu as *const Cpu as *mut Cpu, Ordering::Relaxed);
     }
 }
@@ -637,6 +658,26 @@ struct Hot {
     /// While a driver runs: the instruction-start registers (`snap`, then `cpu`).
     live: AtomicPtr<Cpu>,
     stop: AtomicBool,
+    /// Line changes callbacks asked for, applied after their instruction.
+    pending: UnsafeCell<Vec<LineOp>>,
+    pending_any: AtomicBool,
+}
+
+impl Hot {
+    /// Apply the line changes callbacks asked for to `cpu`.
+    #[cold]
+    #[inline(never)]
+    fn apply(&self, cpu: &mut Cpu) {
+        self.pending_any.store(false, Ordering::Relaxed);
+        // SAFETY: only the claiming thread, between callbacks, touches `pending`.
+        for op in unsafe { (*self.pending.get()).drain(..) } {
+            match op {
+                LineOp::Irq(src, on, at) => cpu.lines.set_irq(src, on, at),
+                LineOp::Nmi(on, at) => cpu.lines.set_nmi(on, at),
+                LineOp::So => cpu.so(),
+            }
+        }
+    }
 }
 
 /// Native 6510 core over a :class:`NativeMemory` (wrapped by ``jennings.devices.mpu6502.MPU``).
@@ -664,6 +705,40 @@ impl Core {
                 self.hot.cpu.get()
             }
         })
+    }
+
+    /// The bus cycle of the access in progress, counted from its instruction's first; None
+    /// outside a callback.
+    fn offset(&self) -> PyResult<Option<u32>> {
+        let cpu = self.regs()?;
+        if !self.owner.here() {
+            return Ok(None);
+        }
+        let mem = self.mem.get();
+        let hit = mem.hit.load(Ordering::Relaxed);
+        Ok(Some(access_offset(cpu, hit as u16, hit >> 16 != 0, |a| {
+            mem.flat.fetched(a)
+        })))
+    }
+
+    /// Apply `op` to the lines: now if the core is idle, else after the instruction in
+    /// progress, stamped with the cycle of the access in progress.
+    fn line(&self, op: impl FnOnce(u64) -> LineOp) -> PyResult<()> {
+        self.owner.check()?;
+        if self.owner.here() {
+            let at = self.regs()?.cycles + self.offset()?.unwrap_or(0) as u64;
+            // SAFETY: the claiming thread inside a callback; the bus drains it between them.
+            unsafe { (*self.hot.pending.get()).push(op(at)) };
+            self.hot.pending_any.store(true, Ordering::Relaxed);
+            return Ok(());
+        }
+        let cpu = self.regs_mut()?;
+        match op(cpu.cycles) {
+            LineOp::Irq(src, on, at) => cpu.lines.set_irq(src, on, at),
+            LineOp::Nmi(on, at) => cpu.lines.set_nmi(on, at),
+            LineOp::So => cpu.so(),
+        }
+        Ok(())
     }
 
     #[allow(clippy::mut_from_ref)]
@@ -706,7 +781,7 @@ impl Core {
             let r = {
                 let mut bus = PyBus {
                     inner: mem.flat.bus(&mut hooks),
-                    live: &core.hot.live,
+                    hot: &core.hot,
                 };
                 f(cpu, &mut bus, &core.hot.stop)
             };
@@ -798,6 +873,8 @@ impl Core {
                 snap: UnsafeCell::new(Cpu::new()),
                 live: AtomicPtr::new(std::ptr::null_mut()),
                 stop: AtomicBool::new(false),
+                pending: UnsafeCell::new(Vec::new()),
+                pending_any: AtomicBool::new(false),
             }),
             mem,
             irq_due: AtomicU64::new(NO_IRQ),
@@ -928,6 +1005,76 @@ impl Core {
         Ok(())
     }
 
+    /// The constant ANE and LXA OR into A.
+    #[getter]
+    fn get_magic(&self) -> PyResult<u8> {
+        Ok(self.regs()?.magic)
+    }
+
+    #[setter]
+    fn set_magic(&self, v: u8) -> PyResult<()> {
+        self.regs_mut()?.magic = v;
+        Ok(())
+    }
+
+    /// Whether a JAM halts the CPU on it instead of skipping a byte.
+    #[getter]
+    fn get_jam_halts(&self) -> PyResult<bool> {
+        Ok(self.regs()?.jam_halts)
+    }
+
+    #[setter]
+    fn set_jam_halts(&self, v: bool) -> PyResult<()> {
+        self.regs_mut()?.jam_halts = v;
+        Ok(())
+    }
+
+    /// The PC of the last JAM executed since reset, else None.
+    #[getter]
+    fn jam_pc(&self) -> PyResult<Option<u16>> {
+        Ok(self.regs()?.jam_pc)
+    }
+
+    /// The bus cycle of the access a callback is called for, counted from its instruction's
+    /// first; None outside a callback.
+    #[getter]
+    fn access_offset(&self) -> PyResult<Option<u32>> {
+        self.offset()
+    }
+
+    /// An SO falling edge: V is set (after the instruction in progress, from a callback).
+    fn so(&self) -> PyResult<()> {
+        self.line(|_| LineOp::So)
+    }
+
+    /// Hold IRQ low (`asserted`) or release it for `source` (0 to 31): the line is low while
+    /// any source holds it.
+    #[pyo3(signature = (asserted=true, source=0))]
+    fn set_irq(&self, asserted: bool, source: u32) -> PyResult<()> {
+        if source > 31 {
+            return Err(PyValueError::new_err("an IRQ source is 0 to 31"));
+        }
+        self.line(|at| LineOp::Irq(1 << source, asserted, at))
+    }
+
+    /// Hold NMI low (`asserted`) or release it; the CPU takes each falling edge once.
+    #[pyo3(signature = (asserted=true))]
+    fn set_nmi(&self, asserted: bool) -> PyResult<()> {
+        self.line(|at| LineOp::Nmi(asserted, at))
+    }
+
+    /// The IRQ sources holding the line low, one bit each.
+    #[getter]
+    fn irq_sources(&self) -> PyResult<u32> {
+        Ok(self.regs()?.lines.irq)
+    }
+
+    /// Whether the host holds NMI low.
+    #[getter]
+    fn nmi_line(&self) -> PyResult<bool> {
+        Ok(self.regs()?.lines.nmi)
+    }
+
     /// Set by a watch callback to end the current run at the next instruction boundary.
     #[getter]
     fn get_stop(&self) -> bool {
@@ -992,7 +1139,7 @@ impl Core {
     ///
     /// `irq_period` takes an IRQ (dropped if masked) after the instruction that
     /// reaches `irq_due`, which then advances by the period and persists across runs.
-    #[pyo3(signature = (max_cycles=None, stop_pcs=None, sp_above=None, stop_on_jam=true, irq_period=None, trace=None, stop_ranges=None, stop_on_idle=false, stop_on_irq=false, remap=None))]
+    #[pyo3(signature = (max_cycles=None, stop_pcs=None, sp_above=None, stop_on_jam=true, irq_period=None, trace=None, stop_ranges=None, stop_on_idle=false, stop_on_irq=false, remap=None, machine=None))]
     #[allow(clippy::too_many_arguments)]
     fn run_until<'py>(
         &self,
@@ -1007,14 +1154,19 @@ impl Core {
         stop_on_idle: bool,
         stop_on_irq: bool,
         remap: Option<&Bound<'py, PyRemap>>,
+        machine: Option<&Bound<'py, PyMachine>>,
     ) -> PyResult<(&'static str, Option<Columns<'py>>)> {
         if irq_period == Some(0) {
             return Err(PyValueError::new_err("irq_period must be positive"));
+        }
+        if machine.is_some() && remap.is_some() {
+            return Err(PyValueError::new_err("a machine runs without a remap"));
         }
         let pcs = pc_set(stop_pcs, stop_ranges)?;
         let due = &self.irq_due;
         let mut tr = trace.map(Trace::new);
         let rm = remap.map(|r| &r.get().0);
+        let mut mach = machine.map(|m| m.get().fresh()).transpose()?;
         let r = self.drive(py, true, |cpu, bus, stop| {
             let irq = irq_period.map(|period| Periodic {
                 period,
@@ -1033,14 +1185,27 @@ impl Core {
                 irq,
                 trace: tr.as_mut(),
             };
-            let r = remapped!(bus, rm, |b| run_until(cpu, b, &mut until, || {
-                stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed)
-            }));
+            let stopped = || stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed);
+            let r = match mach.as_mut() {
+                Some(m) => {
+                    let mut ram = RamBus::of(bus.inner.mem)?;
+                    let mut dev = DevBus::new(&mut ram, m);
+                    dev.entry(cpu.cycles);
+                    Some(run_until(cpu, &mut dev, &mut until, stopped))
+                }
+                None => Some(remapped!(bus, rm, |b| run_until(
+                    cpu, b, &mut until, stopped
+                ))),
+            };
             if let Some(p) = until.irq {
                 due.store(p.due, Ordering::Relaxed);
             }
-            reason(r)
+            r.map(reason)
         })?;
+        if let Some(m) = machine {
+            m.get().failed()?;
+        }
+        let r = r.ok_or_else(plain)?;
         Ok((r, tr.map(|t| columns(py, t))))
     }
 

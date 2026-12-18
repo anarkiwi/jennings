@@ -31,6 +31,11 @@ CTRL = {
     "rti": "let p: u8;\n(s.sp, s.pc, p) = s.rti(bus);\ns.set_p(p);",
     "brk": "(s.sp, s.pc) = s.brk(bus, pc.wrapping_add(2));\ns.i = 1;",
 }
+#: Mnemonics whose ``(A | magic)`` constant is the chip's, per instance (``Cpu::magic``).
+MAGIC_MNEMONICS = {"ANE", "LXA"}
+MAGIC = 0xEE
+#: Mnemonics that poll the interrupt lines with I as it was before them (``Cpu::i_was``).
+I_WAS_MNEMONICS = {"CLI", "SEI", "PLP"}
 
 
 def _mask(sz):
@@ -65,6 +70,9 @@ class _Op:
     def rd(self, i, j, vn):
         sp, off, _sz = vn
         if sp == "c":
+            if (i, j) not in self.consts and self.mn in MAGIC_MNEMONICS and off == MAGIC:
+                self.magic += 1
+                return "(s.magic as u32)"
             return self.consts.get((i, j), "0x%xu32" % off)
         if sp == "r":
             return self.live.get(REG[off], "(s.%s as u32)" % REG[off])
@@ -75,6 +83,7 @@ class _Op:
         commit, so ``*s`` is the instruction-start state across every bus access."""
         lines = []
         self.live = {}
+        self.magic = 0
         for i, (mn, out, ins) in enumerate(self.t.ops):
             a = [self.rd(i, j, v) for j, v in enumerate(ins)]
             stack = ins[0][0] == "u" and ins[0][1] in self.stack
@@ -112,13 +121,14 @@ class _Op:
 
     def emit(self):
         length, ctrl, pen = self.t.len, self.t.ctrl, self.t.pen
-        body = []
+        body = ["s.i_was = s.i;"] if self.mn in I_WAS_MNEMONICS else []
         if length > 1:
             body.append("let b1 = bus.fetch(pc.wrapping_add(1)) as u32;")
         if length > 2:
             body.append("let b2 = bus.fetch(pc.wrapping_add(2)) as u32;")
             body.append("let w = b1 | (b2 << 8);")
         body += self.body()
+        assert self.magic == (self.mn in MAGIC_MNEMONICS), "%02X binds no magic" % self.op
         assert not (self.live and ctrl[0] in CTRL), "%02X writes registers before %s" % (
             self.op,
             ctrl[0],
@@ -167,7 +177,9 @@ def generate() -> str:
         "#[inline(always)]",
         "pub(crate) fn execute<B: Bus>(s: &mut Cpu, bus: &mut B) -> u32 {",
         "    let pc = s.pc;",
-        "    match bus.fetch(pc) {",
+        "    let op = bus.fetch(pc);",
+        "    s.op = op;",
+        "    match op {",
     ]
     out += ["        0x%02x => op_%02x(s, bus, pc)," % (o.op, o.op) for o in ops]
     out += ["    }", "}"]

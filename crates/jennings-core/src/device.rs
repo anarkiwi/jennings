@@ -7,12 +7,15 @@
 use std::ffi::c_void;
 
 use crate::bus::Bus;
-use crate::cpu::Cpu;
+use crate::cpu::{Cpu, LINE_IRQ, LINE_NMI, LINE_SO};
 use crate::run::AddrSet;
 use crate::timing_gen::TIMING;
 
-/// The ABI version a [`Device`] must carry.
-pub const ABI: u32 = 1;
+/// The ABI version [`export`] gives a [`Device`]: [`Ops::lines`] is read only from a device of
+/// this version.
+pub const ABI: u32 = 2;
+/// The oldest ABI version a [`Device`] may carry: one without [`Ops::lines`].
+pub const ABI_MIN: u32 = 1;
 /// Access flag: a dummy access the 6510 makes.
 pub const DUMMY: u32 = 1;
 /// [`Part::flags`]: the part can hold RDY low.
@@ -21,6 +24,12 @@ pub const STEALS: u32 = 1;
 pub const SCHEDULES: u32 = 2;
 /// [`Device::flags`]: the device's `leave` writes the proof's memory.
 pub const WRITES_MEMORY: u32 = 1;
+/// [`Device::flags`]: the device drives IRQ ([`Ops::lines`]).
+pub const DRIVES_IRQ: u32 = LINE_IRQ << 1;
+/// [`Device::flags`]: the device drives NMI ([`Ops::lines`]).
+pub const DRIVES_NMI: u32 = LINE_NMI << 1;
+/// [`Device::flags`]: the device drives SO ([`Ops::lines`]).
+pub const DRIVES_SO: u32 = LINE_SO << 1;
 /// [`Part::banks`]: answered whatever the 6510 port holds.
 pub const ALL_BANKS: u32 = 0xFF;
 /// What `busy` gives where RDY is never low.
@@ -87,6 +96,10 @@ pub struct Ops {
     pub next_entry: Option<unsafe extern "C" fn(*mut c_void, u64) -> u64>,
     /// A, X, Y and P a call enters with on cycle `t`; null where they carry over.
     pub entry_regs: Option<unsafe extern "C" fn(*mut c_void, u64, *mut u8)>,
+    /// ABI 2: the lines the device drives on cycle `t`, advancing to it: [`LINE_IRQ`] and
+    /// [`LINE_NMI`] while it holds them low, [`LINE_SO`] once per SO falling edge on or before
+    /// `t`. Null where the device drives no line.
+    pub lines: Option<unsafe extern "C" fn(*mut c_void, u64) -> u32>,
 }
 
 /// What a `"jennings.device.v1"` capsule points to: a template instance and its layout.
@@ -128,6 +141,12 @@ pub trait Model: Clone + Send + 'static {
     const REGS: bool = false;
     fn entry_regs(&mut self, _t: u64) -> [u8; 4] {
         [0; 4]
+    }
+    /// The lines [`Model::lines`] drives ([`LINE_IRQ`], [`LINE_NMI`], [`LINE_SO`]).
+    const LINES: u32 = 0;
+    /// [`Ops::lines`].
+    fn lines(&mut self, _t: u64) -> u32 {
+        0
     }
     fn canon(&mut self, part: u32, t: u64, out: &mut [u8]);
     fn save(&self, out: &mut [u8]);
@@ -221,6 +240,9 @@ unsafe extern "C" fn m_regs<M: Model>(ctx: *mut c_void, t: u64, out: *mut u8) {
     let regs = held::<M>(ctx).model.entry_regs(t);
     std::slice::from_raw_parts_mut(out, 4).copy_from_slice(&regs);
 }
+unsafe extern "C" fn m_lines<M: Model>(ctx: *mut c_void, t: u64) -> u32 {
+    held::<M>(ctx).model.lines(t)
+}
 unsafe extern "C" fn m_canon<M: Model>(ctx: *mut c_void, part: u32, t: u64, out: *mut u8) {
     let h = held::<M>(ctx);
     let len = h.canon[part as usize];
@@ -259,6 +281,11 @@ fn ops_of<M: Model>() -> &'static Ops {
                 None
             },
             entry_regs: if M::REGS { Some(m_regs::<M>) } else { None },
+            lines: if M::LINES != 0 {
+                Some(m_lines::<M>)
+            } else {
+                None
+            },
         };
     }
     &Of::<M>::OPS
@@ -321,7 +348,7 @@ pub fn export<M: Model>(model: M, parts: &[PartSpec], save_len: u32) -> Box<Expo
             parts: raw.as_ptr(),
             nparts: raw.len() as u32,
             save_len,
-            flags: if M::WRITES_MEMORY { WRITES_MEMORY } else { 0 },
+            flags: (if M::WRITES_MEMORY { WRITES_MEMORY } else { 0 }) | (M::LINES & 7) << 1,
         },
         _parts: raw,
         _spans: spans,
@@ -357,6 +384,58 @@ pub fn timing(op: u8) -> &'static Timing {
     &TIMING[op as usize]
 }
 
+/// The bus cycle, counted from the instruction's first, of the instruction's access of `addr`
+/// (a write where `write`), `cpu` its registers as at its start ([`Cpu::op`] the opcode; `$00`
+/// through an interrupt sequence) and `peek` reading memory as it stands. An access the
+/// instruction does not make falls on its last cycle; one of its own pointer bytes is placed
+/// on the pointer's cycle.
+pub fn access_offset(cpu: &Cpu, addr: u16, write: bool, mut peek: impl FnMut(u16) -> u8) -> u32 {
+    let tm = &TIMING[cpu.op as usize];
+    let last = (tm.n as u32).saturating_sub(1);
+    let at = |k: usize| tm.at.get(k).map_or(last, |&c| c as u32);
+    let b1 = peek(cpu.pc.wrapping_add(1));
+    if tm.data != NONE {
+        let ptr = match tm.mode {
+            INDX => Some(b1.wrapping_add(cpu.x)),
+            INDY => Some(b1),
+            _ => None,
+        };
+        if let Some(z) = ptr.filter(|_| !write) {
+            if addr == z as u16 || addr == z.wrapping_add(1) as u16 {
+                return at((addr != z as u16) as usize);
+            }
+        }
+        let d = tm.data as usize;
+        if write {
+            return at(d + tm.rmw as usize);
+        }
+        if !tm.cross {
+            return at(d);
+        }
+        let (lo, hi) = match ptr {
+            Some(z) => (z as u16, z.wrapping_add(1) as u16),
+            None => (cpu.pc.wrapping_add(1), cpu.pc.wrapping_add(2)),
+        };
+        let base = peek(lo) as u16 | (peek(hi) as u16) << 8;
+        let idx = if tm.index == 1 { cpu.x } else { cpu.y } as u16;
+        return at(d) + ((base ^ base.wrapping_add(idx)) & 0xFF00 != 0) as u32;
+    }
+    let page1 = |d: i32| 0x100 | (cpu.sp as i32 + d) as u8 as u16;
+    let k = match cpu.op {
+        0x00 if addr >= 0xFFFA => Some(3 + (addr & 1) as usize),
+        0x00 | 0x08 | 0x20 | 0x48 => (0..3).position(|i| addr == page1(-i)),
+        0x28 | 0x40 | 0x60 | 0x68 => (1..4).position(|i| addr == page1(i)),
+        0x6C => {
+            let p = b1 as u16 | (peek(cpu.pc.wrapping_add(2)) as u16) << 8;
+            [p, p & 0xFF00 | p.wrapping_add(1) & 0xFF]
+                .iter()
+                .position(|&a| a == addr)
+        }
+        _ => None,
+    };
+    k.map_or(last, at)
+}
+
 /// A part of a [`Machine`].
 struct Flat {
     dev: usize,
@@ -380,6 +459,8 @@ pub struct Layout {
     scheduler: Option<usize>,
     regs: Option<usize>,
     writes: Vec<bool>,
+    /// Per device, the lines it drives.
+    drives: Vec<u32>,
 }
 
 fn pairs(p: *const u32, n: u32) -> Vec<(u32, u32)> {
@@ -407,12 +488,20 @@ impl Layout {
             scheduler: None,
             regs: None,
             writes: Vec::new(),
+            drives: Vec::new(),
         };
         for (d, &dp) in devices.iter().enumerate() {
             let dev = &*dp;
-            if dev.abi != ABI || dev.size != std::mem::size_of::<Device>() as u32 {
+            let known = (ABI_MIN..=ABI).contains(&dev.abi);
+            if !known || dev.size != std::mem::size_of::<Device>() as u32 {
                 return Err(format!("device {d}: ABI {} size {}", dev.abi, dev.size));
             }
+            let lines = if dev.abi >= 2 { (*dev.ops).lines } else { None };
+            let drives = dev.flags >> 1 & 7;
+            if drives != 0 && lines.is_none() {
+                return Err(format!("device {d}: drives a line without lines"));
+            }
+            out.drives.push(drives);
             if dev.nparts > MAX_PARTS {
                 return Err(format!("device {d}: more than {MAX_PARTS} parts"));
             }
@@ -532,6 +621,11 @@ impl Layout {
     pub fn control(&self, addr: u16) -> bool {
         self.controls.contains(addr)
     }
+
+    /// The lines the devices drive, together.
+    pub fn drives(&self) -> u32 {
+        self.drives.iter().fold(0, |a, d| a | d)
+    }
 }
 
 /// The proof's memory under a [`Mem`] handed to `leave`.
@@ -566,6 +660,8 @@ struct Instance {
     ops: *const Ops,
     ctx: *mut c_void,
     save_len: usize,
+    lines: Option<unsafe extern "C" fn(*mut c_void, u64) -> u32>,
+    drives: u32,
 }
 
 impl Drop for Instance {
@@ -582,6 +678,8 @@ pub struct Machine {
     relevant: Vec<bool>,
     grew: bool,
     stealers: Vec<usize>,
+    /// The lines any device drives.
+    drives: u32,
     period: Vec<u64>,
     next: u64,
     k: u64,
@@ -627,12 +725,15 @@ impl Machine {
         }
         let devs: Vec<Instance> = devices
             .iter()
-            .map(|&d| {
+            .zip(&layout.drives)
+            .map(|(&d, &drives)| {
                 let d = &*d;
                 Instance {
                     ops: d.ops,
                     ctx: ((*d.ops).clone)(d.ctx),
                     save_len: d.save_len as usize,
+                    lines: if drives != 0 { (*d.ops).lines } else { None },
+                    drives,
                 }
             })
             .collect();
@@ -643,12 +744,14 @@ impl Machine {
             .map(|p| p.dev)
             .collect();
         stealers.dedup();
+        let drives = layout.drives();
         let mut m = Machine {
             devs,
             relevant: vec![false; layout.parts.len()],
             layout,
             grew: false,
             stealers,
+            drives,
             period: period.to_vec(),
             next: entry,
             k: 0,
@@ -707,6 +810,25 @@ impl Machine {
     /// Whether any device can stall the CPU.
     pub fn steals(&self) -> bool {
         !self.stealers.is_empty()
+    }
+
+    /// The lines any device drives.
+    #[inline(always)]
+    pub fn drives(&self) -> u32 {
+        self.drives
+    }
+
+    /// The `which` lines the devices drive on machine cycle `t` ([`Ops::lines`]), OR'd.
+    pub fn lines(&mut self, t: u64, which: u32) -> u32 {
+        let mut out = 0;
+        for d in &self.devs {
+            if d.drives & which != 0 {
+                let f = d.lines.expect("a driving device has lines");
+                // SAFETY: an owned instance whose ops have `lines`.
+                out |= unsafe { f(d.ctx, t) } & d.drives;
+            }
+        }
+        out & which
     }
 
     fn relate(&mut self, p: usize) {
@@ -938,6 +1060,9 @@ pub struct DevBus<'a, B: Bus> {
     quiet: bool,
     inst: bool,
     unit: bool,
+    /// The lines as the instruction polled them, where a device access after its poll point
+    /// made the bus ask early.
+    polled: Option<u32>,
 }
 
 impl<'a, B: Bus> DevBus<'a, B> {
@@ -958,6 +1083,7 @@ impl<'a, B: Bus> DevBus<'a, B> {
             quiet: true,
             inst: false,
             unit: false,
+            polled: None,
         }
     }
 
@@ -1075,6 +1201,21 @@ impl<'a, B: Bus> DevBus<'a, B> {
         self.unit = true;
     }
 
+    /// Before a device access on bus cycle `i`: where that is the instruction's last cycle and
+    /// a device drives IRQ, NMI or SO, ask for the lines on its poll cycle first, so each
+    /// device sees its calls in cycle order.
+    #[inline]
+    fn before(&mut self, i: u32) {
+        if self.m.drives == 0 || self.polled.is_some() {
+            return;
+        }
+        let n = self.tm.n as u32 + (self.tm.cross && self.crossed()) as u32;
+        if i + 1 >= n {
+            let t = self.cycle(n.saturating_sub(2));
+            self.polled = Some(self.m.lines(t, LINE_IRQ | LINE_NMI | LINE_SO));
+        }
+    }
+
     /// After a device access: whether the rest of the instruction can still not stall.
     #[inline]
     fn done(&mut self) {
@@ -1088,6 +1229,7 @@ impl<'a, B: Bus> DevBus<'a, B> {
         let (k, i) = self.slot();
         self.dummies(k);
         let v = if self.routed(addr) {
+            self.before(i);
             let t = self.cycle(i);
             self.hit();
             let v = self.m.read(addr, t, 0);
@@ -1110,6 +1252,7 @@ impl<'a, B: Bus> DevBus<'a, B> {
         let (k, i) = self.slot();
         self.dummies(k);
         if self.routed(addr) {
+            self.before(i);
             if self.tm.rmw && k == self.tm.data as usize + 1 {
                 let t = self.cycle(i - 1);
                 self.m.write(addr, self.old, t, DUMMY);
@@ -1197,6 +1340,7 @@ impl<B: Bus> Bus for DevBus<'_, B> {
         self.tm = tm;
         self.t0 = self.m.time(cpu.cycles);
         (self.t, self.ci, self.k, self.pc, self.inst) = (self.t0, 0, 0, cpu.pc, false);
+        self.polled = None;
         self.idx = match tm.index {
             1 => cpu.x,
             2 => cpu.y,
@@ -1209,6 +1353,29 @@ impl<B: Bus> Bus for DevBus<'_, B> {
             _ => 0,
         };
         self.settle_quiet();
+    }
+
+    fn begin_interrupt(&mut self, cpu: &Cpu) {
+        self.tm = &TIMING[0x00];
+        self.t0 = self.m.time(cpu.cycles);
+        (self.t, self.ci, self.k, self.pc, self.inst) = (self.t0, 0, 0, cpu.pc, false);
+        (self.idx, self.base, self.polled) = (0, 0, Some(0));
+        self.settle_quiet();
+    }
+
+    #[inline(always)]
+    fn drives(&self) -> u32 {
+        self.m.drives
+    }
+
+    fn lines(&mut self, t: u64, which: u32) -> u32 {
+        match self.polled.take() {
+            Some(v) if which & !LINE_SO != 0 => v & which,
+            _ => {
+                let t = self.m.time(t);
+                self.m.lines(t, which)
+            }
+        }
     }
 
     #[inline]
@@ -1498,6 +1665,67 @@ mod tests {
         got
     }
 
+    /// Holds IRQ low from cycle `due` until its register is read; logs each call's cycle.
+    #[derive(Clone)]
+    struct Pin {
+        due: u64,
+        acked: bool,
+        calls: std::sync::Arc<std::sync::Mutex<Vec<(char, u64)>>>,
+    }
+
+    impl Model for Pin {
+        const LINES: u32 = LINE_IRQ | LINE_SO;
+        fn lines(&mut self, t: u64) -> u32 {
+            self.calls.lock().unwrap().push(('l', t));
+            if !self.acked && t >= self.due {
+                LINE_IRQ
+            } else {
+                0
+            }
+        }
+        fn read(&mut self, _a: u16, t: u64, _f: u32) -> u8 {
+            self.calls.lock().unwrap().push(('r', t));
+            self.acked |= t >= self.due;
+            0
+        }
+        fn write(&mut self, _a: u16, _v: u8, _t: u64, _f: u32) {}
+        fn canon(&mut self, _p: u32, _t: u64, out: &mut [u8]) {
+            out[0] = self.acked as u8;
+        }
+        fn save(&self, out: &mut [u8]) {
+            out[0] = self.acked as u8;
+        }
+        fn load(&mut self, s: &[u8]) {
+            self.acked = s[0] != 0;
+        }
+    }
+
+    #[test]
+    fn a_device_line_is_polled_before_a_last_cycle_access_and_taken() {
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let pin = Pin {
+            due: 2,
+            acked: false,
+            calls: calls.clone(),
+        };
+        let dev = export(pin, &[part(0xB030, 0xB031, 1)], 1);
+        let mut ram = image(&[0xAD, 0x30, 0xB0, 0xEA]);
+        ram[0xFFFE..].copy_from_slice(&[0x00, 0x20]);
+        ram[0x2000] = 0xEA;
+        let mut m = machine(&[&dev], &[1000]);
+        let mut cpu = Cpu::new();
+        cpu.pc = PLAY;
+        let mut bus = DevBus::new(&mut *ram, &mut m);
+        bus.entry(0);
+        assert_eq!(bus.drives(), LINE_IRQ | LINE_SO);
+        assert_eq!(cpu.step(&mut bus), 4 + 7);
+        assert_eq!(cpu.pc, 0x2000);
+        assert_eq!(*calls.lock().unwrap(), [('l', 0), ('l', 2), ('r', 3)]);
+        cpu.i = 0;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.pc, 0x2001, "the read acknowledged it");
+    }
+
     #[test]
     fn accesses_fall_on_their_bus_cycles_with_the_dummies() {
         assert_eq!(
@@ -1569,7 +1797,11 @@ mod tests {
         let stray = export(Latch(0), &[p], 1);
         assert!(unsafe { Layout::of(&[stray.device()]) }.is_err());
         let mut bad = export(Latch(0), &[part(0xB000, 0xB001, 1)], 1);
-        bad.device.abi = 2;
+        bad.device.abi = ABI + 1;
+        assert!(unsafe { Layout::of(&[bad.device()]) }.is_err());
+        bad.device.abi = ABI_MIN;
+        assert!(unsafe { Layout::of(&[bad.device()]) }.is_ok());
+        bad.device.flags = DRIVES_IRQ;
         assert!(unsafe { Layout::of(&[bad.device()]) }.is_err());
     }
 

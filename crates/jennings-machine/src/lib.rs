@@ -162,6 +162,9 @@ unsafe extern "C" fn py_entry_regs(c: *mut c_void, t: u64, out: *mut u8) {
     let out = std::slice::from_raw_parts_mut(out, 4);
     Python::attach(|py| me.bytes(py, "entry_regs", (t,), out))
 }
+unsafe extern "C" fn py_lines(c: *mut c_void, t: u64) -> u32 {
+    Python::attach(|py| ctx(c).call(py, "lines", (t,), 0))
+}
 unsafe extern "C" fn py_canon(c: *mut c_void, part: u32, t: u64, out: *mut u8) {
     let me = ctx(c);
     let out = std::slice::from_raw_parts_mut(out, me.canon[part as usize]);
@@ -193,6 +196,7 @@ static PY_OPS: Ops = Ops {
     leave: py_leave,
     next_entry: None,
     entry_regs: None,
+    lines: None,
 };
 
 /// A Python device's template [`Device`] and what it points to.
@@ -270,6 +274,11 @@ fn py_device(obj: &Bound<'_, PyAny>, err: &Failure) -> PyResult<Box<PyDevice>> {
         } else {
             None
         },
+        lines: if obj.hasattr("lines")? {
+            Some(py_lines)
+        } else {
+            None
+        },
         ..PY_OPS
     });
     let ctx = PyCtx {
@@ -287,8 +296,11 @@ fn py_device(obj: &Bound<'_, PyAny>, err: &Failure) -> PyResult<Box<PyDevice>> {
             parts: raw.as_ptr(),
             nparts: raw.len() as u32,
             save_len: save as u32,
-            flags: match obj.getattr("writes_memory") {
+            flags: (match obj.getattr("writes_memory") {
                 Ok(w) if w.extract::<bool>()? => WRITES_MEMORY,
+                _ => 0,
+            }) | match obj.getattr("drives") {
+                Ok(d) => (d.extract::<u32>()? & 7) << 1,
                 _ => 0,
             },
         },

@@ -579,6 +579,12 @@ impl FlatMemory {
         self.wpage[p].set(w);
     }
 
+    /// The byte an opcode fetch of `addr` reads: RAM, or the page's image where one is mapped.
+    #[inline(always)]
+    pub fn fetched(&self, addr: u16) -> u8 {
+        self.fetch(addr)
+    }
+
     #[inline(always)]
     fn fetch(&self, addr: u16) -> u8 {
         // SAFETY: every `fetch_base` entry is a live 64 KiB array and `addr` < 0x10000.

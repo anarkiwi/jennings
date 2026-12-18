@@ -19,7 +19,7 @@ mod timing_gen;
 
 pub use access::{access_key, base_of, Accesses, Base, Redirect, Remap, AS_IS, ZERO};
 pub use bus::Bus;
-pub use cpu::{Cpu, CPU_STATE};
+pub use cpu::{Cpu, LineOp, Lines, CPU_STATE, LINES_STATE, LINE_IRQ, LINE_NMI, LINE_SO, MAGIC};
 pub use device::{DevBus, Device, Machine};
 pub use flat::{Access, FlatBus, FlatMemory, Hooks, NoHooks, RamBus, Raster};
 pub use run::{returned, run_to_rts, run_until, AddrSet, Periodic, Stop, Trace, Until, HOME};

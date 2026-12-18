@@ -808,6 +808,7 @@ fn op_27<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 #[inline(never)]
 fn op_28<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
+    s.i_was = s.i;
     let r0_sp: u32 = ((((s.sp as u32) + 0x1u32) & 0xff) as u8) as u32;
     let u2: u32 = r0_sp;
     let u0: u32 = (u2 | 0x100u32) & 0xffff;
@@ -1772,6 +1773,7 @@ fn op_57<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 #[inline(never)]
 fn op_58<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
+    s.i_was = s.i;
     let r0_i: u32 = ((0x0u32) as u8) as u32;
     s.i = r0_i as u8;
     s.pc = pc.wrapping_add(1);
@@ -2960,6 +2962,7 @@ fn op_77<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 #[inline(never)]
 fn op_78<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
+    s.i_was = s.i;
     let r0_i: u32 = ((0x1u32) as u8) as u32;
     s.i = r0_i as u8;
     s.pc = pc.wrapping_add(1);
@@ -3466,7 +3469,7 @@ fn op_8a<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 fn op_8b<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u1: u32 = ((s.a as u32) | 0xeeu32) & 0xff;
+    let u1: u32 = ((s.a as u32) | (s.magic as u32)) & 0xff;
     let u0: u32 = (u1 & (s.x as u32)) & 0xff;
     let r2_a: u32 = (((u0 & b1) & 0xff) as u8) as u32;
     let r3_z: u32 = (((r2_a == 0x0u32) as u32) as u8) as u32;
@@ -4024,7 +4027,7 @@ fn op_aa<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 fn op_ab<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
     bus.sync(s);
     let b1 = bus.fetch(pc.wrapping_add(1)) as u32;
-    let u1: u32 = ((s.a as u32) | 0xeeu32) & 0xff;
+    let u1: u32 = ((s.a as u32) | (s.magic as u32)) & 0xff;
     let u0: u32 = (u1 & b1) & 0xff;
     let r2_a: u32 = ((u0) as u8) as u32;
     let r3_x: u32 = ((u0) as u8) as u32;
@@ -6322,7 +6325,9 @@ fn op_ff<B: Bus>(s: &mut Cpu, bus: &mut B, pc: u16) -> u32 {
 #[inline(always)]
 pub(crate) fn execute<B: Bus>(s: &mut Cpu, bus: &mut B) -> u32 {
     let pc = s.pc;
-    match bus.fetch(pc) {
+    let op = bus.fetch(pc);
+    s.op = op;
+    match op {
         0x00 => op_00(s, bus, pc),
         0x01 => op_01(s, bus, pc),
         0x02 => op_02(s, bus, pc),

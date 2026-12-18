@@ -5,27 +5,35 @@
 
 #include <stdint.h>
 
-#define JN_DEVICE_ABI 1
+#define JN_DEVICE_ABI 2 /* 1 is accepted: its ops end at entry_regs */
 #define JN_DUMMY 1u
 #define JN_STEALS 1u
 #define JN_SCHEDULES 2u /* next_entry and entry_regs depend on the part */
 #define JN_ALL_BANKS 0xFFu
-#define JN_WRITES_MEMORY 1u /* jn_device.flags: leave writes the proof's memory */
+#define JN_WRITES_MEMORY 1u /* jn_device.flags: leave writes memory */
+#define JN_DRIVES_IRQ 2u    /* jn_device.flags: lines drives IRQ */
+#define JN_DRIVES_NMI 4u    /* jn_device.flags: lines drives NMI */
+#define JN_DRIVES_SO 8u     /* jn_device.flags: lines drives SO */
+#define JN_LINE_IRQ 1u      /* lines: IRQ held low */
+#define JN_LINE_NMI 2u      /* lines: NMI held low */
+#define JN_LINE_SO 4u       /* lines: an SO falling edge since last asked */
 
 typedef struct jn_part {
-  const uint32_t *ranges;   /* nranges [lo, hi) pairs answered */
+  const uint32_t *ranges; /* nranges [lo, hi) pairs answered */
   uint32_t nranges;
-  const uint32_t *inputs;   /* ninputs [lo, hi) pairs within ranges: external inputs */
+  /* ninputs [lo, hi) pairs within ranges: external inputs */
+  const uint32_t *inputs;
   uint32_t ninputs;
-  const uint32_t *controls; /* ncontrols [lo, hi) pairs: writes that may change stalls */
+  /* ncontrols [lo, hi) pairs: writes that may change stalls */
+  const uint32_t *controls;
   uint32_t ncontrols;
   uint32_t canon_len;
-  uint32_t deps;            /* bitmask over the device's parts */
-  uint32_t flags;           /* JN_STEALS, JN_SCHEDULES */
-  uint32_t banks;           /* bit b: answered when (mem[1] | ~mem[0]) & 7 == b */
+  uint32_t deps;  /* bitmask over the device's parts */
+  uint32_t flags; /* JN_STEALS, JN_SCHEDULES */
+  uint32_t banks; /* bit b: answered when (mem[1] | ~mem[0]) & 7 == b */
 } jn_part;
 
-/* The proof's memory as the host's code after play's RTS reads and writes it. */
+/* The proof's memory as the host's code after play's RTS uses it. */
 typedef struct jn_mem {
   void *ctx;
   uint8_t (*read)(void *ctx, uint16_t addr);
@@ -36,7 +44,7 @@ typedef struct jn_device_ops {
   void *(*clone)(const void *ctx);
   void (*drop)(void *ctx);
   uint8_t (*read)(void *ctx, uint16_t addr, uint64_t t, uint32_t flags);
-  void (*write)(void *ctx, uint16_t addr, uint8_t v, uint64_t t, uint32_t flags);
+  void (*write)(void *ctx, uint16_t addr, uint8_t v, uint64_t t, uint32_t f);
   uint64_t (*ready)(void *ctx, uint64_t t);
   uint64_t (*busy)(void *ctx, uint64_t t);
   uint64_t (*steal_bound)(const void *ctx, uint64_t n);
@@ -45,8 +53,12 @@ typedef struct jn_device_ops {
   void (*save)(void *ctx, uint8_t *out);
   void (*load)(void *ctx, const uint8_t *in);
   void (*leave)(void *ctx, uint64_t t, const jn_mem *mem);
-  uint64_t (*next_entry)(void *ctx, uint64_t t); /* NULL: the machine's periods */
-  void (*entry_regs)(void *ctx, uint64_t t, uint8_t regs[4]); /* A X Y P; NULL: carried over */
+  /* NULL: the machine's periods */
+  uint64_t (*next_entry)(void *ctx, uint64_t t);
+  /* A X Y P; NULL: carried over */
+  void (*entry_regs)(void *ctx, uint64_t t, uint8_t regs[4]);
+  /* ABI 2: JN_LINE_* on cycle t; NULL: none */
+  uint32_t (*lines)(void *ctx, uint64_t t);
 } jn_device_ops;
 
 typedef struct jn_device {
@@ -57,7 +69,7 @@ typedef struct jn_device {
   const jn_part *parts;
   uint32_t nparts;
   uint32_t save_len;
-  uint32_t flags; /* JN_WRITES_MEMORY */
+  uint32_t flags; /* JN_WRITES_MEMORY, JN_DRIVES_* */
 } jn_device;
 
 #endif

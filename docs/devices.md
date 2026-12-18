@@ -86,12 +86,18 @@ called on every access to their addresses, inside jennings' Rust loops, with the
 The boundary is a C-ABI table of function pointers, handed over in a PyCapsule.
 
 ```c
-#define JN_DEVICE_ABI 1
+#define JN_DEVICE_ABI 2  /* 1 is accepted: its ops end at entry_regs */
 #define JN_DUMMY 1u      /* flags: a dummy access */
 #define JN_STEALS 1u     /* jn_part.flags: the part can hold RDY low */
 #define JN_SCHEDULES 2u  /* jn_part.flags: next_entry depends on the part */
 #define JN_ALL_BANKS 0xFFu
 #define JN_WRITES_MEMORY 1u /* jn_device.flags: leave writes the proof's memory */
+#define JN_DRIVES_IRQ 2u    /* jn_device.flags: lines drives IRQ */
+#define JN_DRIVES_NMI 4u    /* jn_device.flags: lines drives NMI */
+#define JN_DRIVES_SO 8u     /* jn_device.flags: lines drives SO */
+#define JN_LINE_IRQ 1u      /* lines: IRQ held low */
+#define JN_LINE_NMI 2u      /* lines: NMI held low */
+#define JN_LINE_SO 4u       /* lines: an SO falling edge since last asked */
 
 typedef struct jn_part {
     const uint32_t *ranges;   uint32_t nranges;   /* nranges [lo, hi) pairs */
@@ -124,6 +130,7 @@ typedef struct jn_device_ops {
     void    (*leave)(void *ctx, uint64_t t, const jn_mem *mem);
     uint64_t (*next_entry)(void *ctx, uint64_t t); /* NULL: the machine's period */
     void    (*entry_regs)(void *ctx, uint64_t t, uint8_t regs[4]); /* A X Y P; NULL: carried */
+    uint32_t (*lines)(void *ctx, uint64_t t);      /* ABI 2: JN_LINE_* on cycle t; NULL: none */
 } jn_device_ops;
 
 typedef struct jn_device {
@@ -133,7 +140,7 @@ typedef struct jn_device {
     void *ctx;                    /* the template instance */
     const jn_part *parts;  uint32_t nparts;   /* at most 32 */
     uint32_t save_len;
-    uint32_t flags;               /* JN_WRITES_MEMORY: leave writes mem */
+    uint32_t flags;               /* JN_WRITES_MEMORY, JN_DRIVES_* */
 } jn_device;
 ```
 
@@ -147,7 +154,8 @@ the capsule lives. The template `ctx` is only ever passed to `clone`, and is rel
 destructor, never by jennings. Each run clones the template
 once per device and drops its clones when it ends. Runs on different threads therefore never
 share an instance, and a template is left as it was by every run. jennings refuses a capsule
-whose `abi` or `size` it does not know, so the layout can only grow behind a new `abi`.
+whose `abi` or `size` it does not know, so the layout can only grow behind a new `abi`. It
+accepts ABI 1 and 2, and reads `lines` only from a device of ABI 2.
 
 Why this boundary:
 
@@ -164,10 +172,22 @@ Why this boundary:
   `busy`, `steal_bound`, `enter`, `leave`, `canon`, `save`, `load`, `clone`, and a `parts`
   list, and `next_entry` and `entry_regs` (giving 4 bytes) where it has them; `leave` takes
   a view with `read(addr)` and `write(addr, value)`, and `writes_memory = True` sets
-  `JN_WRITES_MEMORY`) is
+  `JN_WRITES_MEMORY`; `lines(t)` with `drives` its line bits, [below](#lines)) is
   wrapped by jennings in a table of the same kind, whose functions take the GIL. The tests'
   devices and quick prototypes use this. It goes through the same ABI path as a native device,
   only slower.
+
+## Lines
+
+A device that drives the CPU's IRQ, NMI or SO input sets `JN_DRIVES_IRQ`, `JN_DRIVES_NMI` or
+`JN_DRIVES_SO` in its `flags` and has `lines` (ABI 2). `lines(t)` advances the device to cycle
+`t` and gives `JN_LINE_IRQ` and `JN_LINE_NMI` while it holds those low, and `JN_LINE_SO` once
+for each SO falling edge on or before `t` it has not yet reported. Its bits outside the lines
+it drives are ignored, and a device that sets a `JN_DRIVES_*` flag without `lines` is refused.
+The CPU asks a driving device before each instruction (for SO) and at each instruction's poll
+point ([lines.md](lines.md)), always in cycle order with its other operations. A Python
+device has `lines(t)` and `drives`, the same bits as `JN_LINE_*`. The IRQ line is the wired-OR
+of the devices that hold it and the host's sources.
 
 ## The call schedule
 
@@ -259,11 +279,12 @@ held until the next device access.
 
 ## Tests
 
-`jennings.machine` holds four small devices: a latched register (reads give `$F0 | last
+`jennings.machine` holds six small devices: a latched register (reads give `$F0 | last
 written`), a free-running counter (reads give the cycle phase modulo a period), a stealer
-(holds RDY low for a fixed window of every frame), and an interrupt timer whose
+(holds RDY low for a fixed window of every frame), an interrupt timer whose
 `next_entry` enters each call after the `JMP *` in progress when it wraps, so entries jitter
-with where calls return. The tests check their contracts, the bus cycles each access falls on
+with where calls return, a one-shot `Timer` holding IRQ or NMI low until its register is
+read, and `ByteReady`, an SO edge every so many cycles. The tests check their contracts, the bus cycles each access falls on
 (dummy accesses included), the call schedule, and the generated cycle table against
 `cloudchaymber.isa` for every opcode. awhbitahl's orbits and proofs with a machine are tested on
 them there.
