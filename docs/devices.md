@@ -199,6 +199,20 @@ core as the system connects its machine, and with NULL as it leaves. Through the
 senses the lines and can change its core's clock. A device without wires leaves `attach` NULL.
 A Python device has `attach(wires)`.
 
+The fields after `level`, `clock` to `gate`, are present when `w->size` covers them
+([multicpu.md](multicpu.md#timed-lines)):
+
+| Field | |
+|---|---|
+| `clock(w, core, hz, t)` | run the core at `hz` from cycle `t` on |
+| `schedule(w, core, from, n, t, low, mask)` | replace the core's changes of the lines in `mask` after cycle `from` with `n` changes, `low[i]` from cycle `t[i]`, as a shift register's output that no CPU access makes |
+| `edge(w, core, line, after, *t, *high)` | the first cycle after `after` whose access samples `line` at another level, so a serial port sees every pulse, not only the level at its accesses |
+| `gate(w, core, out, input, armed, t)` | hold `out` low while `input` is low and `armed` is 0, or high and it is 1, changing at the input's own edges, as an ATN acknowledge gate does |
+
+`level` with `JN_LEVEL_JITTER` or'd into the line samples with the core's read jitter. Python:
+`wires.level(line, t, jitter=False)`, `wires.schedule(after, changes, mask)`,
+`wires.edge(line, after)` and `wires.gate(out, input, armed, t)`.
+
 ## The call schedule
 
 `Machine(devices, period=(), entry=0)`:

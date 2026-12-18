@@ -16,6 +16,7 @@ mod cpu_gen;
 pub mod flat;
 pub mod run;
 pub mod system;
+mod timed;
 #[rustfmt::skip]
 mod timing_gen;
 
@@ -26,4 +27,4 @@ pub use cpu::{Cpu, LineOp, Lines, CPU_STATE, LINES_STATE, LINE_IRQ, LINE_NMI, LI
 pub use device::{DevBus, Device, Machine};
 pub use flat::{Access, FlatBus, FlatMemory, Hooks, NoHooks, RamBus, Raster};
 pub use run::{returned, run_to_rts, run_until, AddrSet, Periodic, Stop, Trace, Until, HOME};
-pub use system::{Core, CpuCore, JnWires, System, Wire, Wires};
+pub use system::{Core, CpuCore, JnWires, System, Wire, Wires, LEVEL_JITTER};

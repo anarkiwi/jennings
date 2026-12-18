@@ -128,6 +128,12 @@ impl PySystem {
     }
 }
 
+impl PySystem {
+    fn wires(&self) -> std::sync::MutexGuard<'_, Owned> {
+        self.wires.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 struct Ptr<T>(T);
 // SAFETY: see `PySystem::with`.
 unsafe impl<T> Send for Ptr<T> {}
@@ -228,6 +234,111 @@ impl PySystem {
     #[getter]
     fn low(&self, py: Python<'_>) -> PyResult<u32> {
         self.with(py, |s| s.wires.low_at(s.now()))
+    }
+
+    /// The tick the leader's next instruction starts on.
+    #[getter]
+    fn now(&self, py: Python<'_>) -> PyResult<u64> {
+        self.with(py, |s| s.now())
+    }
+
+    /// Run until a line of ``mask`` changes level, or to tick ``limit``: the tick of the
+    /// change, or None.
+    fn run_until(&self, py: Python<'_>, mask: u32, limit: u64) -> PyResult<Option<u64>> {
+        self.with(py, |s| s.run_until(mask, limit))
+    }
+
+    /// A source of drives that is not a core; its index.
+    fn add_source(&self) -> u32 {
+        self.wires().0.add_source()
+    }
+
+    /// The sources: the cores, then the others and the gates.
+    #[getter]
+    fn sources(&self) -> usize {
+        self.wires().0.sources()
+    }
+
+    /// Pull ``line`` low or release it for ``source`` from tick ``at`` on.
+    fn drive(&self, source: u32, line: u32, low: bool, at: u64) -> PyResult<()> {
+        self.wires()
+            .0
+            .drive_source(source, line, low, at)
+            .map_err(PyValueError::new_err)
+    }
+
+    /// Replace ``source``'s changes of the lines in ``mask`` after tick ``after`` (all of
+    /// them when None) with ``changes``, ``(tick, lines held low)``.
+    #[pyo3(signature = (source, changes, after=None, mask=u32::MAX))]
+    fn schedule(
+        &self,
+        source: u32,
+        changes: Vec<(u64, u32)>,
+        after: Option<u64>,
+        mask: u32,
+    ) -> PyResult<()> {
+        self.wires()
+            .0
+            .schedule(source, after, &changes, mask)
+            .map_err(PyValueError::new_err)
+    }
+
+    /// A released ``line`` reads low ``ticks`` more: for every source without its own, or
+    /// for ``source`` (None ``ticks`` takes the line's again).
+    #[pyo3(signature = (line, ticks, source=None))]
+    fn set_rise(&self, line: u32, ticks: Option<u64>, source: Option<u32>) -> PyResult<()> {
+        let w = self.wires();
+        match (source, ticks) {
+            (Some(s), t) => w.0.set_rise_for(s, line, t),
+            (None, Some(t)) => w.0.set_rise(line, t),
+            (None, None) => Err("a line's rise needs ticks"),
+        }
+        .map_err(PyValueError::new_err)
+    }
+
+    /// Core ``core``'s devices reach the wires ``num / den`` of the way through a cycle.
+    fn set_access(&self, core: u32, num: u64, den: u64) -> PyResult<()> {
+        self.wires()
+            .0
+            .set_access(core, num, den)
+            .map_err(PyValueError::new_err)
+    }
+
+    /// Jitter core ``core``'s jittered reads by up to ``ticks`` either way, seeded.
+    #[pyo3(signature = (core, ticks, seed=0))]
+    fn set_jitter(&self, core: u32, ticks: u64, seed: u64) -> PyResult<()> {
+        self.wires()
+            .0
+            .set_jitter(core, ticks, seed)
+            .map_err(PyValueError::new_err)
+    }
+
+    /// Keep at least ``ticks`` of drives behind the slowest core.
+    fn set_history(&self, ticks: u64) {
+        self.wires().0.set_history(ticks)
+    }
+
+    /// The lines low as of tick ``at``.
+    fn low_at(&self, at: u64) -> u32 {
+        self.wires().0.low_at(at)
+    }
+
+    /// The first tick after ``after`` on which a source asserts a line or a release's rise
+    /// ends; None when none is known.
+    fn next_event(&self, after: u64) -> Option<u64> {
+        self.wires().0.next_event(after)
+    }
+
+    /// ``source``'s changes of ``line`` at or after tick ``since``: ``(tick, low)``.
+    #[pyo3(signature = (source, line, since=0))]
+    fn edges(&self, source: u32, line: u32, since: u64) -> Vec<(u64, bool)> {
+        self.wires().0.edges(source, line, since)
+    }
+
+    /// Changes to the drives so far.
+    #[getter]
+    fn version(&self) -> u64 {
+        self.wires().0.version()
     }
 }
 
