@@ -70,11 +70,12 @@ at = cps.last_change(lambda m: m.mpu.memory[0xD418])   # just after the last cha
 
 | | |
 |---|---|
-| `Checkpoints(machine, every=100_000, keep=None, progress=None, *, run=None)` | checkpoint `machine` now and every `every` cycles of its runs; `keep` bounds them, dropping the oldest; `progress` shows `last_change`'s replays; `run(machine, limit)` runs a machine in place of `machine.run(limit)` |
+| `Checkpoints(machine, every=100_000, keep=None, progress=None, *, run=None, pin_first=False)` | checkpoint `machine` now and every `every` cycles of its runs; `keep` bounds them, dropping the oldest; `pin_first` keeps the first whatever `keep` says (`keep` then bounds the others), so replays reach back to it; `progress` shows `last_change`'s replays; `run(machine, limit)` runs a machine in place of `machine.run(limit)` |
 | `run(limit)` | run to the first boundary at or after cycle `limit`; the cycle reached |
 | `seek(cycle)` | replay from the latest checkpoint at or before `cycle` to the first boundary at or after it; later checkpoints are dropped |
 | `step_back(n=1)` | undo the last `n` instructions |
 | `last_change(probe)` | replay back to the boundary just after the last instruction that changed `probe(machine)` (a memory byte, a register, a device's state); its cycle, or None (the machine stays put) when none did since the oldest checkpoint |
+| `start`, `first()` | the oldest checkpoint's cycle and a fresh clone of it (the first checkpoint, with `pin_first`) |
 | `machine`, `cycle`, `checkpoint()`, `saved` | the live machine (replaced by a replay), its cycle; take a checkpoint now; the list of `Saved(cycle, state, digest)` |
 
 A checkpoint keeps an untouched clone, and every replay starts from a fresh clone of it. An

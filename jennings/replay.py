@@ -204,18 +204,23 @@ class Checkpoints:
 
     ``keep`` bounds the checkpoints, dropping the oldest. A replay reaching a checkpoint's
     cycle checks its digest and raises :class:`Nondeterministic` on a difference.
+    ``pin_first`` keeps the first checkpoint whatever ``keep`` says, ``keep`` then bounding
+    the others, so replays reach back to it.
     ``progress`` shows replays that scan back across checkpoints. ``run(machine, limit)``
     replaces ``machine.run(limit)`` for the machine and every clone, for a machine whose
     ``run`` needs an argument to stop at an instruction boundary.
     """
 
     # pylint: disable-next=too-many-arguments
-    def __init__(self, machine, every=100_000, keep=None, progress=None, *, run=None):
+    def __init__(
+        self, machine, every=100_000, keep=None, progress=None, *, run=None, pin_first=False
+    ):
         if every <= 0 or (keep is not None and keep < 1):
             raise ValueError("every and keep must be positive")
         self.machine = machine
         self.every, self.keep, self.progress = every, keep, progress
         self.go = run if run is not None else _run_to
+        self.pin_first = pin_first
         self.saved = []
         self.checkpoint()
 
@@ -223,6 +228,15 @@ class Checkpoints:
     def cycle(self):
         """The live machine's cycle."""
         return self.machine.cycle
+
+    @property
+    def start(self):
+        """The oldest checkpoint's cycle: the first one's, with ``pin_first``."""
+        return self.saved[0].cycle
+
+    def first(self):
+        """A fresh clone of the oldest checkpoint: the first one, with ``pin_first``."""
+        return self.saved[0].state.clone()
 
     def checkpoint(self):
         """Take a checkpoint where the machine stands."""
@@ -232,7 +246,8 @@ class Checkpoints:
             self.saved.pop()
         self.saved.append(cp)
         if self.keep is not None:
-            del self.saved[: -self.keep]
+            first = int(self.pin_first)
+            del self.saved[first : max(first, len(self.saved) - self.keep)]
         return cp
 
     def run(self, limit):

@@ -298,3 +298,41 @@ def test_a_run_callable_is_used_for_the_machine_and_every_clone():
     assert cps.step_back(3) == straight[i - 3][0]
     assert cps.machine.digest() == straight[i - 3][1]
     assert cps.seek(100) == next(b[0] for b in straight if b[0] >= 100)
+
+
+def test_pin_first_keeps_the_first_checkpoint_and_replays_back_to_it():
+    straight = boundaries(Counter(), 300)
+    cps = Checkpoints(Counter(), every=20, keep=2, pin_first=True)
+    end = cps.run(300)
+    assert [c.cycle for c in cps.saved][0] == 0 and len(cps.saved) == 3
+    assert cps.start == 0
+    origin = cps.first()
+    assert origin.cycle == 0 and origin is not cps.saved[0].state
+    origin.run(50)
+    assert cps.saved[0].state.cycle == 0
+    i = [b[0] for b in straight].index(end)
+    back = straight[i - 40][0]
+    assert back < cps.saved[1].cycle
+    assert cps.step_back(40) == back
+    assert cps.machine.digest() == straight[i - 40][1]
+    assert cps.seek(7) == next(b[0] for b in straight if b[0] >= 7)
+    assert cps.start == 0
+
+
+def test_without_pin_first_keep_drops_the_first_checkpoint():
+    cps = Checkpoints(Counter(), every=20, keep=2)
+    cps.run(300)
+    assert len(cps.saved) == 2 and cps.start > 0
+    assert cps.first().cycle == cps.start
+    with pytest.raises(ValueError):
+        cps.seek(7)
+
+
+def test_a_checkpoint_at_the_pins_cycle_replaces_it():
+    cps = Checkpoints(Counter(), every=20, keep=1, pin_first=True)
+    cps.run(100)
+    cps.seek(0)
+    cps.checkpoint()
+    assert [c.cycle for c in cps.saved] == [0]
+    cps.run(100)
+    assert cps.start == 0 and len(cps.saved) == 2
