@@ -86,22 +86,25 @@ and a core its memory, so an owner subscribing its own bound methods is freed wi
 
 ## Drivers
 
-`MPU.run_until(max_cycles=None, stop_pcs=None, sp_above=None, stop_on_jam=True,
-irq_period=None, machine=None)` steps with the GIL released until, before an instruction, SP exceeds
-`sp_above`, more than `max_cycles` have elapsed, or PC is in `stop_pcs` or a half-open `(lo, hi)` of `stop_ranges`; or, after one, a
-JAM ran or a callback set `mpu.stop = True`. `stop_on_irq=True` also stops before an instruction when I is clear (`"irq"`), and
-`stop_on_idle=True` after one that leaves PC and SP unchanged (`"idle"`); both are constant-time,
-so no `stop_pcs` RAM scan is needed. It returns `"sp"`, `"cycles"`, `"pc"`,
-`"jam"`, `"stop"`, `"idle"` or `"irq"`. With `irq_period`, the instruction that brings the cycle count to
+`MPU.run_until(max_cycles=None, breaks=None, sp_above=None, stop_on_jam=True,
+irq_period=None, trace=False, regs=False, max_steps=None, stop_on_idle=False, stop_on_irq=False,
+remap=None, machine=None)` steps with the GIL released until, before an instruction, SP exceeds
+`sp_above`, more than `max_cycles` have elapsed, or PC is at an execute breakpoint of `breaks`;
+or, after one, an access met a watchpoint of `breaks`, `max_steps` instructions ran, a JAM ran
+or a callback set `mpu.stop = True` ([breakpoints.md](breakpoints.md)). `stop_on_irq=True` also
+stops before an instruction when I is clear (`"irq"`), and `stop_on_idle=True` after one that
+leaves PC and SP unchanged (`"idle"`). It returns `"sp"`, `"cycles"`, `"pc"`, `"read"`,
+`"write"`, `"steps"`, `"jam"`, `"stop"`, `"idle"` or `"irq"`, and `mpu.last_stop` says where.
+With `irq_period`, the instruction that brings the cycle count to
 `mpu.irq_due` is followed by `irq()` (dropped if I is set, as `MPU.irq()` does) and
 `irq_due` advances by the period; it persists across runs (unset: one period from the
 run's start), so a playroutine's IRQ cadence never returns to Python. With `machine`, a
 [`Machine`](devices.md)'s devices, cloned fresh from their templates for the run, answer
 their addresses and drive the interrupt lines ([lines.md](lines.md)) on a memory with nothing
-mapped, watched or observed; it takes no `remap`. `run_to_rts(pc, acc, max_cycles)` and `run_to_rts_until(pc, acc, pcs,
+mapped, watched or observed; it takes no `remap`. `run_to_rts(pc, acc, max_cycles)` and `run_to_rts_until(pc, acc, breaks,
 max_cycles)` are `vagrant_moses.cpu.run_to_rts` and `pysidtracker.emu.run_to_rts_until`
-(dummy `$0100` return pushed, stop once SP rises above its start, `pcs` checked before
-each instruction). `run_until(..., trace=True)` (returns `(reason, Trace)`) and
+(dummy `$0100` return pushed, stop once SP rises above its start, `breaks` checked as
+`run_until` checks them; True when one stopped it). `run_until(..., trace=True)` (returns `(reason, Trace)`) and
 `run_to_rts_traced(pc, acc, max_cycles, regs=False)` (returns a `Trace`) record one row per
 executed instruction without leaving the native loop: `pc` (uint16) and `cycles` (uint64) at
 the instruction's start and, with `regs=True`, `a`/`x`/`y`/`sp`/`p` after it. Columns are
@@ -187,5 +190,5 @@ accesses (the throw-away reads of indexed accesses, a read-modify-write's dummy 
 after a one-byte opcode) unless `mpu.bus_dummies = False`; set it when the memory is a machine
 that places them on its own cycles (vagrant-moses does) or to observe data accesses as the
 native observer does.
-Read and write subscriptions carry over unchanged. `run_to_rts_until` becomes
-`mpu.run_to_rts_until(...)`.
+Read and write subscriptions carry over unchanged. `run_to_rts_until(mpu, mem, pc, acc, pcs,
+max_cycles)` becomes `mpu.run_to_rts_until(pc, acc, Breakpoints(pcs), max_cycles)`.

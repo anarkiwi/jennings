@@ -5,7 +5,7 @@ import pytest
 
 from jennings import machine as M
 from jennings.assembler import Assembler
-from jennings.devices.mpu6502 import MPU
+from jennings.devices.mpu6502 import MPU, Breakpoints
 from jennings.memory import NativeMemory
 
 ORG, IRQ_AT, NMI_AT = 0x1000, 0x2000, 0x3000
@@ -223,7 +223,7 @@ def run_on(prog, devices, stop, max_cycles=200):
     mpu.pc = ORG
     reason, trace = mpu.run_until(
         max_cycles=max_cycles,
-        stop_pcs=[labels.get(stop, stop) if isinstance(stop, str) else stop],
+        breaks=Breakpoints([labels.get(stop, stop) if isinstance(stop, str) else stop]),
         trace=True,
         machine=M.Machine(devices, period=1000),
     )

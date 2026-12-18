@@ -17,11 +17,11 @@ use jennings_core::device::access_offset;
 use jennings_core::DevBus;
 use jennings_core::Raster;
 use jennings_core::{
-    run_to_rts, run_until, Accesses, AddrSet, Bus, Cpu, FlatBus, FlatMemory, LineOp, Periodic,
-    RamBus, Remap, Stop, Trace, Until, CPU_STATE,
+    run_to_rts, run_until, Accesses, Breaks, Bus, Cond, Cpu, FlatBus, FlatMemory, Hit, LineOp,
+    Periodic, RamBus, Remap, Stop, Trace, Until, Watch, WatchBus, CPU_STATE, LINES_STATE,
 };
 use jennings_machine::hooks::{PyHooks, Subs, Subscribers};
-use machine::PyMachine;
+use machine::{PyMachine, PyMachineRun};
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::ffi;
@@ -625,6 +625,10 @@ impl Bus for PyBus<'_, '_> {
         }
     }
     #[inline(always)]
+    fn fetched(&mut self, addr: u16) -> u8 {
+        self.inner.fetched(addr)
+    }
+    #[inline(always)]
     fn peek(&mut self, addr: u16) -> u8 {
         self.inner.peek(addr)
     }
@@ -687,6 +691,20 @@ pub struct Core {
     mem: Py<Memory>,
     irq_due: AtomicU64,
     owner: Owner,
+    last: Mutex<Option<Last>>,
+}
+
+/// Why the last driver run stopped: reason, PC, the hit's address and value, cycle count.
+type Last = (&'static str, u16, Option<u16>, Option<u8>, u64);
+
+/// The [`Last`] of a run that stopped for `s` with `cpu` as it left it and `b`'s hit.
+fn last(s: Stop, cpu: &Cpu, b: Option<&Breaks>) -> Last {
+    match (s, b.and_then(Breaks::hit)) {
+        (Stop::Pc | Stop::Read | Stop::Write, Some(h)) => {
+            (reason(s), h.pc, Some(h.addr), Some(h.value), h.cycle)
+        }
+        _ => (reason(s), cpu.pc, None, None, cpu.cycles),
+    }
 }
 
 // SAFETY: as for `Memory`: GIL plus the `owner` claim serialise all access.
@@ -819,6 +837,9 @@ fn reason(s: Stop) -> &'static str {
     match s {
         Stop::Cycles => "cycles",
         Stop::Pc => "pc",
+        Stop::Read => "read",
+        Stop::Write => "write",
+        Stop::Steps => "steps",
         Stop::Sp => "sp",
         Stop::Left => "left",
         Stop::Jam => "jam",
@@ -844,23 +865,160 @@ fn columns<'py>(py: Python<'py>, t: Trace) -> Columns<'py> {
     (PyBytes::new(py, &pc), PyBytes::new(py, &cycles), regs)
 }
 
-fn pc_set(
-    pcs: Option<&Bound<'_, PyAny>>,
-    ranges: Option<Vec<(u32, u32)>>,
-) -> PyResult<Option<AddrSet>> {
-    let mut set = pcs
-        .map(|p| addrs(p).map(|v| v.into_iter().collect::<AddrSet>()))
-        .transpose()?;
-    for (lo, hi) in ranges.unwrap_or_default() {
-        if lo > hi || hi > 0x10000 {
+/// A half-open span of the address space, checked.
+fn span(lo: u32, hi: u32) -> PyResult<(u32, u32)> {
+    if lo > hi || hi > 0x10000 {
+        return Err(PyValueError::new_err(
+            "a span needs 0 <= lo <= hi <= 0x10000",
+        ));
+    }
+    Ok((lo, hi))
+}
+
+/// Execute breakpoints and watchpoints for the drivers (`jennings_core::Breaks`).
+///
+/// ``Breakpoints(execute=(), ranges=())``: stop before executing an address in ``execute``
+/// or in a half-open ``(lo, hi)`` of ``ranges``; :meth:`watch` adds watchpoints, which stop
+/// after the instruction whose access meets them.
+#[pyclass(module = "jennings._core", name = "Breakpoints", frozen)]
+pub struct PyBreaks(Mutex<Breaks>);
+
+impl PyBreaks {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Breaks> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A copy for one run, with no hit recorded.
+    fn for_run(&self) -> Breaks {
+        let b = self.lock().clone();
+        b.clear_hit();
+        b
+    }
+
+    /// Keep `run`'s hit, if it recorded one.
+    fn after(&self, run: &Breaks) {
+        if let Some(h) = run.hit() {
+            self.lock().record(h);
+        }
+    }
+}
+
+/// A watchpoint as Python sees it: lo, hi, read, write, value, mask, unequal, changed.
+type WatchRow = (u16, u32, bool, bool, u8, u8, bool, bool);
+
+fn hit_tuple(h: Hit) -> (u16, u16, u8, bool, u64) {
+    (h.pc, h.addr, h.value, h.write, h.cycle)
+}
+
+#[pymethods]
+impl PyBreaks {
+    #[new]
+    #[pyo3(signature = (execute=None, ranges=None))]
+    fn new(execute: Option<&Bound<'_, PyAny>>, ranges: Option<Vec<(u32, u32)>>) -> PyResult<Self> {
+        let mut b = Breaks::default();
+        for a in execute.map(addrs).transpose()?.unwrap_or_default() {
+            b.exec_at(a);
+        }
+        for (lo, hi) in ranges.unwrap_or_default() {
+            let (lo, hi) = span(lo, hi)?;
+            b.exec_range(lo, hi);
+        }
+        Ok(PyBreaks(Mutex::new(b)))
+    }
+
+    /// Stop before executing the instruction at ``pc``.
+    fn execute(&self, pc: i64) {
+        self.lock().exec_at(Memory::index(pc))
+    }
+
+    /// Stop before executing any instruction in ``lo..hi``.
+    fn execute_range(&self, lo: u32, hi: u32) -> PyResult<()> {
+        let (lo, hi) = span(lo, hi)?;
+        self.lock().exec_range(lo, hi);
+        Ok(())
+    }
+
+    /// Stop after an instruction that reads (``read``) or writes (``write``) ``lo..hi``
+    /// (``hi`` defaults to ``lo + 1``) a byte ``v`` with ``v & mask == value & mask`` (any byte
+    /// when ``value`` is None), or differing with ``unequal``; with ``changed``, a write must
+    /// also change the byte.
+    #[pyo3(signature = (lo, hi=None, read=false, write=false, value=None, mask=0xFF, unequal=false, changed=false))]
+    #[allow(clippy::too_many_arguments)]
+    fn watch(
+        &self,
+        lo: u32,
+        hi: Option<u32>,
+        read: bool,
+        write: bool,
+        value: Option<u8>,
+        mask: u8,
+        unequal: bool,
+        changed: bool,
+    ) -> PyResult<()> {
+        let (lo, hi) = span(lo, hi.unwrap_or(lo + 1))?;
+        if lo == hi || !(read || write) {
             return Err(PyValueError::new_err(
-                "stop_ranges need 0 <= lo <= hi <= 0x10000",
+                "a watchpoint needs read or write and a nonempty span",
             ));
         }
-        set.get_or_insert_with(AddrSet::default)
-            .insert_range(lo, hi);
+        let cond = Cond {
+            mask: if value.is_some() { mask } else { 0 },
+            value: value.unwrap_or(0),
+            unequal,
+            changed,
+        };
+        self.lock().watch(Watch {
+            lo: lo as u16,
+            hi,
+            read,
+            write,
+            cond,
+        });
+        Ok(())
     }
-    Ok(set)
+
+    /// The watchpoints as ``(lo, hi, read, write, value, mask, unequal, changed)``.
+    #[getter]
+    fn watches(&self) -> Vec<WatchRow> {
+        self.lock()
+            .watches()
+            .iter()
+            .map(|w| {
+                let c = w.cond;
+                (
+                    w.lo, w.hi, w.read, w.write, c.value, c.mask, c.unequal, c.changed,
+                )
+            })
+            .collect()
+    }
+
+    /// The last hit of a run: ``(pc, addr, value, write, cycle)``, else None.
+    #[getter]
+    fn hit(&self) -> Option<(u16, u16, u8, bool, u64)> {
+        self.lock().hit().map(hit_tuple)
+    }
+
+    /// Forget the last hit.
+    fn clear_hit(&self) {
+        self.lock().clear_hit()
+    }
+}
+
+/// Bind `$b` to `$bus`, wrapped in a [`WatchBus`] over `$w` when it is some, for `$body`.
+macro_rules! watched {
+    ($bus:expr, $w:expr, |$b:ident| $body:expr) => {
+        match $w {
+            Some(w) => {
+                let mut wb = WatchBus::new($bus, w);
+                let $b = &mut wb;
+                $body
+            }
+            None => {
+                let $b = $bus;
+                $body
+            }
+        }
+    };
 }
 
 #[pymethods]
@@ -879,6 +1037,7 @@ impl Core {
             mem,
             irq_due: AtomicU64::new(NO_IRQ),
             owner: Owner::default(),
+            last: Mutex::new(None),
         }
     }
 
@@ -1114,6 +1273,43 @@ impl Core {
         Ok(())
     }
 
+    /// Everything a run reads that the core keeps: the registers (``Cpu::save_state``), the
+    /// lines and chip settings (``Cpu::save_lines``), ``irq_due``, and the memory with its RAM
+    /// (``FlatMemory::save_state``); refused while it runs.
+    fn snapshot<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        let cpu = self.regs_mut()?;
+        let mem = self.mem.get();
+        mem.owner.check()?;
+        let mut out = cpu.save_state();
+        out.extend(cpu.save_lines());
+        out.extend(self.irq_due.load(Ordering::Relaxed).to_le_bytes());
+        out.extend(mem.flat.save_state());
+        Ok(PyBytes::new(py, &out))
+    }
+
+    /// Restore a :meth:`snapshot`; the memory's watches and observers are kept.
+    fn restore(&self, state: &[u8]) -> PyResult<()> {
+        let cpu = self.regs_mut()?;
+        let mem = self.mem.get();
+        mem.owner.check()?;
+        let head = CPU_STATE + LINES_STATE + 8;
+        if state.len() < head {
+            return Err(PyValueError::new_err("a snapshot cut short"));
+        }
+        let mut next = cpu.clone();
+        next.load_state(&state[..CPU_STATE])
+            .map_err(PyValueError::new_err)?;
+        next.load_lines(&state[CPU_STATE..CPU_STATE + LINES_STATE])
+            .map_err(PyValueError::new_err)?;
+        let due = u64::from_le_bytes(state[head - 8..head].try_into().expect("8"));
+        mem.flat
+            .load_state(&state[head..])
+            .map_err(PyValueError::new_err)?;
+        *cpu = next;
+        self.irq_due.store(due, Ordering::Relaxed);
+        Ok(())
+    }
+
     /// Execute one instruction; cycles taken.
     fn step(&self, py: Python<'_>) -> PyResult<u32> {
         self.drive(py, false, |cpu, bus, _| cpu.step(bus))
@@ -1139,22 +1335,22 @@ impl Core {
     ///
     /// `irq_period` takes an IRQ (dropped if masked) after the instruction that
     /// reaches `irq_due`, which then advances by the period and persists across runs.
-    #[pyo3(signature = (max_cycles=None, stop_pcs=None, sp_above=None, stop_on_jam=true, irq_period=None, trace=None, stop_ranges=None, stop_on_idle=false, stop_on_irq=false, remap=None, machine=None))]
+    #[pyo3(signature = (max_cycles=None, breaks=None, sp_above=None, stop_on_jam=true, irq_period=None, trace=None, max_steps=None, stop_on_idle=false, stop_on_irq=false, remap=None, machine=None))]
     #[allow(clippy::too_many_arguments)]
     fn run_until<'py>(
         &self,
         py: Python<'py>,
         max_cycles: Option<u64>,
-        stop_pcs: Option<&Bound<'_, PyAny>>,
+        breaks: Option<&Bound<'py, PyBreaks>>,
         sp_above: Option<i32>,
         stop_on_jam: bool,
         irq_period: Option<u64>,
         trace: Option<bool>,
-        stop_ranges: Option<Vec<(u32, u32)>>,
+        max_steps: Option<u64>,
         stop_on_idle: bool,
         stop_on_irq: bool,
         remap: Option<&Bound<'py, PyRemap>>,
-        machine: Option<&Bound<'py, PyMachine>>,
+        machine: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<(&'static str, Option<Columns<'py>>)> {
         if irq_period == Some(0) {
             return Err(PyValueError::new_err("irq_period must be positive"));
@@ -1162,11 +1358,21 @@ impl Core {
         if machine.is_some() && remap.is_some() {
             return Err(PyValueError::new_err("a machine runs without a remap"));
         }
-        let pcs = pc_set(stop_pcs, stop_ranges)?;
+        let brk = breaks.map(|b| b.get().for_run());
         let due = &self.irq_due;
         let mut tr = trace.map(Trace::new);
         let rm = remap.map(|r| &r.get().0);
-        let mut mach = machine.map(|m| m.get().fresh()).transpose()?;
+        let run = machine.and_then(|m| m.cast::<PyMachineRun>().ok());
+        let devices = match (machine, run) {
+            (_, Some(r)) => Some(r.get().devices().bind(py).clone()),
+            (Some(m), None) => Some(m.cast::<PyMachine>()?.clone()),
+            (None, None) => None,
+        };
+        let mut mach = match (run, &devices) {
+            (Some(r), _) => Some(r.get().take()?),
+            (None, Some(d)) => Some((d.get().fresh()?, false)),
+            (None, None) => None,
+        };
         let r = self.drive(py, true, |cpu, bus, stop| {
             let irq = irq_period.map(|period| Periodic {
                 period,
@@ -1178,35 +1384,55 @@ impl Core {
             let mut until = Until {
                 sp_above,
                 max_cycles,
-                stop_pcs: pcs.as_ref(),
+                breaks: brk.as_ref(),
+                max_steps,
                 stop_on_jam,
                 stop_on_idle,
                 stop_on_irq,
                 irq,
                 trace: tr.as_mut(),
             };
+            let watch = brk.as_ref().filter(|b| b.has_watches());
             let stopped = || stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed);
             let r = match mach.as_mut() {
-                Some(m) => {
+                Some((m, entered)) => {
                     let mut ram = RamBus::of(bus.inner.mem)?;
                     let mut dev = DevBus::new(&mut ram, m);
-                    dev.entry(cpu.cycles);
-                    Some(run_until(cpu, &mut dev, &mut until, stopped))
+                    if !*entered {
+                        dev.entry(cpu.cycles);
+                        *entered = true;
+                    }
+                    Some(watched!(&mut dev, watch, |b| run_until(
+                        cpu, b, &mut until, stopped
+                    )))
                 }
-                None => Some(remapped!(bus, rm, |b| run_until(
+                None => Some(remapped!(bus, rm, |rb| watched!(rb, watch, |b| run_until(
                     cpu, b, &mut until, stopped
-                ))),
+                )))),
             };
             if let Some(p) = until.irq {
                 due.store(p.due, Ordering::Relaxed);
             }
-            r.map(reason)
-        })?;
-        if let Some(m) = machine {
-            m.get().failed()?;
+            r.map(|s| last(s, cpu, brk.as_ref()))
+        });
+        if let (Some(run), Some((m, entered))) = (run, mach) {
+            run.get().put(m, entered);
+        }
+        let r = r?;
+        if let Some(d) = devices {
+            d.get().failed()?;
         }
         let r = r.ok_or_else(plain)?;
-        Ok((r, tr.map(|t| columns(py, t))))
+        self.finish(r, breaks, brk.as_ref());
+        Ok((r.0, tr.map(|t| columns(py, t))))
+    }
+
+    /// Why the last ``run_until`` or ``run_to_rts_until`` stopped: ``(reason, pc, addr, value,
+    /// cycle)``; ``addr`` and ``value`` those of a breakpoint's hit, else None. None before
+    /// the first.
+    #[getter]
+    fn last_stop(&self) -> Option<Last> {
+        *self.last.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// `vagrant_moses.cpu.run_to_rts`: call `pc` with `A = acc` until its RTS or the cap,
@@ -1336,32 +1562,46 @@ impl Core {
         ))
     }
 
-    /// `pysidtracker.emu.run_to_rts_until`: as `run_to_rts`, True on entering `pcs`.
-    #[pyo3(signature = (pc, acc, pcs, max_cycles, remap=None))]
+    /// `pysidtracker.emu.run_to_rts_until`: as `run_to_rts`, stopping at `breaks`; True on
+    /// one of them.
+    #[pyo3(signature = (pc, acc, breaks, max_cycles, remap=None))]
     fn run_to_rts_until<'py>(
         &self,
         py: Python<'py>,
         pc: u16,
         acc: i64,
-        pcs: &Bound<'_, PyAny>,
+        breaks: &Bound<'py, PyBreaks>,
         max_cycles: u64,
         remap: Option<&Bound<'py, PyRemap>>,
     ) -> PyResult<bool> {
-        let set = pc_set(Some(pcs), None)?;
+        let brk = breaks.get().for_run();
         let rm = remap.map(|r| &r.get().0);
-        self.drive(py, true, move |cpu, bus, stop| {
-            let r = remapped!(bus, rm, |b| run_to_rts(
+        let r = self.drive(py, true, |cpu, bus, stop| {
+            let watch = Some(&brk).filter(|b| b.has_watches());
+            let s = remapped!(bus, rm, |rb| watched!(rb, watch, |b| run_to_rts(
                 cpu,
                 b,
                 pc,
                 acc as u8,
-                set.as_ref(),
+                Some(&brk),
                 max_cycles,
                 None,
                 || stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed)
-            ));
-            r == Stop::Pc
-        })
+            )));
+            last(s, cpu, Some(&brk))
+        })?;
+        self.finish(r, Some(breaks), Some(&brk));
+        Ok(matches!(r.0, "pc" | "read" | "write"))
+    }
+}
+
+impl Core {
+    /// Keep `r` as the last stop and `run`'s hit in `breaks`.
+    fn finish(&self, r: Last, breaks: Option<&Bound<'_, PyBreaks>>, run: Option<&Breaks>) {
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+        if let (Some(b), Some(run)) = (breaks, run) {
+            b.get().after(run);
+        }
     }
 }
 
@@ -1444,8 +1684,10 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Memory>()?;
     m.add_class::<Core>()?;
     m.add_class::<PyRemap>()?;
+    m.add_class::<PyBreaks>()?;
     m.add_class::<PyCancel>()?;
     m.add_class::<PyMachine>()?;
+    m.add_class::<PyMachineRun>()?;
     m.add_class::<machine::PyMem>()?;
     Ok(())
 }

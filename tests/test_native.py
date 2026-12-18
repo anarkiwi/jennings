@@ -11,7 +11,7 @@ import pytest
 
 from cloudchaymber.isa import pointer_bytes
 from cloudchaymber.vm import PcodeVM
-from jennings.devices.mpu6502 import MPU, NativeMPU, Remap
+from jennings.devices.mpu6502 import MPU, Breakpoints, NativeMPU, Remap
 from jennings.memory import NativeMemory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
@@ -65,7 +65,7 @@ def test_run_to_rts_matches_reference(seed):
         if seed % 2:
             pcs = {rng.randrange(0x200, 0xF000) for _ in range(200)} | {pc + 3}
             assert _ref_run_to_rts(ref, rmem, pc, sp, cap, pcs) == nat.run_to_rts_until(
-                pc, sp, pcs, cap
+                pc, sp, Breakpoints(pcs), cap
             )
         else:
             _ref_run_to_rts(ref, rmem, pc, sp, cap)
@@ -81,7 +81,7 @@ def test_run_to_rts_returns_on_balancing_rts():
     mpu = MPU(memory=mem)
     mpu.run_to_rts(0x1000, 0x42, 1000)
     assert (mpu.pc, mpu.a, mpu.x, mpu.sp) == (0x0002, 0x42, 2, 0xFF)
-    assert mpu.run_to_rts_until(0x1000, 0, {0x2000}, 1000) and mpu.pc == 0x2000
+    assert mpu.run_to_rts_until(0x1000, 0, Breakpoints({0x2000}), 1000) and mpu.pc == 0x2000
 
 
 def test_run_until_reasons():
@@ -89,11 +89,11 @@ def test_run_until_reasons():
     mem[0x1000:0x1003] = [0x4C, 0x00, 0x10]  # JMP $1000
     mpu = MPU(memory=mem, pc=0x1000)
     assert mpu.run_until(max_cycles=300) == "cycles" and mpu.processorCycles == 303
-    assert mpu.run_until(stop_pcs=[0x1000]) == "pc"
-    assert mpu.run_until(stop_ranges=[(0x0FF0, 0x1001)]) == "pc"
-    assert mpu.run_until(stop_ranges=[(0x1001, 0x2000)], max_cycles=9) == "cycles"
+    assert mpu.run_until(breaks=Breakpoints([0x1000])) == "pc"
+    assert mpu.run_until(breaks=Breakpoints(ranges=[(0x0FF0, 0x1001)])) == "pc"
+    assert mpu.run_until(breaks=Breakpoints(ranges=[(0x1001, 0x2000)]), max_cycles=9) == "cycles"
     with pytest.raises(ValueError):
-        mpu.run_until(stop_ranges=[(0, 0x10001)])
+        Breakpoints(ranges=[(0, 0x10001)])
     mem[0x1000:0x1004] = [0xEA, 0x4C, 0x01, 0x10]  # NOP; JMP $1001
     mpu.pc = 0x1000
     assert mpu.run_until(stop_on_idle=True) == "idle" and mpu.pc == 0x1001
@@ -389,7 +389,7 @@ def test_raster_wait_loop_exits_natively():
     mem.raster_model(0xB012, 0xB011, 7, 63, 312)
     mem[0x1000:0x1005] = [0xAD, 0x12, 0xB0, 0xD0, 0xFB]  # LDA $B012; BNE *-3
     mpu = MPU(memory=mem, pc=0x1000)
-    assert mpu.run_until(stop_pcs=[0x1005], max_cycles=10**6) == "pc"
+    assert mpu.run_until(breaks=Breakpoints([0x1005]), max_cycles=10**6) == "pc"
     assert mpu.processorCycles // 63 % 312 == 0 and mpu.processorCycles > 0
 
 
@@ -489,7 +489,7 @@ def test_run_to_rts_traced_matches_step_loop():
 def test_run_until_trace():
     mpu = _trace_program()
     mpu.pc = 0x1000
-    reason, tr = mpu.run_until(stop_pcs=[0x2000], trace=True)
+    reason, tr = mpu.run_until(breaks=Breakpoints([0x2000]), trace=True)
     assert reason == "pc" and tr.pc[0] == 0x1000 and tr.pc[-1] == 0x1005
     assert tr.cycles[0] == 0 and tr.x is None
     assert mpu.run_until(max_cycles=5) in ("cycles", "pc", "jam", "sp")
@@ -822,7 +822,9 @@ def _remap_state(mpu):
     "driver",
     [
         lambda mpu, remap: mpu.run_to_rts(0x1000, 0, 100_000, remap=remap),
-        lambda mpu, remap: mpu.run_to_rts_until(0x1000, 0, [0x1016], 100_000, remap=remap),
+        lambda mpu, remap: mpu.run_to_rts_until(
+            0x1000, 0, Breakpoints([0x1016]), 100_000, remap=remap
+        ),
         lambda mpu, remap: mpu.run_to_rts_accesses(0x1000, 0, 100_000, remap),
         lambda mpu, remap: mpu.run_until(sp_above=0xFE, max_cycles=100_000, remap=remap),
     ],

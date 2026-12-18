@@ -1324,6 +1324,10 @@ impl<B: Bus> Bus for DevBus<'_, B> {
     }
 
     #[inline(always)]
+    fn fetched(&mut self, addr: u16) -> u8 {
+        self.inner.fetched(addr)
+    }
+    #[inline(always)]
     fn peek(&mut self, addr: u16) -> u8 {
         self.inner.peek(addr)
     }

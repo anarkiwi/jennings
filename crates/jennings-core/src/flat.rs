@@ -899,6 +899,11 @@ impl<H: Hooks> Bus for FlatBus<'_, H> {
     }
 
     #[inline(always)]
+    fn fetched(&mut self, addr: u16) -> u8 {
+        self.mem.fetch(addr)
+    }
+
+    #[inline(always)]
     fn poke(&mut self, addr: u16, v: u8) {
         self.mem.set_ram(addr, v)
     }
