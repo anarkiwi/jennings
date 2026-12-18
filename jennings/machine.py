@@ -416,16 +416,36 @@ class ByteReady(_Device):
         return ByteReady(self.addr, self.period, self.origin, self.told)
 
 
-class Port(_Device):
+class Port(_Device):  # pylint: disable=too-many-instance-attributes
     """A test device: an 8-line port on wires ``first..first + 8`` at ``addr``; a read gives
     each line's level as a bit, a write pulls low the lines of its set bits and releases the
     rest. With ``irq_line``, it holds IRQ low while that wire is low. With ``clocks``, a write
-    to ``addr + 1`` runs its core at ``clocks[v % len(clocks)]`` from the next cycle on."""
+    to ``addr + 1`` runs its core at ``clocks[v % len(clocks)]`` from the next cycle on. With
+    ``jitter``, its reads take the core's read jitter. With ``extras``:
 
-    def __init__(self, addr, first=0, irq_line=None, out=0, clocks=None):
+    - a write to ``addr + 2`` gates line ``v & 7`` on line ``v >> 3 & 7``, armed by bit 6;
+    - a write to ``addr + 3`` schedules a pulse on line ``v & 7``, from two cycles on for
+      ``(v >> 3 & 7) + 1`` cycles, and makes that line the one ``addr + 2`` reads;
+    - a read of ``addr + 2`` gives the cycles to that line's next sampled change (at most
+      127, 0 for none known) with bit 7 set when it is then high."""
+
+    # pylint: disable-next=too-many-arguments
+    def __init__(
+        self,
+        addr,
+        first=0,
+        irq_line=None,
+        out=0,
+        clocks=None,
+        *,
+        jitter=False,
+        extras=False,
+        sel=0,
+    ):
         self.addr, self.first, self.irq_line, self.out = addr, first, irq_line, out
-        self.clocks = clocks
-        self.parts = [Part([(addr, addr + (2 if clocks else 1))], 1)]
+        self.clocks, self.jitter, self.extras, self.sel = clocks, jitter, extras, sel
+        span = 4 if extras else (2 if clocks else 1)
+        self.parts = [Part([(addr, addr + span)], 2 if extras else 1)]
         self.wires = None
         if irq_line is not None:
             self.drives = LINE_IRQ
@@ -437,30 +457,58 @@ class Port(_Device):
     def read(self, addr, t, flags):
         if self.wires is None:
             return 0xFF
-        return sum(self.wires.level(self.first + i, t) << i for i in range(8))
+        if addr == self.addr + 2:
+            edge = self.wires.edge(self.first + self.sel, t)
+            if edge is None:
+                return 0
+            return min(127, edge[0] - t) | (0x80 if edge[1] else 0)
+        w = self.wires
+        return sum(w.level(self.first + i, t, self.jitter) << i for i in range(8))
 
     def write(self, addr, v, t, flags):
-        if addr != self.addr:
-            if self.wires is not None:
-                self.wires.clock(self.clocks[v % len(self.clocks)], t + 1)
+        reg = addr - self.addr
+        if reg and self.wires is None:
             return
-        self.out = v
-        if self.wires is not None:
-            for i in range(8):
-                self.wires.drive(self.first + i, bool(v >> i & 1), t)
+        if reg == 1 and self.clocks:
+            self.wires.clock(self.clocks[v % len(self.clocks)], t + 1)
+        elif reg == 2:
+            out, inp = self.first + (v & 7), self.first + (v >> 3 & 7)
+            if out != inp:
+                self.wires.gate(out, inp, bool(v & 0x40), t)
+        elif reg == 3:
+            self.sel = v & 7
+            bit = 1 << self.first + self.sel
+            start = t + 2
+            self.wires.schedule(t, [(start, bit), (start + (v >> 3 & 7) + 1, 0)], bit)
+        elif reg == 0:
+            self.out = v
+            if self.wires is not None:
+                for i in range(8):
+                    self.wires.drive(self.first + i, bool(v >> i & 1), t)
 
     def lines(self, t):
         low = self.wires is not None and not self.wires.level(self.irq_line, t)
         return LINE_IRQ if low else 0
 
     def canon(self, part, t):
-        return bytes([self.out])
+        return self.save()
 
     def save(self):
-        return bytes([self.out])
+        return bytes([self.out, self.sel] if self.extras else [self.out])
 
     def load(self, state):
         self.out = state[0]
+        if self.extras:
+            self.sel = state[1]
 
     def clone(self):
-        return Port(self.addr, self.first, self.irq_line, self.out, self.clocks)
+        return Port(
+            self.addr,
+            self.first,
+            self.irq_line,
+            self.out,
+            self.clocks,
+            jitter=self.jitter,
+            extras=self.extras,
+            sel=self.sel,
+        )

@@ -55,11 +55,28 @@ typedef struct jn_wires {
                      uint8_t out, uint8_t ddr, uint64_t t);
   uint8_t (*port)(const struct jn_wires *w, uint32_t core, uint32_t port,
                   uint64_t t);
+  /* this and the fields after it are present when size covers them */
   /* run the core at hz from machine cycle t on: 1, or 0 when hz is not one of
-   * its clocks or t is past; present when size covers it */
+   * its clocks or t is past */
   uint32_t (*clock)(const struct jn_wires *w, uint32_t core, uint64_t hz,
                     uint64_t t);
+  /* replace the core's changes of the lines in mask after cycle from with n
+   * changes, low[i] held low from cycle t[i]: 1, or 0 when refused */
+  uint32_t (*schedule)(const struct jn_wires *w, uint32_t core, uint64_t from,
+                       uint32_t n, const uint64_t *t, const uint32_t *low,
+                       uint32_t mask);
+  /* the first cycle after after whose access samples line at another level:
+   * 1 with *t and *high set, or 0 when none is known yet */
+  uint32_t (*edge)(const struct jn_wires *w, uint32_t core, uint32_t line,
+                   uint64_t after, uint64_t *t, uint32_t *high);
+  /* hold out low while input is low and armed is 0, or high and armed is 1,
+   * from cycle t on: 1, or 0 when refused */
+  uint32_t (*gate)(const struct jn_wires *w, uint32_t core, uint32_t out,
+                   uint32_t input, uint32_t armed, uint64_t t);
 } jn_wires;
+
+/* or'd into level's line: sample with the core's read jitter */
+#define JN_LEVEL_JITTER 0x80000000u
 
 typedef struct jn_device_ops {
   void *(*clone)(const void *ctx);

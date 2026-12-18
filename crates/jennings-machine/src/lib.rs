@@ -147,7 +147,8 @@ impl PyMem {
 }
 
 /// A Python device's view of the wires of the system it runs in (``attach``):
-/// ``drive(line, low, t)``, ``level(line, t)`` and ``clock(hz, t)`` on its machine cycle ``t``.
+/// ``drive(line, low, t)``, ``level(line, t)``, ``clock(hz, t)``, ``schedule``, ``edge`` and
+/// ``gate`` on its machine cycles.
 #[pyclass(module = "jennings._core", name = "Wires", frozen)]
 pub struct PyWires {
     w: usize,
@@ -173,9 +174,35 @@ impl PyWires {
         Ok(())
     }
 
-    /// Whether ``line`` is high on machine cycle ``t``.
-    fn level(&self, line: u32, t: u64) -> PyResult<bool> {
-        Ok(self.wire()?.level(line, t))
+    /// Whether ``line`` is high on machine cycle ``t``; with ``jitter``, sampled with the
+    /// core's read jitter.
+    #[pyo3(signature = (line, t, jitter=false))]
+    fn level(&self, line: u32, t: u64, jitter: bool) -> PyResult<bool> {
+        let w = self.wire()?;
+        Ok(if jitter {
+            w.level_jittered(line, t)
+        } else {
+            w.level(line, t)
+        })
+    }
+
+    /// Replace the core's changes of the lines in ``mask`` after cycle ``after`` with
+    /// ``changes``, ``(cycle, lines held low)``.
+    #[pyo3(signature = (after, changes, mask=u32::MAX))]
+    fn schedule(&self, after: u64, changes: Vec<(u64, u32)>, mask: u32) -> PyResult<bool> {
+        Ok(self.wire()?.schedule(after, &changes, mask))
+    }
+
+    /// The first cycle after ``after`` on which the core samples ``line`` at another level,
+    /// and whether it is high then; None when none is known yet.
+    fn edge(&self, line: u32, after: u64) -> PyResult<Option<(u64, bool)>> {
+        Ok(self.wire()?.edge(line, after))
+    }
+
+    /// Hold ``out`` low while ``input`` is low and not ``armed``, or high and ``armed``,
+    /// from cycle ``t`` on.
+    fn gate(&self, out: u32, input: u32, armed: bool, t: u64) -> PyResult<bool> {
+        Ok(self.wire()?.gate(out, input, armed, t))
     }
 
     /// Run the core at ``hz`` from machine cycle ``t`` on; False when ``hz`` is not one of

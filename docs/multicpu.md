@@ -42,6 +42,57 @@ through them, so ticks stay continuous across a change.
 - `System::save` keeps each core's clock runs (state version 2), so a load resumes at the
   clock the core was at, with any change still planned.
 
+## Timed lines
+
+A line read at an access sees more than which cores hold it: a released line takes time to
+rise, a port samples partway through its cycle, and a host that is not a CPU (a USB adapter's
+microcontroller) changes lines on its own schedule. `Wires` models all of it in ticks, exactly
+and deterministically under catch-up. Every default is off, so a system that sets none of it
+runs as before. nybulah's timed drive simulations sit on it.
+
+- **Sources.** Each core is a source of drives, and `Wires::add_source()` adds one that is not
+  a core: the embedder drives it between runs (`drive_source(source, line, low, tick)`),
+  without catch-up. A source's changes of a line never go back in time: one before its last
+  change of that line lands on it.
+- **Schedules.** `schedule(source, after, changes, mask)` replaces the source's changes of the
+  lines in `mask` after tick `after` (all of them when `after` is None) with `changes`,
+  `(tick, lines held low)`. A device schedules its own core's changes, in its cycles, with
+  ABI `schedule`.
+- **Rise time.** `set_rise(line, ticks)` makes a released line read low for `ticks` more: a
+  source holds a line at tick `τ` if its last change at or before `τ` asserted it, or released
+  it at `r` with `τ < r + rise`. `set_rise_for(source, line, ticks)` gives one source its own.
+  A release and an assertion on the same tick still hold the line for the rise time.
+- **Access point.** `set_access(core, num, den)` makes the core's devices drive and read
+  `num / den` of the way through each cycle, at every clock the core may run at (refused when
+  that falls between ticks). Devices still pass their machine cycle.
+- **Read jitter.** `set_jitter(core, ticks, seed)` offsets each jittered read (ABI
+  `JN_LEVEL_JITTER`) by a uniform whole number of ticks in `-ticks..=ticks`, from a seeded
+  generator whose state is part of the system's.
+- **Gates.** ABI `gate(w, core, out, input, armed, t)` holds `out` low for the core while
+  `input` is low and the gate is not armed, or high and it is, from cycle `t` on. The gate is
+  a source of its own whose output changes at the input's own changes, rise included, and its
+  releases rise like any other. The drive's ATN acknowledge is one: DATA follows the host's ATN
+  at the host's edge, not at the drive's next access.
+- **History.** Drives are kept back to the slowest core, less the largest rise and jitter, or
+  `set_history(ticks)` if longer. `edges(source, line, since)` gives a source's changes,
+  `(tick, low)`. ABI `edge` gives a device the first cycle on which its samples of a line
+  change.
+- **Events.** `next_event(after)` is the first tick after `after` on which any source asserts
+  a line or a release's rise ends, whether or not the wired level changes. `version()` counts
+  the changes to the drives.
+- **Run until a change.** `System::run_until(mask, limit)` runs until the level of a line in
+  `mask` differs from its level at the call, or to tick `limit`. It returns the tick of the
+  change, or None at the limit. The leader stops at its first instruction boundary at or
+  after the change, and the laggers run only the instructions starting before it. While it
+  runs, the laggers catch up before each leader instruction. Changes already scheduled and
+  rise ends count, and a later drive that cancels a change before it happens moves it on. The
+  leader must call `Wires::started` before each instruction.
+
+The tests hold all of it to quantum-1 lockstep, with random programs gating, scheduling and
+reading edges through `jennings.machine.Port` under random rise, access points and jitter,
+and they hold `run_until` to single steps. `tests/test_timedbus_oracle.py` replays traces of
+nybulah's `TimedBus` (x, burst x, SRQ, streaming) against `Wires` bit for bit.
+
 ## Cores
 
 ```rust
@@ -113,10 +164,12 @@ replay from a saved state reaches the same states at the same ticks.
 
 ## Save and load
 
-`System::save` writes a format version, the number of cores, each core's clock and
+`System::save` writes a format version (3), the number of cores, each core's clock and
 `Core::save` (`CpuCore`: `Cpu::save_state`, `Cpu::save_lines`, `FlatMemory::save_state`,
-`Machine::save`), then each core's machine-cycle offset and drive log. `load` checks the
-cores, clocks and layouts and restores exactly that.
+`Machine::save`), then each core's clock runs, machine-cycle offset, access point and jitter
+generator, each line's rise time, the history kept, and every source with its kind, gate state,
+own rise times and drive log. `load` checks the cores, clocks and layouts and restores exactly
+that.
 
 ## Python
 
@@ -129,6 +182,14 @@ system.run(985_248)        # one second of the leader, the drive to the same tic
 state = system.save()
 system.load(state)
 system.low                 # the wires held low now, one bit each
+
+host = system.add_source()                 # an adapter that is not a CPU
+system.set_rise(1, 16)                     # ticks a released line 1 still reads low
+system.set_access(1, 1, 2)                 # core 1 reaches the wires mid-cycle
+system.set_jitter(1, 8, seed=3)            # its jittered reads, +-8 ticks
+system.schedule(host, [(t, 0x02), (t + 80, 0)], after=t, mask=0x02)
+tick = system.run_until(0x01, system.now + 10_000)   # the tick line 0 changed, or None
+system.edges(host, 1), system.next_event(tick), system.low_at(tick)
 ```
 
 Each entry is `(mpu, hz)` or `(mpu, hz, machine)`, `hz` a clock or a list of the clocks
@@ -136,7 +197,8 @@ the core may run at (`System.clocks` gives each core's current one), `machine` a
 system) or a `MachineRun`, whose instances then keep their state with the system's. A core's
 memory has nothing watched or observed. `jennings.machine.Port` is a test device: an 8-line
 port on the wires, optionally holding IRQ while a wire is low, and with `clocks` switching
-its core's clock on writes to its second register.
+its core's clock on writes to its second register; with `extras` it gates, schedules pulses
+and reads edges through its third and fourth, and with `jitter` its reads are jittered.
 
 ## Performance
 
