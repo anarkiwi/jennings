@@ -192,6 +192,10 @@ class MPUMachine:
         return self.cycle
 
 
+def _run_to(machine, limit):
+    return machine.run(limit)
+
+
 class Checkpoints:
     """A ring of checkpoints of ``machine`` taken every ``every`` cycles as it runs, and
     replays from them, over the snapshot protocol: ``clone()`` an independent copy,
@@ -200,14 +204,18 @@ class Checkpoints:
 
     ``keep`` bounds the checkpoints, dropping the oldest. A replay reaching a checkpoint's
     cycle checks its digest and raises :class:`Nondeterministic` on a difference.
-    ``progress`` shows replays that scan back across checkpoints.
+    ``progress`` shows replays that scan back across checkpoints. ``run(machine, limit)``
+    replaces ``machine.run(limit)`` for the machine and every clone, for a machine whose
+    ``run`` needs an argument to stop at an instruction boundary.
     """
 
-    def __init__(self, machine, every=100_000, keep=None, progress=None):
+    # pylint: disable-next=too-many-arguments
+    def __init__(self, machine, every=100_000, keep=None, progress=None, *, run=None):
         if every <= 0 or (keep is not None and keep < 1):
             raise ValueError("every and keep must be positive")
         self.machine = machine
         self.every, self.keep, self.progress = every, keep, progress
+        self.go = run if run is not None else _run_to
         self.saved = []
         self.checkpoint()
 
@@ -233,7 +241,7 @@ class Checkpoints:
         while self.cycle < limit:
             due = self.saved[-1].cycle + self.every
             before = self.cycle
-            self.machine.run(min(due, limit))
+            self.go(self.machine, min(due, limit))
             if self.cycle >= due:
                 self.checkpoint()
             if self.cycle == before:
@@ -247,7 +255,7 @@ class Checkpoints:
         """Replay from the latest checkpoint at or before ``cycle`` to the first instruction
         boundary at or after it, dropping the checkpoints past it; the cycle reached."""
         m = self._base(cycle).state.clone()
-        m.run(cycle)
+        self.go(m, cycle)
         self.machine = m
         self.saved = [c for c in self.saved if c.cycle <= m.cycle]
         return m.cycle
@@ -258,7 +266,7 @@ class Checkpoints:
         digests = {c.cycle: c.digest for c in self.saved}
         while m.cycle < until:
             before = m.cycle
-            m.run(before + 1)
+            self.go(m, before + 1)
             if m.cycle == before:
                 return
             want = digests.get(m.cycle)

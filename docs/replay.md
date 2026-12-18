@@ -51,9 +51,12 @@ and replays from them by cycle:
 | `cycle` | the cycle count, where the next instruction starts |
 | `run(limit)` | run to the first instruction boundary at or after cycle `limit` |
 
-vagrant-moses' `Machine` offers it, and `MPUMachine(mpu, machine=None, *, irq_period=None)`
-gives it to a jennings MPU with a `Machine`'s devices (a clone's memory has no watches,
-observers or callbacks).
+`MPUMachine(mpu, machine=None, *, irq_period=None)` gives it to a jennings MPU with a
+`Machine`'s devices (a clone's memory has no watches, observers or callbacks). A machine
+whose `run` needs an argument to stop at a boundary gets it through `run=`, which
+`Checkpoints` calls for the machine and every clone: vagrant-moses' `Machine` (0.37.0 on,
+with no drives attached, since it refuses `clone()` with them) is
+`Checkpoints(m, run=lambda m, limit: m.run(limit, boundary=True))`.
 
 ```python
 from jennings.replay import Checkpoints, MPUMachine
@@ -67,7 +70,7 @@ at = cps.last_change(lambda m: m.mpu.memory[0xD418])   # just after the last cha
 
 | | |
 |---|---|
-| `Checkpoints(machine, every=100_000, keep=None, progress=None)` | checkpoint `machine` now and every `every` cycles of its runs; `keep` bounds them, dropping the oldest; `progress` shows `last_change`'s replays |
+| `Checkpoints(machine, every=100_000, keep=None, progress=None, *, run=None)` | checkpoint `machine` now and every `every` cycles of its runs; `keep` bounds them, dropping the oldest; `progress` shows `last_change`'s replays; `run(machine, limit)` runs a machine in place of `machine.run(limit)` |
 | `run(limit)` | run to the first boundary at or after cycle `limit`; the cycle reached |
 | `seek(cycle)` | replay from the latest checkpoint at or before `cycle` to the first boundary at or after it; later checkpoints are dropped |
 | `step_back(n=1)` | undo the last `n` instructions |

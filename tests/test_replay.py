@@ -274,3 +274,27 @@ def test_an_mpu_machine_clones_independently_and_runs_to_a_boundary():
     assert machine_state(copy.mpu) == machine_state(mpu)
     plain = MPUMachine(cpu())
     assert plain.clone().digest() == plain.digest()
+
+
+class Parked(Counter):
+    """A machine whose plain ``run`` stops mid-instruction, at ``limit`` itself, and whose
+    ``run(limit, boundary=True)`` parks at the first boundary at or after it."""
+
+    def clone(self):
+        return Parked(self.i, self._cycle, self.total)
+
+    def run(self, limit, boundary=False):  # pylint: disable=arguments-differ
+        if boundary:
+            return super().run(limit)
+        self._cycle = max(self._cycle, limit)
+        return self._cycle
+
+
+def test_a_run_callable_is_used_for_the_machine_and_every_clone():
+    straight = boundaries(Counter(), 300)
+    cps = Checkpoints(Parked(), every=20, run=lambda m, limit: m.run(limit, boundary=True))
+    end = cps.run(300)
+    i = [b[0] for b in straight].index(end)
+    assert cps.step_back(3) == straight[i - 3][0]
+    assert cps.machine.digest() == straight[i - 3][1]
+    assert cps.seek(100) == next(b[0] for b in straight if b[0] >= 100)
