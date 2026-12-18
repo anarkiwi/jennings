@@ -226,6 +226,8 @@ pub struct Wires {
     gate_inputs: Cell<u32>,
     /// Changes to the drives so far.
     version: Cell<u64>,
+    /// Changes to each line's drives and rise times so far.
+    line_version: [Cell<u64>; LINES as usize],
     watch: Cell<Option<Watch>>,
     watching: Cell<bool>,
     /// The lines low from one tick up to the next event: `(lo, hi, low)`, until a drive or
@@ -390,6 +392,7 @@ impl Wires {
             history: Cell::new(0),
             gate_inputs: Cell::new(0),
             version: Cell::new(0),
+            line_version: std::array::from_fn(|_| Cell::new(0)),
             watch: Cell::new(None),
             watching: Cell::new(false),
             low_cache: Cell::new(NO_LOW),
@@ -440,6 +443,18 @@ impl Wires {
     /// schedule.
     pub fn version(&self) -> u64 {
         self.version.get()
+    }
+
+    /// Changes so far to the drives and rise times of the lines in `mask`, together: it
+    /// moves on whenever any of them changes, and only then.
+    pub fn version_of(&self, mask: u32) -> u64 {
+        let mut m = mask;
+        let mut v = 0u64;
+        while m != 0 {
+            v = v.wrapping_add(self.line_version[m.trailing_zeros() as usize].get());
+            m &= m - 1;
+        }
+        v
     }
 
     fn seg(&self, core: usize, cycles: u64) -> Seg {
@@ -576,6 +591,7 @@ impl Wires {
             s.refresh(&lr);
         }
         self.low_cache.set(NO_LOW);
+        self.bump_lines(1 << line);
         Ok(())
     }
 
@@ -595,6 +611,7 @@ impl Wires {
         s.own[line as usize] = ticks;
         s.refresh(&lr);
         self.low_cache.set(NO_LOW);
+        self.bump_lines(1 << line);
         Ok(())
     }
 
@@ -648,11 +665,22 @@ impl Wires {
         self.access_tick(c, t.wrapping_sub(self.offset[c].get()))
     }
 
-    /// A change to the drives.
+    /// A change to the drives of the lines in `bits`.
     #[inline(always)]
-    fn bump(&self) {
+    fn bump(&self, bits: u32) {
         self.version.set(self.version.get() + 1);
         self.low_cache.set(NO_LOW);
+        self.bump_lines(bits);
+    }
+
+    #[inline(always)]
+    fn bump_lines(&self, bits: u32) {
+        let mut m = bits;
+        while m != 0 {
+            let v = &self.line_version[m.trailing_zeros() as usize];
+            v.set(v.get() + 1);
+            m &= m - 1;
+        }
     }
 
     /// The lines low as of tick `at`.
@@ -899,7 +927,7 @@ impl Wires {
             }
             if src[g].log != log {
                 src[g].log = log;
-                self.bump();
+                self.bump(out);
                 outs |= out;
             }
         }
@@ -922,7 +950,7 @@ impl Wires {
     fn put(&self, s: usize, line: u32, low: bool, at: u64) {
         let bit = 1u32 << line;
         if self.src.borrow_mut()[s].put(bit, low, at) {
-            self.bump();
+            self.bump(bit);
             if self.watching.get() || self.gate_inputs.get() & bit != 0 {
                 self.changed(bit, Some(at));
             }
@@ -980,14 +1008,14 @@ impl Wires {
                     let l = m.trailing_zeros();
                     let bit = 1 << l;
                     if src[s].put(bit, low & bit != 0, at) {
-                        self.bump();
+                        self.bump(bit);
                         bits |= bit;
                     }
                     m &= m - 1;
                 }
             }
         }
-        self.bump();
+        self.bump(bits);
         if bits != 0 {
             self.changed(bits, None);
         }
@@ -1249,7 +1277,7 @@ impl Wires {
         self.history.set(history);
         self.gate_inputs.set(inputs);
         *self.src.borrow_mut() = src;
-        self.bump();
+        self.bump(u32::MAX);
         Ok(())
     }
 }
