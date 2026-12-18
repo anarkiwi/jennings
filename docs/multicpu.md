@@ -1,168 +1,131 @@
-# Several CPUs on one timeline (design)
-
-Status: approved design; the decisions are [at the end](#decisions).
+# Several CPUs on one timeline
 
 A C64 with a 1541 or 1571 drive is two 6502-family CPUs, each with its own bus and devices,
-clocked differently, and coupled by the IEC lines. The C64 sees the IEC lines through CIA2
-port A and the drive through VIA1 port B. This document says what jennings adds so that
-such a system runs exactly, deterministically and faster than real time, and what
-vagrant-moses then adds. jennings stays machine-agnostic (deity-informant `docs/stack.md`):
-it knows CPUs, clocks, buses, devices and shared lines, not the C64, the 1541 or IEC.
+clocked differently, and coupled by the IEC lines; the C64 sees them through CIA2 port A,
+the drive through VIA1 port B. `jennings_core::system` runs such a system exactly,
+deterministically and faster than real time. jennings stays machine-agnostic (deity-informant
+`docs/stack.md`): it knows CPUs, clocks, buses, devices and shared lines, not the C64, the
+1541 or IEC, whose devices are vagrant-moses' ([below](#what-vagrant-moses-adds)).
 
-## What exists
-
-- `Cpu::step` runs one whole instruction on a `Bus`. `DevBus` places each device access on
-  its bus cycle, adds RDY stalls, and since ABI 2 asks devices for IRQ, NMI and SO at the
-  poll point ([lines.md](lines.md)).
-- A `Machine` is the devices of one run, cloned from templates, and `run_until(machine=...)`
-  runs one CPU freely on it.
-- vagrant-moses runs the C64 in its own cycle loop (`moses-core` `Machine::run`), calling
-  `Cpu::step` at each instruction's execute point. VIC-II, the CIAs and the SIDs are its own.
-
-There is no notion of a second CPU, of time shared between buses, or of a device whose state
-both buses see.
-
-## Model
-
-### Clocks and the timeline
+## Clocks and the timeline
 
 Each core has a clock in Hz: C64 PAL 985,248, C64 NTSC 1,022,727, drive 1,000,000 (the 1571
-also runs at 2,000,000). Time is kept exactly, as integers, with no floating point:
+also runs at 2,000,000). Time is exact integers: a tick is `1/L` s, `L` the least common
+multiple of the system's clocks (`Wires::lcm`; PAL and 1 MHz give 30,789,000,000), and cycle
+`c` of a core at `f` Hz is tick `c * L / f` (`Wires::ticks_per_cycle`). `Wires::new` refuses
+clocks whose multiple overflows 64 bits.
 
-- each core counts its own cycles `c` (`Cpu::cycles`);
-- the system time of core cycle `c` at clock `f` is `c * (L / f)` ticks, where `L` is the
-  least common multiple of the system's clocks. A tick is `1/L` s. For PAL and a 1 MHz drive,
-  `L = 30,789,000,000`. u128 arithmetic carries this for any run length a session reaches;
-- `Clock::to(c, other)` converts a cycle count to the other core's last cycle that started at
-  or before it (floor), so conversions are exact and stable both ways.
-
-A system is a set of cores plus shared lines. Each core is a `Cpu` with a bus and its
-devices (a jennings `Machine`), or a core an embedder drives itself, such as vagrant-moses'
-C64 loop, through a trait:
+## Cores
 
 ```rust
 pub trait Core {
-    /// The core's clock in Hz.
     fn hz(&self) -> u64;
-    /// Its cycle count.
+    /// Where the next instruction starts.
     fn cycles(&self) -> u64;
-    /// Run whole instructions while the next one starts before cycle `until`; the cycle
-    /// count reached. Accesses to shared lines go through `wires`.
-    fn run(&mut self, until: u64, wires: &mut Wires) -> u64;
+    /// Run whole instructions while the next starts before cycle `until`, calling
+    /// `wires.started(core, cycles)` before each; the cycle count reached.
+    fn run(&mut self, until: u64, wires: &Wires) -> u64;
     /// The core's whole state: CPU, lines, memory and devices.
-    fn save(&self, out: &mut Vec<u8>);
+    fn save(&mut self, out: &mut Vec<u8>);
     fn load(&mut self, state: &[u8]) -> Result<(), &'static str>;
 }
 ```
 
-`CpuCore<B>` implements it for a jennings `Cpu`, a `FlatMemory` and a `Machine`.
+`CpuCore { cpu, mem, machine, hz, index }` is a jennings `Cpu` on a `FlatMemory` with a
+`Machine`'s devices; an embedder whose CPU loop is its own (vagrant-moses' C64) implements
+`Core` for it.
 
-### Shared lines
+## Wires
 
-`Wires` is a set of up to 32 open-collector lines, each the wired-AND of what every core's
-devices drive onto it (a line is low if anyone pulls it low). A device writes its own drive
-of a line at its access cycle and reads the line's level at its access cycle. Both are
-stamped in system ticks. `Wires` keeps, per line, the changes newer than the slowest core's
-time, so a read at tick `τ` gives the level as of `τ` even when another core has already run
-past `τ`. The log is trimmed as the slowest core advances.
+`Wires` holds up to 32 open-collector lines, each low while any core pulls it low. Each
+core's drives are kept in time order, `(tick, lines held low)`, so a read at tick `τ` gives
+the wired-AND of every core's drive as of `τ`, whichever core has run further. Drives no
+core can read any more are trimmed at each quantum.
 
-Devices reach `Wires` through ABI 3: `attach(ctx, const jn_wires *w, uint32_t core)` at clone
-time, with `w->drive(w, core, line, low, t)` and `w->level(w, line, t)` for lines 0 to 31,
-`t` the device's own
-machine cycle (the system converts it). A device that touches no wires leaves `attach` NULL,
-and ABI 1 and 2 devices keep working unchanged. The lines carry no names in jennings: the
-embedder numbers them (vagrant-moses: ATN, CLK, DATA, SRQ, RESET).
+Devices reach the wires through device ABI 3 ([devices.md](devices.md)):
+`attach(ctx, const jn_wires *w, uint32_t core)` on each instance of a machine connected to
+the system (`Wires::connect`), and `attach(ctx, NULL, core)` as it leaves.
+`w->drive(w, core, line, low, t)` pulls `line` low or releases it and `w->level(w, core,
+line, t)` is 1 while it is high, `t` the device's own machine cycle. Within a core, one
+device drives a given line. The lines carry no names in jennings: the embedder numbers them
+(vagrant-moses: ATN, CLK, DATA, SRQ, RESET). Rust models implement `Model::attach` with
+`WIRES = true` and get a `Wire`; Python devices define `attach(wires)` and get a
+`jennings._core.Wires` with `drive(line, low, t)` and `level(line, t)`, which refuses use
+after its system is gone.
 
-**Parallel cables** (port to port, 8 lines, as a parallel-cable drive speed-up uses) are part
-of the design but implemented later. A port is 8 lines in the same log, numbered from 32: up
-to four ports, lines 32 to 63. Unlike a serial line, a port line is driven by whichever side
-has it as an output, and reads float high where neither does. Each side writes its 8 output
-values and its direction mask at its access cycle (`w->drive_port(w, core, port, out, ddr,
-t)`), and reads the 8 levels as of its access cycle (`w->port(w, port, t)`). A port's handshake
-lines (a strobe into the other side's interrupt input) are ordinary serial lines, waking where
-they raise an interrupt. ABI 3's `jn_wires` carries `drive_port` and `port` from the start,
-NULL until ports are implemented, and a `size` field, so adding them changes no layout.
+**Parallel cables** (port to port, 8 lines) are designed in and implemented later: up to
+four ports on lines 32 to 63 of the same log, each side writing its 8 outputs and direction
+mask (`drive_port(w, core, port, out, ddr, t)`) and reading the levels (`port(w, core, port,
+t)`), a line floating high where neither side drives it. `jn_wires` carries both, NULL until
+then, and a `size`, so adding them changes no layout. A port's handshake lines are serial
+lines.
 
-A line that can raise an interrupt on another core (SRQ into the C64's CIA1 FLAG in 1571
-burst mode, ATN into the drive's VIA1 CA1) is marked `waking` by the device that senses it.
-This is what the sync below needs.
+## Sync
 
-### Sync
+The first core leads; the others lag and run only to catch up with it:
 
-Two strategies were weighed.
+1. Before a leader device reads or drives a wire, in an instruction starting at tick `s`, the
+   laggers run every instruction that starts before `s`, in start order.
+2. At the end of each quantum of leader cycles, and of `System::run`, they run every
+   instruction that starts before the leader's next.
 
-| | Every cycle (lockstep) | Catch-up |
-|---|---|---|
-| How | interleave the cores by system time at each instruction (cycle-level lockstep is not available: cores run whole instructions) | one core leads; another runs only when the leader touches a shared line, or a quantum expires |
-| Exact | yes, with the wire log for accesses inside an instruction | yes, given the wire log and the rules below |
-| Cost | a switch per instruction on each core | a switch per IEC access by the leader; the drive runs in long stretches |
-| Fits vagrant-moses' C64 loop | needs a call out per instruction | needs a call out only from its CIA2 port A and its interrupt sources |
+So every wire read, the leader's or a lagger's, sees the drives of exactly the instructions
+on any core that started before its own, each as of the read's tick: the result of running
+the cores instruction by instruction in start order (the leader first on a tie). A system
+with a quantum of one leader cycle runs that way, and the tests hold catch-up to it over
+random programs. Laggers never run past the leader's time.
 
-The design is **catch-up with a bounded lag**:
+An interrupt one core raises on another through a wire needs no mechanism of its own: the
+device that senses the wire reads it in its `lines` op, at each of its CPU's poll points, and
+on the leader each such read is a catch-up. The system runs in lockstep exactly while such a
+device looks.
 
-1. The core with the most interaction outward leads (the C64). The others lag and are never
-   ahead of it by more than one of their instructions.
-2. Before the leader reads or drives a wire at tick `τ`, every lagging core runs while its
-   next instruction starts before `τ` (`Core::run`). The wire log answers the leader's read
-   as of `τ`; a lagging core's instruction that straddles `τ` sees the leader's drive from
-   `τ` on, and its own earlier accesses read the log as of their own ticks.
-3. A lagging core never runs past the leader's time. When it reads a wire, the leader's
-   drive is the one in force since the leader's last change, which happened at a sync point,
-   so it is final.
-4. A `waking` line that a lagging core drives can interrupt the leader. While a device on
-   the leader has such an interrupt enabled, the system syncs the lagging cores at each of
-   the leader's instruction poll points (lockstep for that stretch: 1571 burst mode). With
-   it disabled, catch-up alone is exact.
-5. A quantum (one video frame, say) bounds the lag, so a core that never touches a wire still
-   advances, and so save points fall on the same ticks in every run.
+Every sync point is a function of the system's state, so a run is deterministic, and a
+replay from a saved state reaches the same states at the same ticks.
 
-Every sync point is a function of the system's state (the leader's accesses, its enabled
-interrupts and the quantum), so a run is deterministic and a replay from a saved state
-reaches the same states at the same ticks.
+## Save and load
 
-### Save and load
+`System::save` writes a format version, the number of cores, each core's clock and
+`Core::save` (`CpuCore`: `Cpu::save_state`, `Cpu::save_lines`, `FlatMemory::save_state`,
+`Machine::save`), then each core's machine-cycle offset and drive log. `load` checks the
+cores, clocks and layouts and restores exactly that.
 
-`System::save` writes, in order: the format version, each core's clock and `Core::save`
-(`Cpu::save_state`, `Cpu::save_lines`, `FlatMemory::save_state`, `Machine::save`), the wire
-levels, each core's drives, the wire log, and the quantum's phase. `load` restores exactly
-that. Two loads of one state run to bit-identical states, and checkpoints and step-back
-replay (one per system, not per core) build on this format.
+## Python
 
-### Performance
+```python
+from jennings.system import System
 
-The target is a C64 and a 1541 together running faster than real time on one core of a CI
-runner: at least 2,000,000 combined cycles per second of wall time, with VIC-II and the
-drive's disk mechanism active, through a KERNAL `LOAD` from a G64. The budget:
+system = System([(c64_mpu, 985_248, c64_machine), (drive_mpu, 1_000_000, drive_machine)],
+                quantum=19_656)
+system.run(985_248)        # one second of the leader, the drive to the same tick
+state = system.save()
+system.load(state)
+system.low                 # the wires held low now, one bit each
+```
 
-- a lagging core costs nothing between sync points other than its own instructions;
-- a sync point costs a call to `Core::run` and a wire log append, with no allocation;
-- the wire log is a fixed ring, trimmed in place;
-- the drive side's cost is its devices, which are vagrant-moses'; the CPU core is not the
-  bound.
+Each entry is `(mpu, hz)` or `(mpu, hz, machine)`, `machine` a `Machine` (started for the
+system) or a `MachineRun`, whose instances then keep their state with the system's. A core's
+memory has nothing watched or observed. `jennings.machine.Port` is a test device: an 8-line
+port on the wires, optionally holding IRQ while a wire is low.
 
-A benchmark under `tools/` measures system cycles per second with a stub drive device, and
-gates a regression in CI the way `tools/bench.py` does for one core.
+## Performance
 
-## What jennings adds
-
-| Piece | Where |
-|---|---|
-| `Clock` (exact cycle conversions), `Wires` (open-collector lines with a time-stamped log), the `Core` trait, `CpuCore`, `System` (catch-up, quantum, waking lines, save and load) | `jennings-core` `system` |
-| ABI 3: `attach` and `jn_wires`, ABI 1 and 2 accepted | `jennings-core` `device`, `include/jennings_device.h` |
-| `jennings._core.System` and `jennings.system.System` (cores, clocks, `run(ticks)`, `save`/`load`) | `jennings-py`, `jennings` |
-| docs: this file becomes the reference; `devices.md` gains ABI 3 | `docs/` |
-| tests: two `CpuCore`s on Python test devices sharing wires, exact against a lockstep reference over random programs; save/load round trips; the benchmark | `tests/`, `tools/` |
-
-None of it names a chip, a machine or a protocol.
+The target is a C64 and a 1541 running together faster than real time on one core of a CI
+runner, at least 2,000,000 combined cycles per second of wall time, with VIC-II and the
+drive's disk mechanism active. jennings' share is the CPUs and the sync:
+`cargo run --release --example bench_system -p jennings-core -- [LEADER_CYCLES] [QUANTUM]`
+runs two cores whose loops poll and toggle a port on the wires, so every leader port access
+is a sync point, and reports combined cycles per second. The drive side's remaining cost is
+its devices.
 
 ## What vagrant-moses adds
 
 | Piece | |
 |---|---|
 | `Drive1541`, `Drive1571` | the drive's memory map and ROMs, VIA1 and VIA2, the disk mechanism (GCR head, stepper, density zones, SYNC, BYTE READY into SO through ABI 2 `lines`, motor), and for the 1571 the WD1770 and CIA, as `jennings.device.v1` devices of a `CpuCore` |
-| an IEC port | the C64's CIA2 port A and the drive's VIA1 port B (with the ATN acknowledge gate) driving and sensing ATN, CLK, DATA and SRQ on `Wires`, ATN marked waking for the drive, SRQ for the C64 |
-| the C64 as a `Core` | its cycle loop implements `Core`, calling the system's sync from its CIA2 port A accesses and from the poll points while a waking interrupt is enabled |
-| `Machine.attach_drive(unit, model, image)` | builds the system, the C64 leading |
+| an IEC port | the C64's CIA2 port A and the drive's VIA1 port B (with the ATN acknowledge gate) driving and sensing ATN, CLK, DATA and SRQ through ABI 3; the drive's VIA1 CA1 reads ATN, and the C64's CIA1 FLAG reads SRQ, in their `lines` ops |
+| the C64 as a `Core` | its cycle loop implements `Core`: `Wires::started` before each instruction, its devices' wire accesses through ABI 3 |
+| `Machine.attach_drive(unit, model, image)` | builds the system, the C64 leading, a frame as the quantum |
 | media | track-level images (G64, NIB, P64) for the mechanism, from the image owner the stack names (nybulah issue 81, step 5) |
 
 nybulah's drive simulator and jennings-handler's `--run` with a mounted disk then sit on
@@ -173,5 +136,9 @@ these (nybulah issue 81, steps 4 and 6).
 - **Leader:** the C64, fixed. Systems with no clear leader (two drives talking to each other)
   are out of scope.
 - **Quantum:** one video frame of the leader, so save points align with frames.
-- **Parallel cables:** designed into `Wires` now (8-line ports on the same log, lines 32 to
-  63, [above](#shared-lines)) and implemented later; ABI 3 reserves `drive_port` and `port`.
+- **Parallel cables:** designed into `Wires` (8-line ports on lines 32 to 63) and
+  implemented later; ABI 3 reserves `drive_port` and `port`.
+- **Exactness:** laggers catch up to the start of the leader's instruction, not to its
+  access, which is what makes every read exact against start-order execution of whole
+  instructions.
+- **Waking lines:** a device reading the wire in its `lines` op, not a flag.

@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use jennings_core::device::{
     Device, Layout, Mem, Ops, Part, ABI, ALL_BANKS, NEVER, SCHEDULES, STEALS, WRITES_MEMORY,
 };
+use jennings_core::system::{self, JnWires, Wire};
 use jennings_core::{AddrSet, Machine};
 use pyo3::exceptions::PyValueError;
 use pyo3::ffi;
@@ -145,6 +146,61 @@ impl PyMem {
     }
 }
 
+/// A Python device's view of the wires of the system it runs in (``attach``):
+/// ``drive(line, low, t)`` and ``level(line, t)`` on its machine cycle ``t``.
+#[pyclass(module = "jennings._core", name = "Wires", frozen)]
+pub struct PyWires {
+    w: usize,
+    #[pyo3(get)]
+    core: u32,
+}
+
+impl PyWires {
+    fn wire(&self) -> PyResult<Wire> {
+        let w = self.w as *const JnWires;
+        if !system::live(w) {
+            return Err(PyValueError::new_err("wires outlived their system"));
+        }
+        Ok(Wire { w, core: self.core })
+    }
+}
+
+#[pymethods]
+impl PyWires {
+    /// Pull ``line`` low (``low``) or release it on machine cycle ``t``.
+    fn drive(&self, line: u32, low: bool, t: u64) -> PyResult<()> {
+        self.wire()?.drive(line, low, t);
+        Ok(())
+    }
+
+    /// Whether ``line`` is high on machine cycle ``t``.
+    fn level(&self, line: u32, t: u64) -> PyResult<bool> {
+        Ok(self.wire()?.level(line, t))
+    }
+}
+
+unsafe extern "C" fn py_attach(c: *mut c_void, w: *const JnWires, core: u32) {
+    Python::attach(|py| {
+        let wires = (!w.is_null())
+            .then(|| {
+                Py::new(
+                    py,
+                    PyWires {
+                        w: w as usize,
+                        core,
+                    },
+                )
+            })
+            .transpose();
+        match wires {
+            Ok(wires) => ctx(c).act(py, "attach", (wires,)),
+            Err(e) => {
+                ctx(c).err.lock().expect("lock").get_or_insert(e);
+            }
+        }
+    })
+}
+
 unsafe extern "C" fn py_leave(c: *mut c_void, t: u64, mem: *const Mem) {
     Python::attach(|py| {
         let Ok(view) = Py::new(py, PyMem(std::cell::Cell::new(mem))) else {
@@ -197,6 +253,7 @@ static PY_OPS: Ops = Ops {
     next_entry: None,
     entry_regs: None,
     lines: None,
+    attach: None,
 };
 
 /// A Python device's template [`Device`] and what it points to.
@@ -276,6 +333,11 @@ fn py_device(obj: &Bound<'_, PyAny>, err: &Failure) -> PyResult<Box<PyDevice>> {
         },
         lines: if obj.hasattr("lines")? {
             Some(py_lines)
+        } else {
+            None
+        },
+        attach: if obj.hasattr("attach")? {
+            Some(py_attach)
         } else {
             None
         },

@@ -72,3 +72,10 @@ COUNTERS = """
 c3 !byte 0
 c5 !byte 4
 """
+
+
+def machine_state(mpu):
+    """Registers, cycle and instruction counts, and all of memory: what a replay or a sync
+    must reproduce."""
+    regs_ = (mpu.pc, mpu.a, mpu.x, mpu.y, mpu.sp, mpu.p, mpu.processorCycles, mpu.steps)
+    return regs_, bytes(mpu.memory[0:0x10000])

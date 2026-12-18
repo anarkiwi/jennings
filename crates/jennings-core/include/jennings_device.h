@@ -5,7 +5,7 @@
 
 #include <stdint.h>
 
-#define JN_DEVICE_ABI 2 /* 1 is accepted: its ops end at entry_regs */
+#define JN_DEVICE_ABI 3 /* 1, 2 accepted: their ops end before attach */
 #define JN_DUMMY 1u
 #define JN_STEALS 1u
 #define JN_SCHEDULES 2u /* next_entry and entry_regs depend on the part */
@@ -40,6 +40,23 @@ typedef struct jn_mem {
   void (*write)(void *ctx, uint16_t addr, uint8_t v);
 } jn_mem;
 
+/* The wires of a system of CPUs (docs/multicpu.md): t is the device's machine
+ * cycle, core the one attach gave; level is 1 while the line is high. */
+typedef struct jn_wires {
+  uint32_t size;
+  void *ctx;
+  /* pull line (0 to 31) low, or release it */
+  void (*drive)(const struct jn_wires *w, uint32_t core, uint32_t line,
+                uint32_t low, uint64_t t);
+  uint32_t (*level)(const struct jn_wires *w, uint32_t core, uint32_t line,
+                    uint64_t t);
+  /* reserved for 8-line ports, NULL */
+  void (*drive_port)(const struct jn_wires *w, uint32_t core, uint32_t port,
+                     uint8_t out, uint8_t ddr, uint64_t t);
+  uint8_t (*port)(const struct jn_wires *w, uint32_t core, uint32_t port,
+                  uint64_t t);
+} jn_wires;
+
 typedef struct jn_device_ops {
   void *(*clone)(const void *ctx);
   void (*drop)(void *ctx);
@@ -59,6 +76,9 @@ typedef struct jn_device_ops {
   void (*entry_regs)(void *ctx, uint64_t t, uint8_t regs[4]);
   /* ABI 2: JN_LINE_* on cycle t; NULL: none */
   uint32_t (*lines)(void *ctx, uint64_t t);
+  /* ABI 3: the system's wires and this instance's core; w NULL detaches. NULL:
+   * no wires */
+  void (*attach)(void *ctx, const jn_wires *w, uint32_t core);
 } jn_device_ops;
 
 typedef struct jn_device {

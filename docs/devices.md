@@ -86,7 +86,7 @@ called on every access to their addresses, inside jennings' Rust loops, with the
 The boundary is a C-ABI table of function pointers, handed over in a PyCapsule.
 
 ```c
-#define JN_DEVICE_ABI 2  /* 1 is accepted: its ops end at entry_regs */
+#define JN_DEVICE_ABI 3  /* 1, 2 accepted: their ops end before attach */
 #define JN_DUMMY 1u      /* flags: a dummy access */
 #define JN_STEALS 1u     /* jn_part.flags: the part can hold RDY low */
 #define JN_SCHEDULES 2u  /* jn_part.flags: next_entry depends on the part */
@@ -131,6 +131,7 @@ typedef struct jn_device_ops {
     uint64_t (*next_entry)(void *ctx, uint64_t t); /* NULL: the machine's period */
     void    (*entry_regs)(void *ctx, uint64_t t, uint8_t regs[4]); /* A X Y P; NULL: carried */
     uint32_t (*lines)(void *ctx, uint64_t t);      /* ABI 2: JN_LINE_* on cycle t; NULL: none */
+    void    (*attach)(void *ctx, const jn_wires *w, uint32_t core); /* ABI 3; NULL: no wires */
 } jn_device_ops;
 
 typedef struct jn_device {
@@ -155,7 +156,8 @@ destructor, never by jennings. Each run clones the template
 once per device and drops its clones when it ends. Runs on different threads therefore never
 share an instance, and a template is left as it was by every run. jennings refuses a capsule
 whose `abi` or `size` it does not know, so the layout can only grow behind a new `abi`. It
-accepts ABI 1 and 2, and reads `lines` only from a device of ABI 2.
+accepts ABI 1 to 3, reads `lines` only from a device of ABI 2 or later and `attach` only
+from one of ABI 3.
 
 Why this boundary:
 
@@ -188,6 +190,13 @@ The CPU asks a driving device before each instruction (for SO) and at each instr
 point ([lines.md](lines.md)), always in cycle order with its other operations. A Python
 device has `lines(t)` and `drives`, the same bits as `JN_LINE_*`. The IRQ line is the wired-OR
 of the devices that hold it and the host's sources.
+
+## Wires
+
+A device on a CPU of a system of several ([multicpu.md](multicpu.md)) reaches the lines the
+CPUs share through `attach` (ABI 3), called with the system's `jn_wires` and the instance's
+core as the system connects its machine, and with NULL as it leaves. A device without wires
+leaves `attach` NULL. A Python device has `attach(wires)`.
 
 ## The call schedule
 
@@ -285,12 +294,13 @@ the first; `save()` and `load()` checkpoint them ([replay.md](replay.md)).
 
 ## Tests
 
-`jennings.machine` holds six small devices: a latched register (reads give `$F0 | last
+`jennings.machine` holds seven small devices: a latched register (reads give `$F0 | last
 written`), a free-running counter (reads give the cycle phase modulo a period), a stealer
 (holds RDY low for a fixed window of every frame), an interrupt timer whose
 `next_entry` enters each call after the `JMP *` in progress when it wraps, so entries jitter
 with where calls return, a one-shot `Timer` holding IRQ or NMI low until its register is
-read, and `ByteReady`, an SO edge every so many cycles. The tests check their contracts, the bus cycles each access falls on
+read, `ByteReady`, an SO edge every so many cycles, and `Port`, an 8-line port on a system's
+wires. The tests check their contracts, the bus cycles each access falls on
 (dummy accesses included), the call schedule, and the generated cycle table against
 `cloudchaymber.isa` for every opcode. awhbitahl's orbits and proofs with a machine are tested on
 them there.

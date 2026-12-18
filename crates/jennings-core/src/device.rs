@@ -9,11 +9,12 @@ use std::ffi::c_void;
 use crate::bus::Bus;
 use crate::cpu::{Cpu, LINE_IRQ, LINE_NMI, LINE_SO};
 use crate::run::AddrSet;
+use crate::system::{JnWires, Wire};
 use crate::timing_gen::TIMING;
 
 /// The ABI version [`export`] gives a [`Device`]: [`Ops::lines`] is read only from a device of
 /// this version.
-pub const ABI: u32 = 2;
+pub const ABI: u32 = 3;
 /// The oldest ABI version a [`Device`] may carry: one without [`Ops::lines`].
 pub const ABI_MIN: u32 = 1;
 /// Access flag: a dummy access the 6510 makes.
@@ -100,6 +101,9 @@ pub struct Ops {
     /// [`LINE_NMI`] while it holds them low, [`LINE_SO`] once per SO falling edge on or before
     /// `t`. Null where the device drives no line.
     pub lines: Option<unsafe extern "C" fn(*mut c_void, u64) -> u32>,
+    /// ABI 3: the wires of the system the instance runs in and its core there
+    /// ([`crate::system`]), or null as it leaves one. Null where the device uses no wires.
+    pub attach: Option<unsafe extern "C" fn(*mut c_void, *const JnWires, u32)>,
 }
 
 /// What a `"jennings.device.v1"` capsule points to: a template instance and its layout.
@@ -148,6 +152,10 @@ pub trait Model: Clone + Send + 'static {
     fn lines(&mut self, _t: u64) -> u32 {
         0
     }
+    /// Whether [`Model::attach`] takes the wires.
+    const WIRES: bool = false;
+    /// [`Ops::attach`]: the device's view of the wires, None as it leaves them.
+    fn attach(&mut self, _wire: Option<Wire>) {}
     fn canon(&mut self, part: u32, t: u64, out: &mut [u8]);
     fn save(&self, out: &mut [u8]);
     fn load(&mut self, state: &[u8]);
@@ -243,6 +251,10 @@ unsafe extern "C" fn m_regs<M: Model>(ctx: *mut c_void, t: u64, out: *mut u8) {
 unsafe extern "C" fn m_lines<M: Model>(ctx: *mut c_void, t: u64) -> u32 {
     held::<M>(ctx).model.lines(t)
 }
+unsafe extern "C" fn m_attach<M: Model>(ctx: *mut c_void, w: *const JnWires, core: u32) {
+    let wire = (!w.is_null()).then_some(Wire { w, core });
+    held::<M>(ctx).model.attach(wire)
+}
 unsafe extern "C" fn m_canon<M: Model>(ctx: *mut c_void, part: u32, t: u64, out: *mut u8) {
     let h = held::<M>(ctx);
     let len = h.canon[part as usize];
@@ -286,6 +298,7 @@ fn ops_of<M: Model>() -> &'static Ops {
             } else {
                 None
             },
+            attach: if M::WIRES { Some(m_attach::<M>) } else { None },
         };
     }
     &Of::<M>::OPS
@@ -661,6 +674,7 @@ struct Instance {
     ctx: *mut c_void,
     save_len: usize,
     lines: Option<unsafe extern "C" fn(*mut c_void, u64) -> u32>,
+    attach: Option<unsafe extern "C" fn(*mut c_void, *const JnWires, u32)>,
     drives: u32,
 }
 
@@ -733,6 +747,7 @@ impl Machine {
                     ctx: ((*d.ops).clone)(d.ctx),
                     save_len: d.save_len as usize,
                     lines: if drives != 0 { (*d.ops).lines } else { None },
+                    attach: if d.abi >= 3 { (*d.ops).attach } else { None },
                     drives,
                 }
             })
@@ -778,6 +793,24 @@ impl Machine {
     /// The layout of the devices.
     pub fn layout(&self) -> &Layout {
         &self.layout
+    }
+
+    /// Attach the devices that use wires to `w` as `core`'s, or detach them where `w` is null.
+    ///
+    /// # Safety
+    /// `w` is null or a [`JnWires`] that outlives the devices' use of it.
+    pub unsafe fn attach(&mut self, w: *const JnWires, core: u32) {
+        for d in &self.devs {
+            if let Some(f) = d.attach {
+                // SAFETY: an owned instance whose ops have `attach`.
+                unsafe { f(d.ctx, w, core) };
+            }
+        }
+    }
+
+    /// Whether any device uses wires.
+    pub fn wired(&self) -> bool {
+        self.devs.iter().any(|d| d.attach.is_some())
     }
 
     /// The machine cycle at the CPU's cycle count `cycles`.

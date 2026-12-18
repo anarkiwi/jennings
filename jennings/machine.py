@@ -414,3 +414,47 @@ class ByteReady(_Device):
 
     def clone(self):
         return ByteReady(self.addr, self.period, self.origin, self.told)
+
+
+class Port(_Device):
+    """A test device: an 8-line port on wires ``first..first + 8`` at ``addr``; a read gives
+    each line's level as a bit, a write pulls low the lines of its set bits and releases the
+    rest. With ``irq_line``, it holds IRQ low while that wire is low."""
+
+    def __init__(self, addr, first=0, irq_line=None, out=0):
+        self.addr, self.first, self.irq_line, self.out = addr, first, irq_line, out
+        self.parts = [Part([(addr, addr + 1)], 1)]
+        self.wires = None
+        if irq_line is not None:
+            self.drives = LINE_IRQ
+
+    # pylint: disable=missing-function-docstring,unused-argument
+    def attach(self, wires):
+        self.wires = wires
+
+    def read(self, addr, t, flags):
+        if self.wires is None:
+            return 0xFF
+        return sum(self.wires.level(self.first + i, t) << i for i in range(8))
+
+    def write(self, addr, v, t, flags):
+        self.out = v
+        if self.wires is not None:
+            for i in range(8):
+                self.wires.drive(self.first + i, bool(v >> i & 1), t)
+
+    def lines(self, t):
+        low = self.wires is not None and not self.wires.level(self.irq_line, t)
+        return LINE_IRQ if low else 0
+
+    def canon(self, part, t):
+        return bytes([self.out])
+
+    def save(self):
+        return bytes([self.out])
+
+    def load(self, state):
+        self.out = state[0]
+
+    def clone(self):
+        return Port(self.addr, self.first, self.irq_line, self.out)

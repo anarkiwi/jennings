@@ -9,7 +9,7 @@ use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
-pub use jennings_machine::PyMem;
+pub use jennings_machine::{PyMem, PyWires};
 
 /// Devices and the call schedule: ``Machine(devices, period, entry)``, ``devices``
 /// ``"jennings.device.v1"`` capsules or Python objects (``jennings.machine``).
