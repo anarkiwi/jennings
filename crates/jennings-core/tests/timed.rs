@@ -236,7 +236,10 @@ fn run_until_leaves_a_fast_lagger_at_the_change_not_at_the_leaders_boundary() {
     let cores = vec![nop_core(&mut c0, &m0, 1, 0), nop_core(&mut c1, &m1, 10, 1)];
     let mut s = System::new(&w, cores, 1000).expect("system");
     assert_eq!(s.run_until(1, 1000), Some(100));
-    assert_eq!((w.tick_of(0, s.core(0).cycles()), s.core(1).cycles()), (140, 105));
+    assert_eq!(
+        (w.tick_of(0, s.core(0).cycles()), s.core(1).cycles()),
+        (140, 105)
+    );
     s.run(1);
     assert_eq!(s.core(1).cycles(), 210);
 }
