@@ -213,6 +213,15 @@ drive's disk mechanism active. jennings' share is the CPUs and the sync:
 runs two cores whose loops poll and toggle a port on the wires, so every leader port access
 is a sync point, and reports combined cycles per second. The drive side's remaining cost is
 its devices.
+`cargo run --release --example bench_wait -p jennings-core -- [WAITS] [DRIVE_CYCLES]` runs a
+host handshaking with one 2 MHz drive, one `System::run_until` per answer, with a parked core
+setting the tick rate, and reports what a wait costs above the drive cycles it runs.
+
+Reads of the wires keep the lines low from one tick up to the next event of any source, so
+reads between events cost no fold over the sources. `run_until` finds the next event by a
+walk from the tick in each source's log, looks again for the change it waits for only from
+the tick of a drive, and skips the laggers while none starts an instruction before the tick
+caught up to.
 
 ## What vagrant-moses adds
 
