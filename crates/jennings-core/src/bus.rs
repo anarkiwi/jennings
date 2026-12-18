@@ -1,5 +1,6 @@
 //! The CPU's view of the address space.
 
+use crate::breaks::Hit;
 use crate::cpu::Cpu;
 
 /// A 64 KiB address space the [`Cpu`](crate::Cpu) runs on.
@@ -13,6 +14,10 @@ pub trait Bus {
     /// Whether this bus, or one under it, has devices ([`crate::device::DevBus`]): only then
     /// does the CPU call [`Bus::begin`] and [`Bus::settle`] around each instruction.
     const DEVICES: bool = false;
+
+    /// Whether this bus, or one under it, checks watchpoints ([`crate::WatchBus`]): only then
+    /// do the drivers ask [`Bus::take_hit`] after each instruction.
+    const WATCHES: bool = false;
 
     fn read(&mut self, addr: u16) -> u8;
     fn write(&mut self, addr: u16, v: u8);
@@ -66,6 +71,18 @@ pub trait Bus {
     #[inline(always)]
     fn peek(&mut self, addr: u16) -> u8 {
         self.read(addr)
+    }
+
+    /// The watchpoint hit of the instruction just run, if any (with [`Bus::WATCHES`] only).
+    #[inline(always)]
+    fn take_hit(&mut self) -> Option<Hit> {
+        None
+    }
+
+    /// The byte an opcode fetch of `addr` reads, without side effects.
+    #[inline(always)]
+    fn fetched(&mut self, addr: u16) -> u8 {
+        self.peek(addr)
     }
 
     /// Set the byte at `addr` as the host would (no watch or observer).
@@ -188,6 +205,11 @@ macro_rules! forward_devices {
     ($inner:ty, $($f:tt)+) => {
         const DEVICES: bool = <$inner as $crate::Bus>::DEVICES;
         const HOST_LINES: bool = <$inner as $crate::Bus>::HOST_LINES;
+
+        #[inline(always)]
+        fn fetched(&mut self, addr: u16) -> u8 {
+            self.$($f)+.fetched(addr)
+        }
 
         #[inline(always)]
         fn begin_interrupt(&mut self, cpu: &$crate::Cpu) {

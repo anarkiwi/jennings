@@ -1,5 +1,6 @@
 //! Run-until drivers: step a [`Cpu`] until a stop condition, checked per instruction.
 
+use crate::breaks::{Breaks, Hit};
 use crate::bus::Bus;
 use crate::cpu::Cpu;
 
@@ -42,8 +43,14 @@ impl FromIterator<u16> for AddrSet {
 pub enum Stop {
     /// More than `max_cycles` elapsed.
     Cycles,
-    /// PC entered `stop_pcs` (before executing it).
+    /// PC reached an execute breakpoint (before executing it).
     Pc,
+    /// An instruction read a byte meeting a read watchpoint (after it).
+    Read,
+    /// An instruction wrote a byte meeting a write watchpoint (after it).
+    Write,
+    /// `max_steps` instructions ran.
+    Steps,
     /// SP rose above `sp_above`; of a call, by the RTS of its own frame ([`returned`]).
     Sp,
     /// A call's SP rose above its frame otherwise: a pull, an RTI, an RTS of another frame.
@@ -130,7 +137,12 @@ pub struct Periodic {
 pub struct Until<'a> {
     pub sp_above: Option<i32>,
     pub max_cycles: Option<u64>,
-    pub stop_pcs: Option<&'a AddrSet>,
+    /// Execute breakpoints checked before each instruction; a run on a [`crate::WatchBus`]
+    /// over the same breaks also stops after an instruction that met a watchpoint. The hit is
+    /// recorded in the breaks ([`Breaks::hit`]).
+    pub breaks: Option<&'a Breaks>,
+    /// Stop after this many instructions.
+    pub max_steps: Option<u64>,
     pub stop_on_jam: bool,
     /// Stop after an instruction that leaves PC and SP as they were.
     pub stop_on_idle: bool,
@@ -148,21 +160,23 @@ pub fn run_until<B: Bus, S: FnMut() -> bool>(
     stopped: S,
 ) -> Stop {
     let full = until.sp_above.is_some()
-        || until.stop_pcs.is_some()
+        || until.max_steps.is_some()
         || until.stop_on_irq
         || until.stop_on_idle
         || until.trace.is_some();
-    if full {
-        run::<true, B, S>(cpu, bus, until, stopped)
-    } else {
-        run::<false, B, S>(cpu, bus, until, stopped)
+    let exec = until.breaks.is_some_and(Breaks::has_exec);
+    match (full, exec) {
+        (true, _) => run::<true, true, B, S>(cpu, bus, until, stopped),
+        (false, true) => run::<false, true, B, S>(cpu, bus, until, stopped),
+        (false, false) => run::<false, false, B, S>(cpu, bus, until, stopped),
     }
 }
 
-/// [`run_until`] with the per-instruction checks other than cycles, IRQ, `stopped`
-/// and JAM compiled in only when `FULL`.
+/// [`run_until`] with execute breakpoints checked only when `EXEC`, and the other
+/// per-instruction checks than cycles, IRQ, watchpoints, `stopped` and JAM compiled in only
+/// when `FULL`.
 #[inline(always)]
-fn run<const FULL: bool, B: Bus, S: FnMut() -> bool>(
+fn run<const FULL: bool, const EXEC: bool, B: Bus, S: FnMut() -> bool>(
     cpu: &mut Cpu,
     bus: &mut B,
     until: &mut Until,
@@ -171,6 +185,10 @@ fn run<const FULL: bool, B: Bus, S: FnMut() -> bool>(
     let end = until
         .max_cycles
         .map_or(u64::MAX, |m| cpu.cycles.saturating_add(m).saturating_add(1));
+    let steps = until
+        .max_steps
+        .map_or(u64::MAX, |m| cpu.steps.saturating_add(m));
+    let breaks = until.breaks;
     let period = until.irq.map_or(0, |p| p.period);
     let mut due = until.irq.map_or(u64::MAX, |p| p.due);
     let stop = loop {
@@ -180,8 +198,20 @@ fn run<const FULL: bool, B: Bus, S: FnMut() -> bool>(
         if cpu.cycles >= end {
             break Stop::Cycles;
         }
-        if FULL && until.stop_pcs.is_some_and(|s| s.contains(cpu.pc)) {
-            break Stop::Pc;
+        if EXEC {
+            if let Some(b) = breaks.filter(|b| b.breaks_at(cpu.pc)) {
+                b.record(Hit {
+                    pc: cpu.pc,
+                    addr: cpu.pc,
+                    value: bus.fetched(cpu.pc),
+                    write: false,
+                    cycle: cpu.cycles,
+                });
+                break Stop::Pc;
+            }
+        }
+        if FULL && cpu.steps >= steps {
+            break Stop::Steps;
         }
         if FULL && until.stop_on_irq && cpu.i == 0 {
             break Stop::Irq;
@@ -203,6 +233,11 @@ fn run<const FULL: bool, B: Bus, S: FnMut() -> bool>(
             cpu.irq(bus);
             due += period;
         }
+        if B::WATCHES {
+            if let Some(h) = bus.take_hit() {
+                break if h.write { Stop::Write } else { Stop::Read };
+            }
+        }
         if stopped() {
             break Stop::Stopped;
         }
@@ -223,14 +258,14 @@ fn run<const FULL: bool, B: Bus, S: FnMut() -> bool>(
 /// call's own frame did that, [`Stop::Left`] where anything else did ([`returned`]).
 ///
 /// The dummy return is pushed first (`vagrant_moses.cpu.run_to_rts`);
-/// `stop_pcs` are checked before each instruction (`run_to_rts_until`).
+/// `breaks` are checked as [`run_until`] checks them (`run_to_rts_until`).
 #[allow(clippy::too_many_arguments)]
 pub fn run_to_rts<B: Bus, S: FnMut() -> bool>(
     cpu: &mut Cpu,
     bus: &mut B,
     pc: u16,
     acc: u8,
-    stop_pcs: Option<&AddrSet>,
+    breaks: Option<&Breaks>,
     max_cycles: u64,
     trace: Option<&mut Trace>,
     stopped: S,
@@ -246,13 +281,13 @@ pub fn run_to_rts<B: Bus, S: FnMut() -> bool>(
         cpu.take_regs(bus.entry_regs());
     }
     cpu.pc = pc;
-    let stop = if stop_pcs.is_none() {
+    let stop = if breaks.is_none() && !B::WATCHES {
         to_rts(cpu, bus, start_sp - 1, max_cycles, trace, stopped)
     } else {
         let mut until = Until {
             sp_above: Some(start_sp - 1),
             max_cycles: Some(max_cycles),
-            stop_pcs,
+            breaks,
             trace,
             ..Until::default()
         };
@@ -269,7 +304,7 @@ pub fn run_to_rts<B: Bus, S: FnMut() -> bool>(
 }
 
 /// [`run_until`] with only `sp_above`, `max_cycles` and `trace`, as [`run_to_rts`] sets them
-/// when it has no `stop_pcs`, its checks in the same order.
+/// when it has no `breaks`, its checks in the same order.
 #[inline(always)]
 fn to_rts<B: Bus, S: FnMut() -> bool>(
     cpu: &mut Cpu,

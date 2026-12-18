@@ -1,8 +1,9 @@
 use std::cell::RefCell;
 
 use jennings_core::{
-    access_key, run_to_rts, run_until, Access, Accesses, AddrSet, Bus, Cpu, FlatMemory, Hooks,
-    NoHooks, Periodic, RamBus, Raster, Remap, Stop, Until, AS_IS, LINES_STATE, ZERO,
+    access_key, run_to_rts, run_until, Access, Accesses, Breaks, Bus, Cond, Cpu, FlatMemory, Hit,
+    Hooks, NoHooks, Periodic, RamBus, Raster, Remap, Stop, Until, Watch, WatchBus, AS_IS,
+    LINES_STATE, ZERO,
 };
 
 fn ram(prog: &[(u16, &[u8])]) -> Box<[u8; 0x10000]> {
@@ -62,9 +63,9 @@ fn drivers_stop_where_asked() {
     let mut m = ram(&[(0x1000, &[0x20, 0x00, 0x20, 0x02]), (0x2000, &[0xE8, 0x60])]);
     let mut c = Cpu::new();
     c.pc = 0x1000;
-    let pcs: AddrSet = [0x2001].into_iter().collect();
+    let pcs = Breaks::at([0x2001]);
     let mut u = Until {
-        stop_pcs: Some(&pcs),
+        breaks: Some(&pcs),
         ..Until::default()
     };
     assert_eq!(run_until(&mut c, &mut *m, &mut u, || false), Stop::Pc);
@@ -87,6 +88,127 @@ fn drivers_stop_where_asked() {
     assert_eq!((r, c.pc, c.a, c.sp), (Stop::Sp, 0x0002, 9, 0xF0));
     let r = run_to_rts(&mut c, &mut *m, 0x2000, 9, Some(&pcs), 100, None, || false);
     assert_eq!((r, c.pc), (Stop::Pc, 0x2001));
+}
+
+fn watching(lo: u16, hi: u32, read: bool, cond: Cond) -> Breaks {
+    let mut b = Breaks::default();
+    b.watch(Watch {
+        lo,
+        hi,
+        read,
+        write: !read,
+        cond,
+    });
+    b
+}
+
+/// Run the breakpoint program from its start on `b` until it stops.
+fn run_breaks(b: &Breaks, steps: Option<u64>) -> (Stop, Cpu) {
+    // LDX #1 ; LDA $20 ; STA $3000,X ; INC $40 ; JMP *
+    let mut m = ram(&[(
+        0x1000,
+        &[
+            0xA2, 0x01, 0xA5, 0x20, 0x9D, 0x00, 0x30, 0xE6, 0x40, 0x4C, 0x09, 0x10,
+        ],
+    )]);
+    m[0x20] = 0x7F;
+    m[0x40] = 5;
+    let mut c = Cpu::new();
+    c.pc = 0x1000;
+    let mut u = Until {
+        breaks: Some(b),
+        max_cycles: Some(100),
+        max_steps: steps,
+        ..Until::default()
+    };
+    let s = if b.has_watches() {
+        run_until(&mut c, &mut WatchBus::new(&mut *m, b), &mut u, || false)
+    } else {
+        run_until(&mut c, &mut *m, &mut u, || false)
+    };
+    (s, c)
+}
+
+#[test]
+fn watchpoints_stop_after_the_access_with_its_bus_cycle() {
+    let b = watching(0x20, 0x21, true, Cond::ANY);
+    let (s, c) = run_breaks(&b, None);
+    let hit = Hit {
+        pc: 0x1002,
+        addr: 0x20,
+        value: 0x7F,
+        write: false,
+        cycle: 2 + 2,
+    };
+    assert_eq!((s, c.pc, b.hit()), (Stop::Read, 0x1004, Some(hit)));
+    let b = watching(0x3000, 0x3100, false, Cond::eq(0x7F));
+    let (s, c) = run_breaks(&b, None);
+    let hit = Hit {
+        pc: 0x1004,
+        addr: 0x3001,
+        value: 0x7F,
+        write: true,
+        cycle: 5 + 4,
+    };
+    assert_eq!((s, c.pc, b.hit()), (Stop::Write, 0x1007, Some(hit)));
+    let b = watching(0x3001, 0x3002, false, Cond::eq(0x99));
+    assert_eq!((run_breaks(&b, None).0, b.hit()), (Stop::Cycles, None));
+    let changed = Cond {
+        changed: true,
+        ..Cond::ANY
+    };
+    let b = watching(0x40, 0x41, false, changed);
+    let (s, _) = run_breaks(&b, None);
+    assert_eq!(
+        (s, b.hit().map(|h| (h.pc, h.value))),
+        (Stop::Write, Some((0x1007, 6)))
+    );
+    let b = watching(
+        0x40,
+        0x41,
+        false,
+        Cond {
+            unequal: true,
+            ..Cond::eq(6)
+        },
+    );
+    assert_eq!(run_breaks(&b, None).0, Stop::Cycles);
+}
+
+#[test]
+fn execute_breakpoints_and_steps_stop_before_the_instruction() {
+    let mut b = Breaks::default();
+    b.exec_range(0x1007, 0x1008);
+    let (s, c) = run_breaks(&b, None);
+    let hit = Hit {
+        pc: 0x1007,
+        addr: 0x1007,
+        value: 0xE6,
+        write: false,
+        cycle: 2 + 3 + 5,
+    };
+    assert_eq!((s, c.pc, b.hit()), (Stop::Pc, 0x1007, Some(hit)));
+    let (s, c) = run_breaks(&Breaks::default(), Some(2));
+    assert_eq!((s, c.pc, c.steps), (Stop::Steps, 0x1004, 2));
+    b.clear_hit();
+    assert_eq!(b.clone().hit(), None);
+    b.record(hit);
+    assert_eq!(b.clone().hit(), Some(hit));
+    assert!(b.has_exec() && !b.has_watches() && !Breaks::default().has_exec());
+}
+
+#[test]
+fn conditions_mask_negate_and_need_a_change() {
+    let c = Cond {
+        mask: 0xF0,
+        value: 0x30,
+        unequal: false,
+        changed: false,
+    };
+    assert!(c.holds(0x3F, 0) && !c.holds(0x4F, 0));
+    assert!(Cond { unequal: true, ..c }.holds(0x4F, 0));
+    assert!(!Cond { changed: true, ..c }.holds(0x31, 0x31));
+    assert!(Cond::ANY.holds(0xAB, 0xAB));
 }
 
 #[derive(Default)]

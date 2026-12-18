@@ -6,12 +6,14 @@ release the GIL. Drop-in for ``py65.devices.mpu6502.MPU``; its memory is a
 :class:`~jennings.memory.NativeMemory` (:func:`native_memory` makes one of any other).
 """
 
+from collections import namedtuple
+
 from cloudchaymber.isa import CYCLES, EXTRA, MODE_TOKEN, OPCODES
 
 from jennings.memory import NativeMemory, ObservableMemory
 
 # pylint: disable-next=import-error,no-name-in-module
-from jennings._core import Cancel, Core, Remap
+from jennings._core import Breakpoints, Cancel, Core, Remap
 
 #: The PC the RTS of a call's own frame returns to: one past the return ``run_to_rts`` pushes.
 HOME = 0x0002
@@ -20,11 +22,17 @@ MAGIC = 0xEE
 #: Line bits a device's ``lines(t)`` gives and its ``drives`` names (docs/devices.md#lines).
 LINE_IRQ, LINE_NMI, LINE_SO = 1, 2, 4
 
+#: Why a run stopped (:attr:`MPU.last_stop`): its reason, the PC, a breakpoint hit's address
+#: and value (else None), and the cycle count (a watchpoint's: that of the access's bus cycle).
+StopInfo = namedtuple("StopInfo", "reason pc addr value cycle")
+
 __all__ = [
     "MPU",
     "Py65",
     "NativeMPU",
     "Remap",
+    "Breakpoints",
+    "StopInfo",
     "Cancel",
     "Trace",
     "HOME",
@@ -335,13 +343,13 @@ class MPU(Py65):  # pylint: disable=too-many-public-methods
     def run_until(
         self,
         max_cycles=None,
-        stop_pcs=None,
+        breaks=None,
         sp_above=None,
         stop_on_jam=True,
         irq_period=None,
         trace=False,
         regs=False,
-        stop_ranges=None,
+        max_steps=None,
         stop_on_idle=False,
         stop_on_irq=False,
         remap=None,
@@ -349,39 +357,46 @@ class MPU(Py65):  # pylint: disable=too-many-public-methods
     ):
         """Run with the GIL released.
 
-        Returns ``"cycles"``, ``"pc"``, ``"sp"``, ``"jam"``, ``"stop"``, ``"idle"`` or ``"irq"``.
+        Returns ``"cycles"``, ``"pc"``, ``"read"``, ``"write"``, ``"steps"``, ``"sp"``,
+        ``"jam"``, ``"stop"``, ``"idle"`` or ``"irq"``; :attr:`last_stop` says where.
 
         Before each instruction: SP above ``sp_above``, more than ``max_cycles``
-        elapsed, or PC in ``stop_pcs`` or in a half-open ``(lo, hi)`` of
-        ``stop_ranges`` (built natively, so a large window costs no per-call Python
-        conversion), or with ``stop_on_irq`` the I flag is clear (``"irq"``, so a
-        caller can take an asserted interrupt as soon as CLI/PLP/RTI unmask it).
-        After it: ``stop`` set, or a JAM ran; or with ``stop_on_idle`` PC and SP are
-        unchanged (``"idle"``: ``JMP *``, a branch to itself);
+        elapsed, PC at an execute breakpoint of ``breaks`` (:class:`Breakpoints`), or with
+        ``stop_on_irq`` the I flag is clear (``"irq"``, so a caller can take an asserted
+        interrupt as soon as CLI/PLP/RTI unmask it). After it: an access met a watchpoint of
+        ``breaks``, ``max_steps`` instructions ran, ``stop`` set, or a JAM ran; or with
+        ``stop_on_idle`` PC and SP are unchanged (``"idle"``: ``JMP *``, a branch to itself);
         with ``irq_period``, :meth:`irq` once the count reaches :attr:`irq_due`.
 
         With ``trace`` (or ``regs``, which implies it) returns ``(reason, Trace)``, one
         row per executed instruction; ``regs`` adds A/X/Y/SP/P after each. A :class:`Remap`
         redirects its instructions' accesses. A :class:`~jennings.machine.Machine`'s devices,
-        fresh from their templates, answer their addresses and drive the lines (on a memory
-        with nothing mapped, watched or observed).
+        fresh from their templates (a ``MachineRun``'s, kept across runs), answer their
+        addresses and drive the lines (on a memory with nothing mapped, watched or observed).
         """
         reason, cols = self._core.run_until(
             max_cycles,
-            stop_pcs,
+            breaks,
             sp_above,
             stop_on_jam,
             irq_period,
             regs if trace or regs else None,
-            stop_ranges,
+            max_steps,
             stop_on_idle,
             stop_on_irq,
             remap,
-            None if machine is None else machine.native(),
+            getattr(machine, "native", lambda: machine)(),
         )
         if cols is None:
             return reason
         return reason, Trace(*cols)
+
+    @property
+    def last_stop(self):
+        """Why the last :meth:`run_until` or :meth:`run_to_rts_until` stopped, a
+        :class:`StopInfo`; None before the first."""
+        got = self._core.last_stop
+        return None if got is None else StopInfo(*got)
 
     def run_to_rts(self, pc, acc, max_cycles, remap=None):
         """``vagrant_moses.cpu.run_to_rts`` on the native core; a :class:`Remap` redirects
@@ -417,14 +432,24 @@ class MPU(Py65):  # pylint: disable=too-many-public-methods
         callbacks are ``memory.hooks()``."""
         return self._core.save_state(ram)
 
+    def snapshot(self):
+        """Everything a run reads that the core keeps, as bytes: registers, lines and chip
+        settings, :attr:`irq_due` and the memory with its RAM (docs/replay.md)."""
+        return self._core.snapshot()
+
+    def restore(self, state):
+        """Restore a :meth:`snapshot`; the memory's watches and observers are kept."""
+        self._core.restore(state)
+
     def load_state(self, state):
         """Restore a :meth:`save_state`, its RAM if it has one; watches and observers are kept."""
         self._core.load_state(state)
 
-    def run_to_rts_until(self, pc, acc, pcs, max_cycles, remap=None):
-        """``pysidtracker.emu.run_to_rts_until`` on the native core; a :class:`Remap`
-        redirects its instructions' accesses."""
-        return self._core.run_to_rts_until(pc, acc, pcs, max_cycles, remap)
+    def run_to_rts_until(self, pc, acc, breaks, max_cycles, remap=None):
+        """:meth:`run_to_rts`, stopping at ``breaks`` (:class:`Breakpoints`); True when one
+        stopped it (:attr:`last_stop`). A :class:`Remap` redirects its instructions'
+        accesses."""
+        return self._core.run_to_rts_until(pc, acc, breaks, max_cycles, remap)
 
 
 NativeMPU = MPU

@@ -277,6 +277,12 @@ instruction's own, so they appear in `cpu.cycles` and in every per-call count. W
 `busy(t0) >= t0 + n` the instruction runs with no stall and no per-cycle work. The answer is
 held until the next device access.
 
+### Free runs
+
+`run_until(machine=m)` with a `Machine` runs on fresh instances, entered on the CPU's cycle
+count. With `m.start()`, a `MachineRun`, the instances persist across runs and enter only on
+the first; `save()` and `load()` checkpoint them ([replay.md](replay.md)).
+
 ## Tests
 
 `jennings.machine` holds six small devices: a latched register (reads give `$F0 | last

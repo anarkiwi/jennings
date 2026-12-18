@@ -134,6 +134,11 @@ class Machine:
             self._native = core.Machine(list(self.devices), list(self.period), self.entry)
         return self._native
 
+    def start(self):
+        """A ``jennings._core.MachineRun``: instances of the devices that keep their state
+        across ``run_until(machine=...)`` runs and save and load it (docs/replay.md)."""
+        return self.native().start()
+
     def answered(self):
         """``[(lo, hi)]``: the addresses the devices answer, inputs included."""
         return self.native().answered()

@@ -15,7 +15,7 @@ import time
 from tqdm import tqdm
 
 from jennings.assembler import Assembler
-from jennings.devices.mpu6502 import MPU
+from jennings.devices.mpu6502 import MPU, Breakpoints
 from jennings.memory import NativeMemory
 from reference import PcodeMPU
 
@@ -95,6 +95,20 @@ def drive_run_until(mpu, total: int, period: int) -> None:
     mpu.run_until(max_cycles=total - 1, stop_on_jam=False, irq_period=period)
 
 
+def drive_breaks(watch: bool):
+    """:func:`drive_run_until` with an execute breakpoint, and with ``watch`` a write
+    watchpoint, the program never reaches."""
+
+    def drive(mpu, total: int, period: int) -> None:
+        breaks = Breakpoints([0xFFF0])
+        if watch:
+            breaks.watch(0x9000, write=True)
+        mpu.irq_due = period
+        mpu.run_until(max_cycles=total - 1, stop_on_jam=False, irq_period=period, breaks=breaks)
+
+    return drive
+
+
 def reference_list():
     mpu = PcodeMPU(memory=list(image()), pc=ORG)
     return mpu, drive_step
@@ -115,6 +129,11 @@ BACKENDS = {
     "(c) native step()": lambda: (native(), drive_step),
     "(d) native run_until": lambda: (native(), drive_run_until),
     "(d') native run_until + output-write observer": lambda: (native(True), drive_run_until),
+    "(e) native run_until + execute breakpoint": lambda: (native(), drive_breaks(False)),
+    "(e') native run_until + execute breakpoint and watchpoint": lambda: (
+        native(),
+        drive_breaks(True),
+    ),
 }
 
 
