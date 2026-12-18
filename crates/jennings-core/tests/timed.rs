@@ -243,3 +243,39 @@ fn run_until_leaves_a_fast_lagger_at_the_change_not_at_the_leaders_boundary() {
     s.run(1);
     assert_eq!(s.core(1).cycles(), 210);
 }
+
+#[test]
+fn the_wires_alone_save_and_load_into_wires_of_the_same_shape() {
+    let w = Wires::with_clocks(&[&[2, 4], &[8]]).expect("wires");
+    let host = w.add_source();
+    w.set_rise(0, 3).expect("rise");
+    w.gate(0, 2, 0, false, 0).expect("gate");
+    w.drive_source(host, 0, true, 5).expect("drive");
+    w.drive(1, 1, true, 3);
+    let saved = w.save();
+    let other = Wires::with_clocks(&[&[2, 4], &[8]]).expect("wires");
+    other.load(&saved).expect("load");
+    assert_eq!(other.save(), saved);
+    assert_eq!(other.sources(), 4);
+    for t in [0, 4, 5, 8, 12, 20, 100] {
+        assert_eq!(other.low_at(t), w.low_at(t));
+    }
+    w.drive_source(host, 0, false, 60).expect("release");
+    let v = w.version();
+    w.load(&saved).expect("reload");
+    assert_eq!(w.save(), saved);
+    assert!(w.version() > v);
+    let before = other.save();
+    let mut long = saved.clone();
+    long.push(0);
+    let mut old = saved.clone();
+    old[0] ^= 1;
+    for bad in [&saved[..saved.len() - 1], &saved[..3], &long[..], &old[..]] {
+        assert!(other.load(bad).is_err());
+        assert_eq!(other.save(), before);
+    }
+    let fewer = Wires::with_clocks(&[&[2, 4]]).expect("wires");
+    assert!(fewer.load(&saved).is_err());
+    let clocks = Wires::with_clocks(&[&[3], &[8]]).expect("wires");
+    assert!(clocks.load(&saved).is_err());
+}

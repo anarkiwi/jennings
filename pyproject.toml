@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "jennings"
-version = "0.47.0"
+version = "0.48.0"
 description = "py65-compatible 6502/6510 MPU and assembler with first-class NMOS illegal-opcode support."
 readme = "README.md"
 requires-python = ">=3.12"
