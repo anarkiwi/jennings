@@ -205,6 +205,46 @@ impl Src {
         }
     }
 
+    /// The first tick after `after` on which a line of `mask` may change level by this
+    /// source, as [`Src::events`] gives them; MAX when none.
+    #[inline]
+    pub fn next_event(&self, mask: u32, after: u64) -> u64 {
+        let log = &self.log;
+        let n = log.len();
+        let last = log[n - 1].0;
+        if last.saturating_add(self.max_rise) <= after {
+            return u64::MAX;
+        }
+        let mut j = if n > 1 && log[n - 2].0.saturating_add(self.max_rise) <= after {
+            n - 1
+        } else {
+            log.partition_point(|e| e.0.saturating_add(self.max_rise) <= after)
+                .max(1)
+        };
+        let mut best = u64::MAX;
+        while j < n {
+            let (t, m) = log[j];
+            if t >= best {
+                break;
+            }
+            let mut ch = (m ^ log[j - 1].1) & mask;
+            while ch != 0 {
+                let l = ch.trailing_zeros();
+                let e = if m >> l & 1 != 0 {
+                    t
+                } else {
+                    t + self.rise[l as usize]
+                };
+                if e > after && e < best {
+                    best = e;
+                }
+                ch &= ch - 1;
+            }
+            j += 1;
+        }
+        best
+    }
+
     /// The changes of `bit` at or after tick `since`: `(tick, low)`.
     pub fn edges(&self, bit: u32, since: u64) -> Vec<(u64, bool)> {
         (1..self.log.len())
@@ -215,7 +255,7 @@ impl Src {
 
     /// Forget entries no read at or after tick `at` can reach.
     pub fn trim(&mut self, at: u64) {
-        let keep = self.log.iter().rposition(|e| e.0 <= at).unwrap_or(0);
+        let keep = self.log.partition_point(|e| e.0 <= at).saturating_sub(1);
         self.log.drain(..keep);
         if let Kind::Gate { armed, .. } = &mut self.kind {
             let keep = armed.iter().rposition(|e| e.0 <= at).unwrap_or(0);
@@ -416,5 +456,39 @@ mod tests {
         let mut bad = out.clone();
         bad[0] = 9;
         assert!(Src::load(&mut bad.as_slice(), &[0; N]).is_err());
+    }
+
+    #[test]
+    fn next_event_is_the_first_of_the_events_after_a_tick() {
+        let mut seed = 7u64;
+        let mut rand = |n: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        for _ in 0..200 {
+            let mut lr = [0u64; N];
+            for r in lr.iter_mut().take(4) {
+                *r = rand(3) * rand(20);
+            }
+            let mut s = Src::new(Kind::Extra, &lr);
+            let mut t = 0;
+            for _ in 0..rand(30) {
+                t += rand(10);
+                s.put(1 << rand(4), rand(2) == 0, t);
+            }
+            for mask in [1, 2, 5, 15, u32::MAX] {
+                for after in 0..t + 70 {
+                    let mut want = u64::MAX;
+                    s.events(mask, |e| {
+                        if e > after && e < want {
+                            want = e;
+                        }
+                    });
+                    assert_eq!(s.next_event(mask, after), want, "{mask} {after}");
+                }
+            }
+        }
     }
 }

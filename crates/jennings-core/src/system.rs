@@ -164,7 +164,8 @@ struct Seg {
 
 impl Seg {
     fn at(&self, cycles: u64) -> u64 {
-        self.tick + (cycles - self.cycle) * self.k
+        self.tick
+            .saturating_add((cycles - self.cycle).saturating_mul(self.k))
     }
 }
 
@@ -227,6 +228,14 @@ pub struct Wires {
     version: Cell<u64>,
     watch: Cell<Option<Watch>>,
     watching: Cell<bool>,
+    /// The lines low from one tick up to the next event: `(lo, hi, low)`, until a drive or
+    /// a rise time changes.
+    low_cache: Cell<(u64, u64, u32)>,
+    /// The tick the laggers' next instructions start on, the earliest of them, while they
+    /// are set.
+    lag_next: Cell<u64>,
+    /// The tick below which a trim has nothing to forget.
+    trimmed: Cell<u64>,
     /// The tick of the first change a [`System::run_until`] in progress has seen, else MAX.
     tau: Cell<u64>,
     /// The tick the laggers catch up to.
@@ -237,6 +246,9 @@ pub struct Wires {
     /// Ticks per second.
     pub lcm: u64,
 }
+
+/// An empty [`Wires`] low cache.
+const NO_LOW: (u64, u64, u32) = (1, 0, 0);
 
 fn gcd(a: u64, b: u64) -> u64 {
     if b == 0 {
@@ -380,6 +392,9 @@ impl Wires {
             version: Cell::new(0),
             watch: Cell::new(None),
             watching: Cell::new(false),
+            low_cache: Cell::new(NO_LOW),
+            lag_next: Cell::new(0),
+            trimmed: Cell::new(0),
             tau: Cell::new(u64::MAX),
             catch_to: Cell::new(u64::MAX),
             laggers: Cell::new(None),
@@ -515,6 +530,9 @@ impl Wires {
         self.last[c].set(*segs.last().expect("nonempty"));
         drop(segs);
         self.changes.set(self.changes.get() + 1);
+        if c > 0 {
+            self.lag_next.set(0);
+        }
         if self.limit[c].get() != u64::MAX {
             self.limit_cycle[c].set(self.cycle_at(c, self.limit[c].get()));
         }
@@ -557,6 +575,7 @@ impl Wires {
         for s in self.src.borrow_mut().iter_mut() {
             s.refresh(&lr);
         }
+        self.low_cache.set(NO_LOW);
         Ok(())
     }
 
@@ -575,6 +594,7 @@ impl Wires {
         let s = src.get_mut(source as usize).ok_or("no such source")?;
         s.own[line as usize] = ticks;
         s.refresh(&lr);
+        self.low_cache.set(NO_LOW);
         Ok(())
     }
 
@@ -588,6 +608,7 @@ impl Wires {
         let lr = self.line_rise.borrow();
         let mut src = self.src.borrow_mut();
         src.push(Src::new(Kind::Extra, &lr));
+        self.low_cache.set(NO_LOW);
         (src.len() - 1) as u32
     }
 
@@ -627,52 +648,65 @@ impl Wires {
         self.access_tick(c, t.wrapping_sub(self.offset[c].get()))
     }
 
+    /// A change to the drives.
+    #[inline(always)]
+    fn bump(&self) {
+        self.version.set(self.version.get() + 1);
+        self.low_cache.set(NO_LOW);
+    }
+
     /// The lines low as of tick `at`.
+    #[inline]
     pub fn low_at(&self, at: u64) -> u32 {
-        self.src.borrow().iter().fold(0, |m, s| m | s.held(at))
+        let (lo, hi, low) = self.low_cache.get();
+        if lo <= at && at < hi {
+            debug_assert_eq!(low, self.src.borrow().iter().fold(0, |m, s| m | s.held(at)));
+            return low;
+        }
+        self.low_miss(at)
+    }
+
+    #[inline(never)]
+    fn low_miss(&self, at: u64) -> u32 {
+        let src = self.src.borrow();
+        let low = src.iter().fold(0, |m, s| m | s.held(at));
+        let hi = Self::next_of(&src, u32::MAX, at);
+        self.low_cache.set((at, hi, low));
+        low
+    }
+
+    /// The first tick after `after` on which some source may change a line of `mask`; MAX
+    /// when none.
+    #[inline]
+    fn next_of(src: &[Src], mask: u32, after: u64) -> u64 {
+        src.iter()
+            .map(|s| s.next_event(mask, after))
+            .min()
+            .unwrap_or(u64::MAX)
     }
 
     /// The first tick after `after` on which some source asserts a line or a release's rise
     /// time ends, whether or not the level changes; None when none is known.
     pub fn next_event(&self, after: u64) -> Option<u64> {
-        let mut best = u64::MAX;
-        for s in self.src.borrow().iter() {
-            s.events(u32::MAX, |t| {
-                if t > after && t < best {
-                    best = t;
-                }
-            });
-        }
+        let best = Self::next_of(&self.src.borrow(), u32::MAX, after);
         (best != u64::MAX).then_some(best)
     }
 
-    /// The ticks after `after` on which a line of `mask` may change level, in order.
-    fn events(src: &[Src], mask: u32, after: u64) -> Vec<u64> {
-        let mut ev = Vec::new();
-        for s in src {
-            s.events(mask, |t| {
-                if t > after {
-                    ev.push(t)
-                }
-            });
-        }
-        ev.sort_unstable();
-        ev.dedup();
-        ev
-    }
-
-    /// The first tick at or after `from` on which the lines of `mask` low differ from
-    /// `base`.
-    fn first_change(&self, w: Watch) -> u64 {
+    /// The first tick at or after `from` on which the lines of `w.mask` low differ from
+    /// `w.base`.
+    fn first_change(&self, w: Watch, from: u64) -> u64 {
         let src = self.src.borrow();
         let low = |at: u64| src.iter().fold(0, |m, s| m | s.held(at)) & w.mask;
-        if low(w.from) != w.base {
-            return w.from;
+        if low(from) != w.base {
+            return from;
         }
-        Self::events(&src, w.mask, w.from)
-            .into_iter()
-            .find(|&t| low(t) != w.base)
-            .unwrap_or(u64::MAX)
+        let mut t = from;
+        loop {
+            t = Self::next_of(&src, w.mask, t);
+            if t == u64::MAX || low(t) != w.base {
+                return t;
+            }
+        }
     }
 
     /// `source`'s changes of `line` at or after tick `since`: `(tick, low)`. Changes before
@@ -702,9 +736,10 @@ impl Wires {
         let from = self.tick(core, after);
         let base = low(from);
         let mut seen = from;
-        for t in Self::events(&src, bit, from) {
-            if t <= seen {
-                continue;
+        loop {
+            let t = Self::next_of(&src, bit, seen);
+            if t == u64::MAX {
+                return None;
             }
             let cycle = self.access_cycle_at(c, t);
             seen = self.access_tick(c, cycle);
@@ -713,7 +748,6 @@ impl Wires {
                 return Some((cycle.wrapping_add(off), now == 0));
             }
         }
-        None
     }
 
     /// Run the laggers through every instruction that starts before tick `s` and before
@@ -722,15 +756,12 @@ impl Wires {
         let Some((cores, n)) = self.laggers.get() else {
             return;
         };
-        if self.catching.get() {
+        if self.catching.get() || s.min(self.tau.get()) <= self.lag_next.get() {
             return;
         }
         // SAFETY: `System::run` set these to its cores after the leader, which it does not
         // touch while the leader runs, and cleared them after.
         let cores = unsafe { std::slice::from_raw_parts_mut(cores as *mut Box<dyn Core>, n) };
-        if n == 1 && cores[0].cycles() >= self.cycle_at(1, s.min(self.tau.get())) {
-            return;
-        }
         self.catching.set(true);
         self.catch_to.set(s);
         if n == 1 {
@@ -766,11 +797,33 @@ impl Wires {
         }
         self.catch_to.set(u64::MAX);
         self.catching.set(false);
+        self.lag_next.set(self.lagger_tick(cores));
+    }
+
+    /// The tick the earliest of `cores`, the laggers, starts its next instruction on.
+    fn lagger_tick(&self, cores: &[Box<dyn Core + '_>]) -> u64 {
+        cores
+            .iter()
+            .enumerate()
+            .map(|(i, c)| self.tick_of(i + 1, c.cycles()))
+            .min()
+            .unwrap_or(u64::MAX)
+    }
+
+    /// Set the cores after the leader as the laggers, `n` of them from `base`, or none.
+    fn set_laggers(&self, laggers: Option<(*mut (), usize)>) {
+        self.laggers.set(laggers);
+        self.lag_next.set(match laggers {
+            // SAFETY: as in `catch_up`.
+            Some((p, n)) => self
+                .lagger_tick(unsafe { std::slice::from_raw_parts(p as *const Box<dyn Core>, n) }),
+            None => 0,
+        });
     }
 
     /// After the drives of the lines in `bits` changed: rebuild the gates that follow them
     /// and look again for the change a [`System::run_until`] waits for.
-    fn changed(&self, bits: u32) {
+    fn changed(&self, bits: u32, at: Option<u64>) {
         let mut bits = bits;
         if bits & self.gate_inputs.get() != 0 {
             bits |= self.rebuild_gates(bits);
@@ -779,7 +832,12 @@ impl Wires {
         if bits & w.mask == 0 {
             return;
         }
-        let tau = self.first_change(w);
+        let from = at.map_or(w.from, |a| a.max(w.from));
+        if self.tau.get() < from {
+            return;
+        }
+        let tau = self.first_change(w, from);
+        debug_assert_eq!(tau, self.first_change(w, w.from));
         if tau == self.tau.get() {
             return;
         }
@@ -841,7 +899,7 @@ impl Wires {
             }
             if src[g].log != log {
                 src[g].log = log;
-                self.version.set(self.version.get() + 1);
+                self.bump();
                 outs |= out;
             }
         }
@@ -864,9 +922,9 @@ impl Wires {
     fn put(&self, s: usize, line: u32, low: bool, at: u64) {
         let bit = 1u32 << line;
         if self.src.borrow_mut()[s].put(bit, low, at) {
-            self.version.set(self.version.get() + 1);
+            self.bump();
             if self.watching.get() || self.gate_inputs.get() & bit != 0 {
-                self.changed(bit);
+                self.changed(bit, Some(at));
             }
         }
     }
@@ -922,16 +980,16 @@ impl Wires {
                     let l = m.trailing_zeros();
                     let bit = 1 << l;
                     if src[s].put(bit, low & bit != 0, at) {
-                        self.version.set(self.version.get() + 1);
+                        self.bump();
                         bits |= bit;
                     }
                     m &= m - 1;
                 }
             }
         }
-        self.version.set(self.version.get() + 1);
+        self.bump();
         if bits != 0 {
-            self.changed(bits);
+            self.changed(bits, None);
         }
         Ok(())
     }
@@ -1010,7 +1068,7 @@ impl Wires {
             }
         }
         self.gate_inputs.set(self.gate_inputs.get() | 1 << input);
-        self.changed(1 << input);
+        self.changed(1 << input, None);
         Ok(())
     }
 
@@ -1054,7 +1112,12 @@ impl Wires {
 
     /// Forget drives and clocks no core can reach any more: those before `at` but the last.
     fn trim(&self, at: u64) {
-        let cut = at.saturating_sub(self.keep());
+        let keep = self.keep();
+        let cut = at.saturating_sub(keep);
+        if cut < self.trimmed.get() {
+            return;
+        }
+        self.trimmed.set(cut.saturating_add(keep.max(1 << 16)));
         for s in self.src.borrow_mut().iter_mut() {
             s.trim(cut);
         }
@@ -1186,7 +1249,7 @@ impl Wires {
         self.history.set(history);
         self.gate_inputs.set(inputs);
         *self.src.borrow_mut() = src;
-        self.version.set(self.version.get() + 1);
+        self.bump();
         Ok(())
     }
 }
@@ -1332,7 +1395,7 @@ impl<'a> System<'a> {
         // while the leader runs here; the pointer is cleared before this returns. The `'a`
         // borrows they hold outlive the call.
         let laggers = unsafe { base.add(1) } as *mut ();
-        self.wires.laggers.set((n > 1).then_some((laggers, n - 1)));
+        self.wires.set_laggers((n > 1).then_some((laggers, n - 1)));
         loop {
             let leader = unsafe { &mut *base };
             let c = leader.cycles();
@@ -1349,7 +1412,7 @@ impl<'a> System<'a> {
                 .fold(s, u64::min);
             self.wires.trim(low);
         }
-        self.wires.laggers.set(None);
+        self.wires.set_laggers(None);
     }
 
     /// Run until the level of a line in `mask` differs from its level now, or to tick
@@ -1363,7 +1426,7 @@ impl<'a> System<'a> {
         let base = self.cores.as_mut_ptr();
         // SAFETY: as in `run`.
         let laggers = unsafe { base.add(1) } as *mut ();
-        w.laggers.set((n > 1).then_some((laggers, n - 1)));
+        w.set_laggers((n > 1).then_some((laggers, n - 1)));
         w.catch_up(from);
         let watch = Watch {
             mask,
@@ -1372,7 +1435,7 @@ impl<'a> System<'a> {
         };
         w.watch.set(Some(watch));
         w.watching.set(true);
-        w.tau.set(w.first_change(watch));
+        w.tau.set(w.first_change(watch, from));
         w.limit[0].set(limit);
         w.limit_cycle[0].set(w.cycle_at(0, limit));
         loop {
@@ -1399,7 +1462,7 @@ impl<'a> System<'a> {
         w.tau.set(u64::MAX);
         w.limit[0].set(u64::MAX);
         w.limit_cycle[0].set(u64::MAX);
-        w.laggers.set(None);
+        w.set_laggers(None);
         (tau <= limit).then_some(tau)
     }
 

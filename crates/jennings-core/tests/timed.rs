@@ -279,3 +279,60 @@ fn the_wires_alone_save_and_load_into_wires_of_the_same_shape() {
     let clocks = Wires::with_clocks(&[&[3], &[8]]).expect("wires");
     assert!(clocks.load(&saved).is_err());
 }
+
+/// A core parked past any time the others reach, as an embedder's tick-rate core.
+struct Parked(u64);
+
+impl Core for Parked {
+    fn hz(&self) -> u64 {
+        self.0
+    }
+    fn cycles(&self) -> u64 {
+        u64::MAX / 4
+    }
+    fn run(&mut self, _until: u64, _wires: &Wires) -> u64 {
+        self.cycles()
+    }
+    fn save(&mut self, _out: &mut Vec<u8>) {}
+    fn load(&mut self, _state: &[u8]) -> Result<(), &'static str> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_parked_lagger_changes_no_run_until() {
+    let changes = [(40, 1), (90, 3), (95, 2), (200, 0), (260, 4), (300, 0)];
+    let mut got = Vec::new();
+    for parked in [false, true] {
+        let m = FlatMemory::new();
+        let mut c = Cpu::new();
+        let (w, x) = if parked {
+            (Wires::new(&[2, 3]).expect("wires"), 3)
+        } else {
+            (Wires::new(&[2]).expect("wires"), 1)
+        };
+        let host = w.add_source();
+        w.set_rise(1, 5 * x).expect("rise");
+        let scaled: Vec<(u64, u32)> = changes.iter().map(|&(t, l)| (t * x, l)).collect();
+        w.schedule(host, None, &scaled, 7).expect("host");
+        let mut cores = vec![nop_core(&mut c, &m, 2, 0)];
+        if parked {
+            cores.push(Box::new(Parked(3)));
+        }
+        let mut s = System::new(&w, cores, 13).expect("system");
+        let mut seen = Vec::new();
+        for mask in [1, 2, 4, 7, 2, 1] {
+            let hit = s.run_until(mask, 1000 * x).map(|t| t / x);
+            seen.push((hit, s.core(0).cycles(), w.low_at(s.now())));
+        }
+        s.run(500);
+        seen.push((
+            w.next_event(0).map(|t| t / x),
+            s.core(0).cycles(),
+            w.low_at(s.now()),
+        ));
+        got.push(seen);
+    }
+    assert_eq!(got[0], got[1]);
+    assert!(got[0].iter().filter(|g| g.0.is_some()).count() >= 4);
+}
