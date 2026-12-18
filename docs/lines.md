@@ -34,7 +34,7 @@ another interrupt is taken.
 - A 2-cycle instruction polls on its first cycle.
 - A taken branch that stays in its page polls on its first cycle, not its third, so an
   interrupt raised in its last two cycles waits for the next instruction. A taken branch that
-  crosses a page polls on its third.
+  crosses a page polls on its third ([evidence](#taken-branches)).
 - `CLI`, `SEI` and `PLP` poll with I as it was before them: after `CLI` one more instruction
   runs before a held IRQ is taken, and an IRQ held during `SEI` is taken after it with I set
   in the pushed P. `RTI` polls with the I it pulls, so a held IRQ re-enters at once.
@@ -47,6 +47,35 @@ is seen by the next instruction's poll, not this one's. An SO edge or a line cha
 callback is applied after the instruction in progress.
 
 `reset()` keeps the levels the host holds and drops an NMI edge not yet taken.
+
+### Taken branches
+
+On the NMOS 6502, a taken branch that stays in its page polls only before its second cycle,
+so an IRQ first seen on its second or third cycle is taken after the instruction that
+follows. A taken branch that crosses a page polls again before its fourth.
+
+- **Hardware:** blargg's `cpu_interrupts_v2` test ROM, sub-test `5-branch_delays_irq`, runs on
+  the NES's 2A03, an NMOS 6502 core. Its readme tabulates the same sweep as hardware gives it.
+  - The IRQ comes after a taken in-page `BCC` for 2 cycles, and after the `LDA $100` that
+    follows for 5 (4 plus the delayed one).
+  - It comes after a page-crossing `BCC` for 4 cycles, and after a `BCS` not taken for 2.
+
+  The NESdev wiki's *CPU interrupts* page describes the polling ("not polled before the
+  third cycle on a taken branch" that stays in its page).
+- **VICE:** x64sc 3.10 models it. `interrupt_check_irq_delay` in `mainc64cpu.c` needs one
+  more cycle of IRQ delay after a branch that `BRANCH` in `6510core.c` marks with
+  `OPCODE_DELAYS_INTERRUPT` (taken, no page cross).
+- **Measured:** a sweep was run on x64sc 3.10 (PAL, screen and sprites off, so no cycles
+  stolen). CIA 1 timer A raised IRQ one cycle later on each run, across
+  `LDA #1 / BNE +0 / NOP ...`. The pushed PC put the IRQ after the branch for 2
+  consecutive cycles and after the next `NOP` for 3. With `BIT $02` in the branch's place,
+  it came after the `BIT` for 3 cycles. These counts do not depend on where an emulator
+  starts counting cycles.
+
+jennings gives the same counts. `test_an_irq_swept_across_a_branch_is_taken_after_it_on_as_many_cycles_as_on_x64sc`
+holds the in-page branch, a branch not taken, a 3-cycle instruction and a page-crossing
+branch to them. A CPU core that takes an IRQ raised on the second cycle of an in-page taken
+branch right after the branch differs from hardware and from x64sc.
 
 ### Lines from devices
 
