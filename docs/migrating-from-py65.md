@@ -32,3 +32,8 @@ toolchain.
 - **Cycle of an access.** Inside a callback `mpu.processorCycles` is the count at the
   instruction's start, as in py65; `mpu.access_cycle` adds the access's own bus cycle.
 - **`py65.monitor` is not provided.**
+
+## nybulah's drive simulator
+
+`tools/nybulah_sim.py` runs nybulah's drive-simulator tests on py65 and on jennings and
+compares the outcomes; see [nybulah.md](nybulah.md).

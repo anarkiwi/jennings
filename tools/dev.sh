@@ -4,6 +4,7 @@
 #   tools/dev.sh build            maturin develop --release into out/venv
 #   tools/dev.sh pytest tests -n auto
 #   tools/dev.sh cargo test --workspace
+# DEV_MOUNTS: space-separated host paths (under /scratch) mounted read-only at their own paths.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 py=${PYTHON_VERSION:-3.12}
@@ -13,8 +14,12 @@ docker build -q --target dev --build-arg PYTHON_VERSION="$py" -t "$image" \
 mkdir -p "$root/out/cargo" "$root/out/target-dev"
 tty=""
 [ -t 1 ] && tty="-t"
+mounts=""
+for m in ${DEV_MOUNTS:-}; do
+    mounts="$mounts -v $m:$m:ro"
+done
 exec docker run --rm -i $tty --init -u "$(id -u):$(id -g)" \
-    -v "$root:$root" -w "$root" \
+    -v "$root:$root" $mounts -w "$root" \
     -e CARGO_HOME="$root/out/cargo-home" -e CARGO_TARGET_DIR="$root/out/target-dev" \
     -e HOME="$root/out" -e OMP_NUM_THREADS=2 -e MKL_NUM_THREADS=2 -e OPENBLAS_NUM_THREADS=2 \
     -e VIRTUAL_ENV="$root/out/venv" -e PATH="$root/out/venv/bin:/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin" \
