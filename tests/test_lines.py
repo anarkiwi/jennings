@@ -241,6 +241,33 @@ def test_a_taken_branch_in_its_page_polls_before_its_operand(due, last):
     assert mpu.processorCycles == {ORG + 3: 7, ORG + 5: 9}[last] + 7
 
 
+@pytest.mark.parametrize(
+    "op,fill,runs",
+    [
+        ("BNE tgt", 0, (2, 3)),
+        ("BEQ tgt", 0, (2, 2)),
+        ("BIT $02", 0, (3, 2)),
+        ("BNE tgt", 0xF6, (4, 2)),
+    ],
+)
+def test_an_irq_swept_across_a_branch_is_taken_after_it_on_as_many_cycles_as_on_x64sc(
+    op, fill, runs
+):
+    """Raise IRQ one cycle later each run and count the runs taking it after ``br``, then
+    after the instruction following: counts of consecutive cycles, independent of where any
+    emulator starts its cycle numbering. A taken branch that stays in its page gives one
+    cycle fewer than an instruction of its length (``BIT``) and the next instruction one
+    more; one that crosses a page polls as a 4-cycle instruction. x64sc 3.10 gives the same
+    counts for the in-page branch, ``BIT`` and ``NOP`` with CIA 1 timer A (docs/lines.md)."""
+    prog = f"CLI\nLDA #1\nJMP br\n{'NOP\n' * fill}br: {op}\nNOP\nNOP\ntgt: NOP\nNOP\nNOP"
+    _, labels = image(prog)
+    br = labels["br"]
+    after = labels["tgt"] if op.startswith("BNE") else br + 2
+    last = [run_on(prog, [M.Timer(0xB000, due)], IRQ_AT)[0][-1] for due in range(2, 20)]
+    assert (last.count(br), last.count(after)) == runs
+    assert last.index(after) == last.index(br) + runs[0]
+
+
 @pytest.mark.parametrize("due,last", [(5, ORG + 3), (6, ORG + 5)])
 def test_a_three_cycle_instruction_polls_on_its_second(due, last):
     pcs, _ = run_on("CLI\nLDA #1\nLDA $10\nNOP\nNOP", [M.Timer(0xB000, due)], IRQ_AT)

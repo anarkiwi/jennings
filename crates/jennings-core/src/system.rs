@@ -17,6 +17,8 @@ pub const LINES: u32 = 32;
 ///
 /// `t` is the calling device's machine cycle; `core` the one `attach` gave it. `level` is 1
 /// while the line is high. `drive_port` and `port` are reserved for 8-line ports and null.
+/// `clock` (present when `size` covers it) runs the core at `hz` from machine cycle `t` on,
+/// and gives 1, or 0 when `hz` is not one of the core's clocks or `t` is past.
 #[repr(C)]
 pub struct JnWires {
     pub size: u32,
@@ -25,6 +27,7 @@ pub struct JnWires {
     pub level: unsafe extern "C" fn(*const JnWires, u32, u32, u64) -> u32,
     pub drive_port: Option<unsafe extern "C" fn(*const JnWires, u32, u32, u8, u8, u64)>,
     pub port: Option<unsafe extern "C" fn(*const JnWires, u32, u32, u64) -> u8>,
+    pub clock: Option<unsafe extern "C" fn(*const JnWires, u32, u64, u64) -> u32>,
 }
 
 static LIVE: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
@@ -63,16 +66,42 @@ impl Wire {
         // SAFETY: as for `drive`.
         unsafe { ((*self.w).level)(self.w, self.core, line, t) != 0 }
     }
+
+    /// Run the core at `hz` from machine cycle `t` on; false when `hz` is not one of its
+    /// clocks, `t` is before its current instruction, or the wires have no clock changes.
+    pub fn clock(&self, hz: u64, t: u64) -> bool {
+        // SAFETY: as for `drive`; `clock` is read only when `size` covers it.
+        unsafe {
+            let w = &*self.w;
+            w.size as usize >= std::mem::size_of::<JnWires>()
+                && w.clock.is_some_and(|f| f(self.w, self.core, hz, t) != 0)
+        }
+    }
+}
+
+/// A run of a core's cycles at one clock: from CPU cycle `cycle`, on tick `tick`, `k`
+/// ticks per cycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Seg {
+    cycle: u64,
+    tick: u64,
+    k: u64,
+}
+
+impl Seg {
+    fn at(&self, cycles: u64) -> u64 {
+        self.tick + (cycles - self.cycle) * self.k
+    }
 }
 
 /// A CPU and its bus on the system's timeline.
 pub trait Core {
-    /// The clock in Hz.
+    /// The clock in Hz it starts at: one of those [`Wires::with_clocks`] gave it.
     fn hz(&self) -> u64;
     /// The cycle count: where the next instruction starts.
     fn cycles(&self) -> u64;
-    /// Run whole instructions while the next starts before cycle `until`, telling `wires`
-    /// each one's start ([`Wires::started`]); the cycle count reached.
+    /// Run whole instructions while the next starts before cycle `until` and
+    /// [`Wires::started`] allows it; the cycle count reached.
     fn run(&mut self, until: u64, wires: &Wires) -> u64;
     /// The core's whole state: CPU, lines, memory and devices.
     fn save(&mut self, out: &mut Vec<u8>);
@@ -83,12 +112,21 @@ pub trait Core {
 /// kept as each core's drives in time so a read sees the level as of its own tick.
 pub struct Wires {
     abi: JnWires,
-    /// Ticks per cycle of each core.
-    k: Vec<u64>,
+    /// The clocks each core may run at.
+    clocks: Vec<Vec<u64>>,
+    /// Each core's clock in time: its runs of cycles at one clock, the last in `last`.
+    segs: Vec<RefCell<Vec<Seg>>>,
+    last: Vec<Cell<Seg>>,
+    /// The tick before which a lagger's instructions may start while it catches up, and
+    /// the cycle that tick falls on.
+    limit: Vec<Cell<u64>>,
+    limit_cycle: Vec<Cell<u64>>,
+    /// Clock changes so far.
+    changes: Cell<u64>,
+    /// The CPU cycle each core's current instruction started on.
+    start_cycle: Vec<Cell<u64>>,
     /// Each core's machine cycle at its CPU cycle 0.
     offset: Vec<Cell<u64>>,
-    /// The tick each core's current instruction started on.
-    start: Vec<Cell<u64>>,
     /// Each core's drives from that tick on, in time order: `(tick, lines held low)`.
     log: Vec<RefCell<Vec<(u64, u32)>>>,
     /// The cores after the leader while it runs, as `*mut Box<dyn Core>`, and how many.
@@ -114,19 +152,37 @@ unsafe extern "C" fn w_level(w: *const JnWires, core: u32, line: u32, t: u64) ->
     (*((*w).ctx as *const Wires)).level(core, line, t) as u32
 }
 
+unsafe extern "C" fn w_clock(w: *const JnWires, core: u32, hz: u64, t: u64) -> u32 {
+    let w = &*((*w).ctx as *const Wires);
+    let c = t.wrapping_sub(w.offset[core as usize].get());
+    w.set_clock(core, hz, c).is_ok() as u32
+}
+
 impl Wires {
     /// Wires for cores clocked at `hz`, the first leading.
     pub fn new(hz: &[u64]) -> Result<Box<Self>, &'static str> {
-        if hz.is_empty() || hz.contains(&0) {
+        let clocks: Vec<&[u64]> = hz.iter().map(std::slice::from_ref).collect();
+        Self::with_clocks(&clocks)
+    }
+
+    /// Wires for cores that may each run at any of its `clocks`, starting at the first;
+    /// [`Wires::set_clock`] changes one's clock.
+    pub fn with_clocks(clocks: &[&[u64]]) -> Result<Box<Self>, &'static str> {
+        if clocks.is_empty() || clocks.iter().any(|c| c.is_empty() || c.contains(&0)) {
             return Err("every core needs a clock");
         }
         let mut lcm = 1u64;
-        for &f in hz {
+        for &f in clocks.iter().flat_map(|c| c.iter()) {
             lcm = (lcm / gcd(lcm, f))
                 .checked_mul(f)
                 .ok_or("the clocks' least common multiple overflows")?;
         }
-        let n = hz.len();
+        let n = clocks.len();
+        let first = |c: &[u64]| Seg {
+            cycle: 0,
+            tick: 0,
+            k: lcm / c[0],
+        };
         let mut w = Box::new(Wires {
             abi: JnWires {
                 size: std::mem::size_of::<JnWires>() as u32,
@@ -135,10 +191,19 @@ impl Wires {
                 level: w_level,
                 drive_port: None,
                 port: None,
+                clock: Some(w_clock),
             },
-            k: hz.iter().map(|&f| lcm / f).collect(),
+            clocks: clocks.iter().map(|c| c.to_vec()).collect(),
+            segs: clocks
+                .iter()
+                .map(|c| RefCell::new(vec![first(c)]))
+                .collect(),
+            last: clocks.iter().map(|c| Cell::new(first(c))).collect(),
+            limit: (0..n).map(|_| Cell::new(u64::MAX)).collect(),
+            limit_cycle: (0..n).map(|_| Cell::new(u64::MAX)).collect(),
+            changes: Cell::new(0),
+            start_cycle: (0..n).map(|_| Cell::new(0)).collect(),
             offset: (0..n).map(|_| Cell::new(0)).collect(),
-            start: (0..n).map(|_| Cell::new(0)).collect(),
             log: (0..n).map(|_| RefCell::new(vec![(0, 0)])).collect(),
             laggers: Cell::new(None),
             catching: Cell::new(false),
@@ -155,12 +220,95 @@ impl Wires {
     }
 
     pub fn cores(&self) -> usize {
-        self.k.len()
+        self.clocks.len()
     }
 
-    /// Ticks per cycle of `core`.
+    /// The clocks `core` may run at.
+    pub fn clocks(&self, core: usize) -> &[u64] {
+        &self.clocks[core]
+    }
+
+    /// Ticks per cycle of `core` at its current instruction.
     pub fn ticks_per_cycle(&self, core: usize) -> u64 {
-        self.k[core]
+        self.seg(core, self.start_cycle[core].get()).k
+    }
+
+    /// `core`'s clock in Hz at its current instruction.
+    pub fn hz(&self, core: usize) -> u64 {
+        self.lcm / self.ticks_per_cycle(core)
+    }
+
+    fn seg(&self, core: usize, cycles: u64) -> Seg {
+        let last = self.last[core].get();
+        if cycles >= last.cycle {
+            return last;
+        }
+        let segs = self.segs[core].borrow();
+        *segs
+            .iter()
+            .rev()
+            .find(|g| g.cycle <= cycles)
+            .unwrap_or(&segs[0])
+    }
+
+    /// The tick `core`'s CPU cycle `cycles` starts on.
+    #[inline(always)]
+    pub fn tick_of(&self, core: usize, cycles: u64) -> u64 {
+        let last = self.last[core].get();
+        if cycles >= last.cycle {
+            last.at(cycles)
+        } else {
+            self.seg(core, cycles).at(cycles)
+        }
+    }
+
+    /// The first CPU cycle of `core` starting on or after tick `at`.
+    fn cycle_at(&self, core: usize, at: u64) -> u64 {
+        let last = self.last[core].get();
+        if at >= last.tick {
+            return last.cycle + (at - last.tick).div_ceil(last.k);
+        }
+        let segs = self.segs[core].borrow();
+        let g = segs.iter().rev().find(|g| g.tick <= at).unwrap_or(&segs[0]);
+        g.cycle + (at.saturating_sub(g.tick)).div_ceil(g.k)
+    }
+
+    /// Run `core` at `hz` from its CPU cycle `cycles` on, replacing any change planned from
+    /// there; `cycles` may not be before its current instruction.
+    pub fn set_clock(&self, core: u32, hz: u64, cycles: u64) -> Result<(), &'static str> {
+        let c = core as usize;
+        if !self.clocks.get(c).is_some_and(|f| f.contains(&hz)) {
+            return Err("not one of the core's clocks");
+        }
+        if cycles < self.start_cycle[c].get() {
+            return Err("a clock change in the past");
+        }
+        let mut segs = self.segs[c].borrow_mut();
+        let k = self.lcm / hz;
+        match segs.iter().rposition(|g| g.cycle < cycles) {
+            None => {
+                segs.truncate(1);
+                segs[0].k = k;
+            }
+            Some(i) => {
+                segs.truncate(i + 1);
+                let prev = segs[i];
+                if prev.k != k {
+                    segs.push(Seg {
+                        cycle: cycles,
+                        tick: prev.at(cycles),
+                        k,
+                    });
+                }
+            }
+        }
+        self.last[c].set(*segs.last().expect("nonempty"));
+        drop(segs);
+        self.changes.set(self.changes.get() + 1);
+        if self.limit[c].get() != u64::MAX {
+            self.limit_cycle[c].set(self.cycle_at(c, self.limit[c].get()));
+        }
+        Ok(())
     }
 
     /// Attach `m`'s devices as `core`'s, `m` entered: machine cycle `t` is CPU cycle
@@ -172,15 +320,21 @@ impl Wires {
         unsafe { m.attach(&self.abi, core) };
     }
 
-    /// `core`'s instruction starting on its cycle `cycles`.
+    /// `core`'s instruction starting on its cycle `cycles`: false, and the instruction is not
+    /// to run, when a lagger catching up has reached the tick it catches up to.
     #[inline(always)]
-    pub fn started(&self, core: u32, cycles: u64) {
-        self.start[core as usize].set(cycles * self.k[core as usize]);
+    pub fn started(&self, core: u32, cycles: u64) -> bool {
+        let c = core as usize;
+        if cycles >= self.limit_cycle[c].get() {
+            return false;
+        }
+        self.start_cycle[c].set(cycles);
+        true
     }
 
     fn tick(&self, core: u32, t: u64) -> u64 {
         let c = core as usize;
-        t.wrapping_sub(self.offset[c].get()) * self.k[c]
+        self.tick_of(c, t.wrapping_sub(self.offset[c].get()))
     }
 
     /// `core`'s drives as of tick `at`.
@@ -210,16 +364,28 @@ impl Wires {
         // touch while the leader runs, and cleared them after.
         let cores = unsafe { std::slice::from_raw_parts_mut(cores as *mut Box<dyn Core>, n) };
         if n == 1 {
-            let until = s.div_ceil(self.k[1]);
+            let until = self.cycle_at(1, s);
             if cores[0].cycles() < until {
-                cores[0].run(until, self);
+                self.limit[1].set(s);
+                self.limit_cycle[1].set(until);
+                loop {
+                    let changes = self.changes.get();
+                    cores[0].run(self.limit_cycle[1].get(), self);
+                    if self.changes.get() == changes
+                        || cores[0].cycles() >= self.limit_cycle[1].get()
+                    {
+                        break;
+                    }
+                }
+                self.limit[1].set(u64::MAX);
+                self.limit_cycle[1].set(u64::MAX);
             }
         } else {
             loop {
                 let next = cores
                     .iter()
                     .enumerate()
-                    .map(|(i, c)| (c.cycles() * self.k[i + 1], i))
+                    .map(|(i, c)| (self.tick_of(i + 1, c.cycles()), i))
                     .filter(|&(at, _)| at < s)
                     .min();
                 let Some((_, i)) = next else { break };
@@ -236,7 +402,7 @@ impl Wires {
             return;
         }
         if core == 0 {
-            self.catch_up(self.start[0].get());
+            self.catch_up(self.tick_of(0, self.start_cycle[0].get()));
         }
         let at = self.tick(core, t);
         let mut log = self.log[core as usize].borrow_mut();
@@ -256,22 +422,35 @@ impl Wires {
     /// Whether `line` is high for `core`'s device on its machine cycle `t`.
     pub fn level(&self, core: u32, line: u32, t: u64) -> bool {
         if core == 0 {
-            self.catch_up(self.start[0].get());
+            self.catch_up(self.tick_of(0, self.start_cycle[0].get()));
         }
         line >= LINES || self.low_at(self.tick(core, t)) >> line & 1 == 0
     }
 
-    /// Forget drives no core can read any more: those before `at` but the last.
+    /// Forget drives and clocks no core can reach any more: those before `at` but the last.
     fn trim(&self, at: u64) {
         for log in &self.log {
             let mut log = log.borrow_mut();
             let keep = log.iter().rposition(|e| e.0 <= at).unwrap_or(0);
             log.drain(..keep);
         }
+        for segs in &self.segs {
+            let mut segs = segs.borrow_mut();
+            let keep = segs.iter().rposition(|g| g.tick <= at).unwrap_or(0);
+            segs.drain(..keep);
+        }
     }
 
     fn save(&self, out: &mut Vec<u8>) {
         for (c, log) in self.log.iter().enumerate() {
+            out.extend(self.start_cycle[c].get().to_le_bytes());
+            let segs = self.segs[c].borrow();
+            out.extend((segs.len() as u64).to_le_bytes());
+            for g in segs.iter() {
+                for v in [g.cycle, g.tick, g.k] {
+                    out.extend(v.to_le_bytes());
+                }
+            }
             out.extend(self.offset[c].get().to_le_bytes());
             let log = log.borrow();
             out.extend((log.len() as u64).to_le_bytes());
@@ -284,6 +463,26 @@ impl Wires {
 
     fn load(&self, s: &mut &[u8]) -> Result<(), &'static str> {
         for c in 0..self.cores() {
+            let start = take_u64(s)?;
+            let n = take_u64(s)? as usize;
+            if n == 0 || n > s.len() / 24 {
+                return Err("a clock log cut short");
+            }
+            let mut segs = Vec::with_capacity(n);
+            for _ in 0..n {
+                let g = Seg {
+                    cycle: take_u64(s)?,
+                    tick: take_u64(s)?,
+                    k: take_u64(s)?,
+                };
+                if !self.clocks[c].iter().any(|&f| f * g.k == self.lcm) {
+                    return Err("a clock the core does not have");
+                }
+                segs.push(g);
+            }
+            self.start_cycle[c].set(start);
+            self.last[c].set(*segs.last().expect("nonempty"));
+            *self.segs[c].borrow_mut() = segs;
             self.offset[c].set(take_u64(s)?);
             let n = take_u64(s)? as usize;
             if n == 0 || n > s.len() / 12 {
@@ -343,14 +542,12 @@ impl Core for CpuCore<'_> {
         match self.machine.as_deref_mut() {
             Some(m) => {
                 let mut dev = DevBus::new(&mut bus, m);
-                while cpu.cycles < until {
-                    wires.started(i, cpu.cycles);
+                while cpu.cycles < until && wires.started(i, cpu.cycles) {
                     cpu.step(&mut dev);
                 }
             }
             None => {
-                while cpu.cycles < until {
-                    wires.started(i, cpu.cycles);
+                while cpu.cycles < until && wires.started(i, cpu.cycles) {
                     cpu.step(&mut bus);
                 }
             }
@@ -408,7 +605,7 @@ pub struct System<'a> {
     pub quantum: u64,
 }
 
-const STATE_VERSION: u32 = 1;
+const STATE_VERSION: u32 = 2;
 
 impl<'a> System<'a> {
     /// The system of `cores` on `wires` (made for their clocks, in order).
@@ -420,12 +617,11 @@ impl<'a> System<'a> {
         if quantum == 0 {
             return Err("the quantum must be positive");
         }
-        let clocks: Vec<u64> = cores.iter().map(|c| c.hz()).collect();
-        if clocks.len() != wires.cores()
-            || clocks
+        if cores.len() != wires.cores()
+            || cores
                 .iter()
                 .enumerate()
-                .any(|(i, &f)| wires.lcm / f != wires.k[i])
+                .any(|(i, c)| !wires.clocks[i].contains(&c.hz()))
         {
             return Err("wires made for other clocks");
         }
@@ -442,7 +638,7 @@ impl<'a> System<'a> {
 
     /// The tick the leader's next instruction starts on.
     pub fn now(&self) -> u64 {
-        self.cores[0].cycles() * self.wires.k[0]
+        self.wires.tick_of(0, self.cores[0].cycles())
     }
 
     /// Run the leader `cycles` more cycles, to the first instruction boundary at or past
@@ -464,11 +660,11 @@ impl<'a> System<'a> {
             }
             let q = ((c / self.quantum + 1) * self.quantum).min(end);
             leader.run(q, self.wires);
-            let s = leader.cycles() * self.wires.k[0];
+            let s = self.wires.tick_of(0, leader.cycles());
             self.wires.started(0, leader.cycles());
             self.wires.catch_up(s);
             let low = (1..n)
-                .map(|i| unsafe { &*base.add(i) }.cycles() * self.wires.k[i])
+                .map(|i| self.wires.tick_of(i, unsafe { &*base.add(i) }.cycles()))
                 .fold(s, u64::min);
             self.wires.trim(low);
         }
@@ -479,10 +675,10 @@ impl<'a> System<'a> {
     pub fn save(&mut self) -> Vec<u8> {
         let mut out = STATE_VERSION.to_le_bytes().to_vec();
         out.extend((self.cores.len() as u64).to_le_bytes());
-        for c in &mut self.cores {
+        for (i, c) in self.cores.iter_mut().enumerate() {
             let mut s = Vec::new();
             c.save(&mut s);
-            out.extend(c.hz().to_le_bytes());
+            out.extend((self.wires.clocks[i].len() as u64).to_le_bytes());
             out.extend((s.len() as u64).to_le_bytes());
             out.extend(s);
         }
@@ -500,8 +696,8 @@ impl<'a> System<'a> {
             return Err("a system state of other cores");
         }
         let mut parts = Vec::new();
-        for c in &self.cores {
-            if take_u64(&mut s)? != c.hz() {
+        for clocks in &self.wires.clocks {
+            if take_u64(&mut s)? != clocks.len() as u64 {
                 return Err("a system state of other clocks");
             }
             let n = take_u64(&mut s)? as usize;

@@ -55,6 +55,10 @@ typedef struct jn_wires {
                      uint8_t out, uint8_t ddr, uint64_t t);
   uint8_t (*port)(const struct jn_wires *w, uint32_t core, uint32_t port,
                   uint64_t t);
+  /* run the core at hz from machine cycle t on: 1, or 0 when hz is not one of
+   * its clocks or t is past; present when size covers it */
+  uint32_t (*clock)(const struct jn_wires *w, uint32_t core, uint64_t hz,
+                    uint64_t t);
 } jn_wires;
 
 typedef struct jn_device_ops {

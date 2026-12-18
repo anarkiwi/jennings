@@ -195,8 +195,9 @@ of the devices that hold it and the host's sources.
 
 A device on a CPU of a system of several ([multicpu.md](multicpu.md)) reaches the lines the
 CPUs share through `attach` (ABI 3), called with the system's `jn_wires` and the instance's
-core as the system connects its machine, and with NULL as it leaves. A device without wires
-leaves `attach` NULL. A Python device has `attach(wires)`.
+core as the system connects its machine, and with NULL as it leaves. Through them it drives and
+senses the lines and can change its core's clock. A device without wires leaves `attach` NULL.
+A Python device has `attach(wires)`.
 
 ## The call schedule
 

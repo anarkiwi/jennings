@@ -147,7 +147,7 @@ impl PyMem {
 }
 
 /// A Python device's view of the wires of the system it runs in (``attach``):
-/// ``drive(line, low, t)`` and ``level(line, t)`` on its machine cycle ``t``.
+/// ``drive(line, low, t)``, ``level(line, t)`` and ``clock(hz, t)`` on its machine cycle ``t``.
 #[pyclass(module = "jennings._core", name = "Wires", frozen)]
 pub struct PyWires {
     w: usize,
@@ -176,6 +176,12 @@ impl PyWires {
     /// Whether ``line`` is high on machine cycle ``t``.
     fn level(&self, line: u32, t: u64) -> PyResult<bool> {
         Ok(self.wire()?.level(line, t))
+    }
+
+    /// Run the core at ``hz`` from machine cycle ``t`` on; False when ``hz`` is not one of
+    /// its clocks or ``t`` is before its current instruction.
+    fn clock(&self, hz: u64, t: u64) -> PyResult<bool> {
+        Ok(self.wire()?.clock(hz, t))
     }
 }
 

@@ -15,6 +15,8 @@ from helpers import machine_state
 
 ORG, PORT, IRQ_AT = 0x1000, 0xDD00, 0x2000
 PAL, DRIVE = 985_248, 1_000_000
+#: The clocks a core of each position may switch between, as a 1571 does.
+SWITCHED = ([PAL, 2 * PAL], [DRIVE, 2 * DRIVE], [1_022_727, 2_045_454])
 OPS = (
     "LDA $DD00",
     "STA $DD00",
@@ -32,9 +34,9 @@ OPS = (
 )
 
 
-def program(rng, n=24):
+def program(rng, n=24, ops=OPS):
     """A loop of ``n`` random instructions on the port, ending in ``JMP`` to its start."""
-    body = [rng.choice(OPS).format(rng.randrange(0x10, 0x100)) for _ in range(n)]
+    body = [rng.choice(ops).format(rng.randrange(0x10, 0x100)) for _ in range(n)]
     return "start: " + "\n".join(body) + "\nJMP start"
 
 
@@ -52,12 +54,14 @@ def mpu_with(src, irq=False):
     return mpu
 
 
-def build(srcs, quantum, irq_line=None):
+def build(srcs, quantum, irq_line=None, switched=False):
     cores = []
     for i, (src, hz) in enumerate(zip(srcs, (PAL, DRIVE, 1_022_727))):
         line = irq_line if i == 0 else None
         mpu = mpu_with(src, irq=line is not None)
-        cores.append((mpu, hz, M.Machine([M.Port(PORT, irq_line=line)], period=10**9)))
+        clocks = SWITCHED[i] if switched else None
+        port = M.Port(PORT, irq_line=line, clocks=clocks)
+        cores.append((mpu, clocks or hz, M.Machine([port], period=10**9)))
     return System(cores, quantum)
 
 
@@ -73,6 +77,45 @@ def test_catch_up_matches_lockstep(seed, n):
         system.run(4000)
         runs.append([machine_state(m) for m in system.mpus] + [system.low])
     assert runs[0] == runs[1] == runs[2]
+
+
+@pytest.mark.parametrize("seed", range(8))
+@pytest.mark.parametrize("n", [2, 3])
+def test_clock_switches_at_random_points_match_lockstep(seed, n):
+    """Each core switches between two clocks by writing ``$DD01`` at random points."""
+    rng = random.Random(100 + seed)
+    ops = OPS + ("STA $DD01", "STX $DD01", "INC $DD01")
+    srcs = [program(rng, ops=ops) for _ in range(n)]
+    runs = []
+    for quantum in (1, 97, 20_000):
+        system = build(srcs, quantum, irq_line=3 if seed % 2 else None, switched=True)
+        system.run(4000)
+        runs.append([machine_state(m) for m in system.mpus] + [system.low, system.clocks])
+    assert runs[0] == runs[1] == runs[2]
+    fixed = build(srcs, 97, irq_line=3 if seed % 2 else None)
+    fixed.run(4000)
+    assert [m.processorCycles for m in fixed.mpus] != [s[0][6] for s in runs[0][:n]]
+
+
+def test_a_switched_clock_runs_the_lagger_at_its_new_rate():
+    system = build(["start: NOP\nJMP start"] * 2, 1000, switched=True)
+    assert system.clocks == [PAL, DRIVE]
+    system.run(10_000)
+    lag = system.mpus[1].processorCycles
+    system.set_clock(1, 2 * DRIVE)
+    assert system.clocks == [PAL, DRIVE]
+    system.run(10_000)
+    assert system.clocks == [PAL, 2 * DRIVE]
+    more = system.mpus[1].processorCycles - lag
+    assert abs(more - 2 * 10_000 * DRIVE / PAL) < 8
+    saved = system.save()
+    system.set_clock(1, DRIVE)
+    system.run(1000)
+    system.load(saved)
+    assert system.clocks == [PAL, 2 * DRIVE]
+    for core, hz, cycles in ((1, 3 * DRIVE, None), (5, DRIVE, None), (1, DRIVE, 0)):
+        with pytest.raises(ValueError):
+            system.set_clock(core, hz, cycles)
 
 
 def test_a_lagger_never_runs_past_the_leader():
