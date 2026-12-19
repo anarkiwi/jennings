@@ -263,6 +263,18 @@ impl Src {
         }
     }
 
+    /// This source as [`Src::trim`] at `cut` leaves it, its first entry moved up to `cut`:
+    /// the same for every history that agrees from `cut` on.
+    pub fn cut(&self, cut: u64) -> Src {
+        let mut s = self.clone();
+        s.trim(cut);
+        s.log[0].0 = s.log[0].0.max(cut);
+        if let Kind::Gate { armed, .. } = &mut s.kind {
+            armed[0].0 = armed[0].0.max(cut);
+        }
+        s
+    }
+
     pub fn save(&self, out: &mut Vec<u8>) {
         match &self.kind {
             Kind::Core => out.push(0),

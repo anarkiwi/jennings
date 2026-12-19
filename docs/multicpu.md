@@ -178,6 +178,11 @@ cores and clocks, between runs, and changes nothing when the state does not read
 
 Drives older than any read can reach are forgotten at points on a fixed grid of ticks, so
 the same run from the same state saves the same bytes however the state was reached.
+`Wires::save_canonical(at)` saves as if the drives and clocks were trimmed at
+`Wires::horizon(at)`: `at` less the history kept, or less the longest rise time and read
+jitter when those are longer, so no read from `at` on reaches behind it. Each source's first
+entry and each gate's first arming move up to that tick, so wires that agree from there on
+save the same bytes whatever their past; `Wires::load` takes the result.
 
 ## Python
 

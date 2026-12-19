@@ -1183,10 +1183,32 @@ impl Wires {
         self.load_from(&mut s, true)
     }
 
+    /// The tick before which no read from tick `at` on can reach: `at` less the history
+    /// kept, or the longest rise time and read jitter when they are longer.
+    pub fn horizon(&self, at: u64) -> u64 {
+        at.saturating_sub(self.keep())
+    }
+
+    /// [`Wires::save`] as if the drives and clocks were trimmed at [`Wires::horizon`]`(at)`:
+    /// the same bytes for wires that agree from there on, however much history each kept.
+    /// `at` is no earlier than the slowest core's next instruction. [`Wires::load`] takes it.
+    pub fn save_canonical(&self, at: u64) -> Vec<u8> {
+        let mut out = STATE_VERSION.to_le_bytes().to_vec();
+        out.extend((self.cores() as u64).to_le_bytes());
+        self.save_cut(&mut out, Some(self.horizon(at)));
+        out
+    }
+
     fn save_into(&self, out: &mut Vec<u8>) {
+        self.save_cut(out, None);
+    }
+
+    fn save_cut(&self, out: &mut Vec<u8>, cut: Option<u64>) {
         for c in 0..self.cores() {
             out.extend(self.start_cycle[c].get().to_le_bytes());
             let segs = self.segs[c].borrow();
+            let from = cut.map_or(0, |t| segs.iter().rposition(|g| g.tick <= t).unwrap_or(0));
+            let segs = &segs[from..];
             out.extend((segs.len() as u64).to_le_bytes());
             for g in segs.iter() {
                 for v in [g.cycle, g.tick, g.k] {
@@ -1207,7 +1229,10 @@ impl Wires {
         let src = self.src.borrow();
         out.extend((src.len() as u64).to_le_bytes());
         for s in src.iter() {
-            s.save(out);
+            match cut {
+                Some(t) => s.cut(t).save(out),
+                None => s.save(out),
+            }
         }
     }
 

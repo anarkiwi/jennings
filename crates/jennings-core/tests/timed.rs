@@ -402,3 +402,74 @@ fn a_run_from_a_loaded_state_saves_the_same_bytes() {
     assert_eq!(runs[0], runs[1]);
     assert!(runs[0].1.len() < state.len());
 }
+
+#[test]
+fn a_canonical_save_is_the_same_for_wires_that_agree_from_its_horizon_on() {
+    let toggles: Vec<(u64, u32)> = (1..300).map(|i| (i * 331, i as u32 & 3)).collect();
+    let make = || {
+        let w = Wires::new(&[1, 2]).expect("wires");
+        let host = w.add_source();
+        w.set_rise(1, 40).expect("rise");
+        w.set_history(500);
+        w.schedule(host, None, &toggles, 3).expect("host");
+        w
+    };
+    let (ma, mb) = (FlatMemory::new(), FlatMemory::new());
+    let (mut a0, mut a1, mut b0, mut b1) = (Cpu::new(), Cpu::new(), Cpu::new(), Cpu::new());
+    let (wa, wb) = (make(), make());
+    let mut sa = System::new(
+        &wa,
+        vec![nop_core(&mut a0, &ma, 1, 0), nop_core(&mut a1, &ma, 2, 1)],
+        50,
+    )
+    .expect("system");
+    let mut sb = System::new(
+        &wb,
+        vec![nop_core(&mut b0, &mb, 1, 0), nop_core(&mut b1, &mb, 2, 1)],
+        7,
+    )
+    .expect("system");
+    sa.run(20_000);
+    let whole = sa.save();
+    sb.load(&whole).expect("load");
+    let at = sa.now();
+    assert_eq!(wa.horizon(at), at - 500);
+    let canon = wa.save_canonical(at);
+    assert!(canon.len() < wa.save().len());
+    wb.load(&canon).expect("canonical load");
+    assert_ne!(wa.save(), wb.save());
+    assert_eq!(wb.save_canonical(at), canon);
+    assert_eq!(wb.save_canonical(at), wb.save_canonical(at));
+    for (mask, limit) in [(1, 60_000), (2, 70_000), (3, 90_000)] {
+        assert_eq!(sa.run_until(mask, limit), sb.run_until(mask, limit));
+        assert_eq!(sa.now(), sb.now());
+        let at = sa.now();
+        assert_eq!(wa.save_canonical(at), wb.save_canonical(at));
+        for t in [at - 40, at, at + 300] {
+            assert_eq!(wa.low_at(t), wb.low_at(t));
+        }
+    }
+}
+
+#[test]
+fn a_canonical_save_forgets_a_past_no_read_can_reach() {
+    let canon = |pulse: bool, armed: bool| {
+        let w = Wires::new(&[1]).expect("wires");
+        let host = w.add_source();
+        w.set_history(100);
+        if pulse {
+            w.drive_source(host, 2, true, 10).expect("assert");
+            w.drive_source(host, 2, false, 20).expect("release");
+        }
+        w.gate(0, 3, 4, armed, 30).expect("gate");
+        w.gate(0, 3, 4, false, 40).expect("gate");
+        (w.save_canonical(1_000), w.save())
+    };
+    let (quiet, quiet_all) = canon(false, false);
+    let (busy, busy_all) = canon(true, true);
+    assert_ne!(quiet_all, busy_all);
+    assert_eq!(quiet, busy);
+    let w = Wires::new(&[1]).expect("wires");
+    w.load(&busy).expect("load");
+    assert_eq!(w.save_canonical(1_000), quiet);
+}
