@@ -1372,7 +1372,7 @@ impl<B: Bus> Bus for DevBus<'_, B> {
 
     #[inline]
     fn begin(&mut self, cpu: &Cpu) {
-        let op = self.inner.peek(cpu.pc);
+        let op = self.inner.fetched(cpu.pc);
         let tm = &TIMING[op as usize];
         self.tm = tm;
         self.t0 = self.m.time(cpu.cycles);
@@ -1383,10 +1383,10 @@ impl<B: Bus> Bus for DevBus<'_, B> {
             2 => cpu.y,
             _ => 0,
         };
-        let b1 = self.inner.peek(cpu.pc.wrapping_add(1)) as u16;
+        let b1 = self.inner.fetched(cpu.pc.wrapping_add(1)) as u16;
         self.base = match tm.mode {
             ZP..=ZPY | INDX | INDY => b1,
-            ABS..=ABSY => b1 | (self.inner.peek(cpu.pc.wrapping_add(2)) as u16) << 8,
+            ABS..=ABSY => b1 | (self.inner.fetched(cpu.pc.wrapping_add(2)) as u16) << 8,
             _ => 0,
         };
         self.settle_quiet();
@@ -1761,6 +1761,43 @@ mod tests {
         cpu.i = 0;
         cpu.step(&mut bus);
         assert_eq!(cpu.pc, 0x2001, "the read acknowledged it");
+    }
+
+    /// [`logged`] with the code in a ROM image over RAM holding zeros.
+    fn logged_from_rom(code: &[u8], x: u8, y: u8) -> Vec<Seen> {
+        let log = Log::default();
+        let dev = export(log.clone(), &[part(0xB000, 0xB100, 0)], 0);
+        let mem = crate::FlatMemory::new();
+        mem.set_ram(0x20, 0xF0);
+        mem.set_ram(0x21, 0xB0);
+        let mut rom = vec![0u8; 0x1000];
+        rom[..code.len()].copy_from_slice(code);
+        mem.set_page((PLAY >> 12) as u8, Some(&rom));
+        let mut m = machine(&[&dev], &[1000]);
+        let mut cpu = Cpu::new();
+        (cpu.pc, cpu.x, cpu.y) = (PLAY, x, y);
+        let mut hooks = crate::flat::NoHooks;
+        let mut flat = mem.bus(&mut hooks);
+        let mut bus = DevBus::new(&mut flat, &mut m);
+        bus.entry(0);
+        cpu.step(&mut bus);
+        let got = log.0.lock().unwrap().clone();
+        got
+    }
+
+    #[test]
+    fn code_in_rom_decodes_as_it_runs_not_as_the_ram_beneath() {
+        for (code, x, y) in [
+            (&[0xAD, 0x12, 0xB0][..], 0, 0),
+            (&[0xBD, 0xF0, 0xB0][..], 0x20, 0),
+            (&[0x9D, 0x10, 0xB0][..], 0x01, 0),
+            (&[0xB1, 0x20][..], 0, 0x30),
+            (&[0xFE, 0x10, 0xB0][..], 0x02, 0),
+        ] {
+            let want = logged(code, x, y);
+            assert!(!want.is_empty());
+            assert_eq!(logged_from_rom(code, x, y), want, "{code:02X?}");
+        }
     }
 
     #[test]
