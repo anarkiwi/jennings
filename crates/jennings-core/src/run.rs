@@ -1,27 +1,35 @@
 //! Run-until drivers: step a [`Cpu`] until a stop condition, checked per instruction.
 
+use std::cell::Cell;
+use std::sync::Arc;
+
 use crate::breaks::{Breaks, Hit};
 use crate::bus::Bus;
 use crate::cpu::Cpu;
 
 /// A set of 16-bit addresses (a 64 Ki-bit bitmap).
 #[derive(Clone)]
-pub struct AddrSet(Box<[u64]>);
+pub struct AddrSet(Arc<[u64; 1024]>);
 
 impl Default for AddrSet {
     fn default() -> Self {
-        AddrSet(vec![0; 1024].into_boxed_slice())
+        AddrSet(Arc::new([0; 1024]))
     }
 }
 
 impl AddrSet {
     pub fn insert(&mut self, a: u16) {
-        self.0[a as usize >> 6] |= 1 << (a & 63);
+        Arc::make_mut(&mut self.0)[a as usize >> 6] |= 1 << (a & 63);
     }
 
     /// Insert every address in the half-open range `[lo, hi)` (`hi` up to `0x10000`).
     pub fn insert_range(&mut self, lo: u32, hi: u32) {
-        (lo..hi.min(0x10000)).for_each(|a| self.insert(a as u16));
+        let hi = hi.min(0x10000);
+        if lo >= hi {
+            return;
+        }
+        let words = Arc::make_mut(&mut self.0);
+        crate::flat::set_range(Cell::from_mut(&mut words[..]).as_slice_of_cells(), lo, hi);
     }
 
     #[inline(always)]

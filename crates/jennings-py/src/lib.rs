@@ -114,7 +114,7 @@ impl Drop for Claim<'_> {
     }
 }
 
-/// 64 KiB banked memory for the native core (`jennings.memory.NativeMemory`).
+/// 65536-byte banked memory for the native core (`jennings.memory.NativeMemory`).
 ///
 /// py65-style ``mem[addr]``/``mem[a:b]`` read through the page table and the
 /// read watches and write through the write watches; the buffer protocol
@@ -178,7 +178,7 @@ fn addrs(it: &Bound<'_, PyAny>) -> PyResult<Vec<u16>> {
         .collect()
 }
 
-/// Half-open spans of a contiguous `range` (wrapped mod 64 KiB like [`Memory::index`]),
+/// Half-open spans of a contiguous `range` (wrapped mod 0x10000 like [`Memory::index`]),
 /// or None for a stepped one.
 fn range_spans(r: &Bound<'_, PyRange>) -> PyResult<Option<Vec<(u32, u32)>>> {
     let (lo, hi) = (r.start()?, r.stop()?);
@@ -233,7 +233,7 @@ impl Memory {
                     "share=True needs a writable, contiguous 64 KiB buffer",
                 ));
             }
-            // SAFETY: writable 64 KiB; `_shared` keeps the export (and its owner) alive and pinned.
+            // SAFETY: 0x10000 writable bytes; `_shared` keeps the export (and its owner) alive and pinned.
             let flat = unsafe { FlatMemory::with_shared_ram(buf.buf_ptr() as *mut u8) };
             return Ok(Memory {
                 flat,
@@ -324,7 +324,7 @@ impl Memory {
         flags: c_int,
     ) -> PyResult<()> {
         let ram = slf.get().flat.ram_cells().as_ptr() as *mut c_void;
-        // SAFETY: the RAM is a 64 KiB `Cell<u8>` box owned by `slf`, which the view keeps alive.
+        // SAFETY: the RAM is a 65536-byte `Cell<u8>` box owned by `slf`, which the view keeps alive.
         if unsafe { ffi::PyBuffer_FillInfo(view, slf.as_ptr(), ram, 0x10000, 0, flags) } == -1 {
             return Err(PyErr::fetch(slf.py()));
         }
@@ -347,7 +347,7 @@ impl Memory {
         Ok(())
     }
 
-    /// Map 4 KiB page `n` to a read-only 4096-byte `image`, or back to RAM with None.
+    /// Map page `n` to a read-only 4096-byte `image`, or back to RAM with None.
     #[pyo3(signature = (n, image=None))]
     fn set_page(&self, n: u8, image: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
         self.owner.check()?;
@@ -375,7 +375,7 @@ impl Memory {
         })
     }
 
-    /// Map `(lo, hi)`, 4 KiB aligned, as I/O; None unmaps.
+    /// Map `(lo, hi)`, aligned to 4096 bytes, as I/O; None unmaps.
     #[setter]
     fn set_io(&self, span: Option<(u32, u32)>) -> PyResult<()> {
         self.owner.check()?;
@@ -857,13 +857,26 @@ type Columns<'py> = (
     Option<[Bound<'py, PyBytes>; 5]>,
 );
 
-fn columns<'py>(py: Python<'py>, t: Trace) -> Columns<'py> {
-    let pc: Vec<u8> = t.pc.iter().flat_map(|v| v.to_le_bytes()).collect();
-    let cycles: Vec<u8> = t.cycles.iter().flat_map(|v| v.to_le_bytes()).collect();
+fn little_endian<'py, T: Copy, const N: usize>(
+    py: Python<'py>,
+    values: &[T],
+    encode: fn(T) -> [u8; N],
+) -> PyResult<Bound<'py, PyBytes>> {
+    PyBytes::new_with(py, values.len() * N, |out| {
+        for (dst, &value) in out.as_chunks_mut::<N>().0.iter_mut().zip(values) {
+            *dst = encode(value);
+        }
+        Ok(())
+    })
+}
+
+fn columns<'py>(py: Python<'py>, t: Trace) -> PyResult<Columns<'py>> {
+    let pc = little_endian(py, &t.pc, u16::to_le_bytes)?;
+    let cycles = little_endian(py, &t.cycles, u64::to_le_bytes)?;
     let regs = t
         .regs
         .then(|| [&t.a, &t.x, &t.y, &t.sp, &t.p].map(|c| PyBytes::new(py, c)));
-    (PyBytes::new(py, &pc), PyBytes::new(py, &cycles), regs)
+    Ok((pc, cycles, regs))
 }
 
 /// A half-open span of the address space, checked.
@@ -1425,7 +1438,7 @@ impl Core {
         }
         let r = r.ok_or_else(plain)?;
         self.finish(r, breaks, brk.as_ref());
-        Ok((r.0, tr.map(|t| columns(py, t))))
+        Ok((r.0, tr.map(|t| columns(py, t)).transpose()?))
     }
 
     /// Why the last ``run_until`` or ``run_to_rts_until`` stopped: ``(reason, pc, addr, value,
@@ -1484,7 +1497,7 @@ impl Core {
                 || stop.load(Ordering::Relaxed) && stop.swap(false, Ordering::Relaxed),
             );
         })?;
-        Ok(columns(py, tr))
+        columns(py, tr)
     }
 
     /// As `run_to_rts_traced`, also returning every data access as a little-endian uint64
@@ -1552,14 +1565,14 @@ impl Core {
             }
         }
         let (log, based) = got.ok_or_else(plain)?;
-        let (pcs, cycles, _) = columns(py, tr);
-        let bytes: Vec<u8> = log.iter().flat_map(|v| v.to_le_bytes()).collect();
-        let based: Vec<u8> = based.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let (pcs, cycles, _) = columns(py, tr)?;
         Ok((
             pcs,
             cycles,
-            PyBytes::new(py, &bytes),
-            bases.then(|| PyBytes::new(py, &based)),
+            little_endian(py, &log, u64::to_le_bytes)?,
+            bases
+                .then(|| little_endian(py, &based, u16::to_le_bytes))
+                .transpose()?,
         ))
     }
 

@@ -1,7 +1,7 @@
-//! A flat 64 KiB memory: RAM, per-4 KiB read-only overlays, I/O blocks,
+//! A flat 65536-byte memory: RAM, per-4096-byte read-only overlays, I/O blocks,
 //! address watch sets and a raster model, with a hook trait for watch hits.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 
 use crate::bus::Bus;
 use crate::cpu::Cpu;
@@ -120,7 +120,7 @@ impl Hooks for NoHooks {}
 /// A beam counter read from the cycle count: `line = cycles / cycles_per_line % lines`.
 ///
 /// `counter` reads the line's low byte; bit `high_bit` of `control` reads the line's bit 8,
-/// the rest of `control` its RAM. Both answer only while their 4 KiB block is mapped I/O.
+/// the rest of `control` its RAM. Both answer only while their 4096-byte block is mapped I/O.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Raster {
     pub counter: u16,
@@ -138,53 +138,72 @@ const W_SUB: u8 = 1;
 const W_OBS: u8 = 2;
 const W_IO: u8 = 4;
 
-/// Bitmap over the 64 KiB address space.
-struct Bits(Box<[Cell<u64>]>);
+/// Set every address in `lo..hi` (`lo < hi <= 0x10000`), a word at a time.
+pub(crate) fn set_range(words: &[Cell<u64>], lo: u32, hi: u32) {
+    let (first, last) = (lo as usize >> 6, (hi - 1) as usize >> 6);
+    for (i, w) in words[first..=last].iter().enumerate() {
+        let from = if i == 0 { lo & 63 } else { 0 };
+        let to = if first + i == last {
+            (hi - 1) % 64 + 1
+        } else {
+            64
+        };
+        w.set(w.get() | (!0u64 >> (64 - (to - from))) << from);
+    }
+}
+
+/// Bitmap over the 16-bit address space.
+struct Bits(OnceCell<Box<[Cell<u64>]>>);
 
 impl Bits {
     fn new() -> Self {
-        Bits((0..1024).map(|_| Cell::new(0)).collect())
+        Bits(OnceCell::new())
+    }
+
+    fn words(&self) -> &[Cell<u64>] {
+        self.0
+            .get_or_init(|| vec![Cell::new(0); BITMAP / 8].into_boxed_slice())
     }
 
     #[inline(always)]
     fn get(&self, a: u16) -> bool {
-        self.0[a as usize >> 6].get() >> (a & 63) & 1 != 0
+        self.0.get().unwrap()[a as usize >> 6].get() >> (a & 63) & 1 != 0
     }
 
     fn set(&self, a: u16, on: bool) {
-        let w = &self.0[a as usize >> 6];
+        if !on && self.0.get().is_none() {
+            return;
+        }
+        let w = &self.words()[a as usize >> 6];
         let m = 1u64 << (a & 63);
         w.set(if on { w.get() | m } else { w.get() & !m });
     }
 
-    /// Set every address in `lo..hi` (`lo < hi <= 0x10000`), a word at a time.
-    fn set_range(&self, lo: u32, hi: u32) {
-        let (first, last) = (lo as usize >> 6, (hi - 1) as usize >> 6);
-        for (i, w) in self.0[first..=last].iter().enumerate() {
-            let from = if i == 0 { lo & 63 } else { 0 };
-            let to = if first + i == last {
-                (hi - 1) % 64 + 1
-            } else {
-                64
-            };
-            w.set(w.get() | (!0u64 >> (64 - (to - from))) << from);
-        }
-    }
-
     fn clear_page(&self, page: usize) {
-        self.0[page * 4..page * 4 + 4].iter().for_each(|w| w.set(0));
+        self.words()[page * 4..page * 4 + 4]
+            .iter()
+            .for_each(|w| w.set(0));
     }
 
     fn page_any(&self, page: usize) -> bool {
-        self.0[page * 4..page * 4 + 4].iter().any(|w| w.get() != 0)
+        self.0
+            .get()
+            .is_some_and(|words| words[page * 4..page * 4 + 4].iter().any(|w| w.get() != 0))
     }
 
     fn save(&self, out: &mut Vec<u8>) {
-        out.extend(self.0.iter().flat_map(|w| w.get().to_le_bytes()));
+        if let Some(words) = self.0.get() {
+            out.extend(words.iter().flat_map(|w| w.get().to_le_bytes()));
+        } else {
+            out.resize(out.len() + BITMAP, 0);
+        }
     }
 
     fn load(&self, words: &[u8]) {
-        for (w, b) in self.0.iter().zip(words.as_chunks::<8>().0) {
+        if self.0.get().is_none() && words.iter().all(|&b| b == 0) {
+            return;
+        }
+        for (w, b) in self.words().iter().zip(words.as_chunks::<8>().0) {
             w.set(u64::from_le_bytes(*b));
         }
     }
@@ -206,7 +225,7 @@ impl Bits {
         for (lo, hi) in ranges {
             let hi = hi.min(0x10000);
             if lo < hi {
-                self.set_range(lo, hi);
+                set_range(self.words(), lo, hi);
                 pages[lo as usize >> 8..=(hi - 1) as usize >> 8]
                     .iter()
                     .for_each(|c| c.set(c.get() | flag));
@@ -263,7 +282,7 @@ fn cells(n: usize) -> Box<[Cell<u8>]> {
     (0..n).map(|_| Cell::new(0)).collect()
 }
 
-/// A pointer to a live 64 KiB `Cell<u8>` array (RAM or the overlay shadow).
+/// A pointer to a live 65536-byte `Cell<u8>` array (RAM or the overlay shadow).
 #[derive(Clone, Copy)]
 struct Base(*const Cell<u8>);
 
@@ -271,7 +290,7 @@ struct Base(*const Cell<u8>);
 // which the embedder already serialises.
 unsafe impl Send for Base {}
 
-/// The 64 KiB RAM: owned, or borrowed from an external writable buffer, read through one pointer.
+/// The 65536-byte RAM: owned, or borrowed from an external writable buffer, read through one pointer.
 struct Ram {
     ptr: *const Cell<u8>,
     _owned: Option<Box<[Cell<u8>]>>,
@@ -296,7 +315,7 @@ impl std::ops::Deref for Ram {
 
     #[inline(always)]
     fn deref(&self) -> &[Cell<u8>] {
-        // SAFETY: `ptr` is valid for 64 KiB while `self` lives.
+        // SAFETY: `ptr` is valid for 0x10000 bytes while `self` lives.
         unsafe { std::slice::from_raw_parts(self.ptr, 0x10000) }
     }
 }
@@ -338,15 +357,15 @@ struct Hot {
     _after: [u64; 16],
 }
 
-/// 64 KiB RAM plus a page table of sixteen 4 KiB pages.
+/// 65536-byte RAM plus a page table of sixteen 4096-byte pages.
 ///
 /// Reads of an overlaid page come from its image, writes always reach RAM
 /// (ROM over RAM). Mutation goes through `&self`, so a hook may
 /// rebank, poke or (un)watch from inside an access.
 pub struct FlatMemory {
     ram: Ram,
-    shadow: Box<[Cell<u8>]>,
-    /// Per 4 KiB block, the 64 KiB array fetches read: RAM, or `shadow` when overlaid.
+    shadow: OnceCell<Box<[Cell<u8>]>>,
+    /// Per 4096-byte block, the 65536-byte array fetches read: RAM, or `shadow` when overlaid.
     fetch_base: [Cell<Base>; 16],
     rpage: [Cell<u8>; 256],
     wpage: [Cell<u8>; 256],
@@ -355,7 +374,7 @@ pub struct FlatMemory {
     robs: Bits,
     wobs: Bits,
     overlay: Cell<u16>,
-    /// Bit `b` set: 4 KiB block `b` is mapped I/O.
+    /// Bit `b` set: 4096-byte block `b` is mapped I/O.
     io: Cell<u16>,
     raster: Cell<Option<Raster>>,
     /// For the raster: dividers by `cycles_per_line * lines` (a frame) and `cycles_per_line`.
@@ -379,7 +398,7 @@ impl FlatMemory {
         let base = ram.ptr;
         FlatMemory {
             ram,
-            shadow: cells(0x10000),
+            shadow: OnceCell::new(),
             fetch_base: std::array::from_fn(|_| Cell::new(Base(base))),
             rpage: std::array::from_fn(|_| Cell::new(0)),
             wpage: std::array::from_fn(|_| Cell::new(0)),
@@ -396,7 +415,7 @@ impl FlatMemory {
         }
     }
 
-    /// A memory whose RAM is the 64 KiB at `ram`, not a copy.
+    /// A memory whose RAM is the 0x10000 bytes at `ram`, not a copy.
     ///
     /// # Safety
     /// `ram` must be valid for reads and writes of 0x10000 bytes for the life of the
@@ -423,25 +442,26 @@ impl FlatMemory {
         self.ram[addr as usize].set(v)
     }
 
-    /// Map 4 KiB page `page` to read from `image` (exactly 4096 bytes), or back to RAM.
+    /// Map 4096-byte page `page` to read from `image` (exactly 4096 bytes), or back to RAM.
     pub fn set_page(&self, page: u8, image: Option<&[u8]>) {
         let base = (page as usize & 15) << 12;
         let bit = 1u16 << (page & 15);
-        match image {
+        let ptr = match image {
             Some(img) => {
                 assert_eq!(img.len(), 0x1000, "page image must be 4096 bytes");
-                for (c, &b) in self.shadow[base..base + 0x1000].iter().zip(img) {
+                let shadow = self.shadow.get_or_init(|| cells(0x10000));
+                for (c, &b) in shadow[base..base + 0x1000].iter().zip(img) {
                     c.set(b);
                 }
                 self.overlay.set(self.overlay.get() | bit);
+                shadow.as_ptr()
             }
-            None => self.overlay.set(self.overlay.get() & !bit),
-        }
-        self.fetch_base[page as usize & 15].set(Base(if image.is_some() {
-            self.shadow.as_ptr()
-        } else {
-            self.ram.ptr
-        }));
+            None => {
+                self.overlay.set(self.overlay.get() & !bit);
+                self.ram.ptr
+            }
+        };
+        self.fetch_base[page as usize & 15].set(Base(ptr));
         self.refresh_block(page & 15);
     }
 
@@ -450,7 +470,7 @@ impl FlatMemory {
         self.overlay.get() >> (page & 15) & 1 != 0
     }
 
-    /// Map the 4 KiB blocks whose bits are set in `blocks` as I/O: reads/writes there route
+    /// Map the 4096-byte blocks whose bits are set in `blocks` as I/O: reads/writes there route
     /// to the hooks and the raster answers there.
     pub fn set_io(&self, blocks: u16) {
         let changed = self.io.replace(blocks) ^ blocks;
@@ -461,7 +481,7 @@ impl FlatMemory {
         }
     }
 
-    /// The 4 KiB blocks mapped as I/O, one bit each.
+    /// The 4096-byte blocks mapped as I/O, one bit each.
     pub fn io(&self) -> u16 {
         self.io.get()
     }
@@ -530,14 +550,14 @@ impl FlatMemory {
         self.refresh(addr as usize >> 8);
     }
 
-    /// Observe data loads of exactly the union of half-open `ranges` (clamped to 64 KiB).
+    /// Observe data loads of exactly the union of half-open `ranges` (clamped to the address space).
     ///
-    /// Costs the pages previously observed plus the words the ranges cover.
+    /// Costs the currently observed pages plus the words the ranges cover.
     pub fn observe_loads(&self, ranges: impl IntoIterator<Item = (u32, u32)>) {
         self.robs.replace(&self.rpage, R_OBS, ranges);
     }
 
-    /// Observe data stores of exactly the union of half-open `ranges` (clamped to 64 KiB).
+    /// Observe data stores of exactly the union of half-open `ranges` (clamped to the address space).
     pub fn observe_stores(&self, ranges: impl IntoIterator<Item = (u32, u32)>) {
         self.wobs.replace(&self.wpage, W_OBS, ranges);
     }
@@ -587,7 +607,7 @@ impl FlatMemory {
 
     #[inline(always)]
     fn fetch(&self, addr: u16) -> u8 {
-        // SAFETY: every `fetch_base` entry is a live 64 KiB array and `addr` < 0x10000.
+        // SAFETY: every `fetch_base` entry is a live 65536-byte array and `addr` < 0x10000.
         unsafe {
             (*self.fetch_base[addr as usize >> 12]
                 .get()
@@ -599,7 +619,7 @@ impl FlatMemory {
 
     fn mapped<H: Hooks>(&self, h: &mut H, addr: u16) -> u8 {
         if self.overlay.get() >> (addr >> 12) & 1 != 0 {
-            self.shadow[addr as usize].get()
+            self.fetch(addr)
         } else if self.io.get() >> (addr >> 12) & 1 != 0 {
             h.io_read(self, addr)
         } else {
@@ -678,7 +698,7 @@ impl FlatMemory {
         }
     }
 
-    /// A 128-bit digest of the RAM bytes in the half-open `spans` (clamped to 64 KiB), in order:
+    /// A 128-bit digest of the RAM bytes in the half-open `spans` (clamped to the address space), in order:
     /// equal for equal bytes, and for different bytes equal only by collision.
     pub fn digest(&self, spans: impl IntoIterator<Item = (u32, u32)>) -> u128 {
         // SAFETY: `Cell<u8>` has `u8`'s layout and nothing writes RAM during this borrow.
@@ -751,7 +771,11 @@ impl FlatMemory {
         out.extend(self.io.get().to_le_bytes());
         for p in 0..16usize {
             if overlay >> p & 1 != 0 {
-                out.extend(self.shadow[p << 12..(p + 1) << 12].iter().map(Cell::get));
+                out.extend(
+                    self.shadow.get().unwrap()[p << 12..(p + 1) << 12]
+                        .iter()
+                        .map(Cell::get),
+                );
             }
         }
         match self.raster.get() {
@@ -943,6 +967,24 @@ impl Bus for RamBus<'_> {
 #[cfg(test)]
 mod tests {
     use super::{FlatMemory, Recip, WATCHES};
+
+    #[test]
+    fn plain_state_round_trip_keeps_optional_storage_empty() {
+        let m = FlatMemory::new();
+        m.watch_read(1, false);
+        m.load_watches(&m.save_watches()).unwrap();
+        m.load_state(&m.save_state()).unwrap();
+        assert!(m.shadow.get().is_none());
+        for bits in [&m.rsub, &m.wsub, &m.robs, &m.wobs] {
+            assert!(bits.0.get().is_none());
+        }
+        m.watch_write(0xffff, true);
+        assert!(m.wsub.0.get().is_some() && m.rsub.0.get().is_none());
+        m.set_page(15, Some(&[42; 4096]));
+        assert_eq!(m.fetched(0xffff), 42);
+        m.set_page(15, None);
+        assert_eq!(m.fetched(0xffff), m.ram(0xffff));
+    }
 
     #[test]
     fn watches_round_trip_and_rearm_their_pages() {

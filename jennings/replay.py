@@ -2,7 +2,9 @@
 an address (docs/replay.md)."""
 
 import hashlib
-from collections import namedtuple
+from bisect import bisect_right
+from collections import deque, namedtuple
+from operator import attrgetter
 
 from tqdm import tqdm
 
@@ -22,11 +24,11 @@ def _cap(now, target):
 
 
 def _latest(entries, field, at):
-    """The last of ``entries`` whose ``field`` is at or before ``at``."""
-    found = [e for e in entries if getattr(e, field) <= at]
+    """Index of the last of ``entries`` whose ``field`` is at or before ``at``."""
+    found = bisect_right(entries, at, key=attrgetter(field))
     if not found:
         raise ValueError("no checkpoint at or before %s %d" % (field, at))
-    return found[-1]
+    return found - 1
 
 
 class Recorder:
@@ -101,16 +103,13 @@ class Recorder:
             if reason != "cycles" or (end is not None and self.mpu.processorCycles >= end):
                 return reason
 
-    def _base(self, steps):
-        """The latest checkpoint at or before instruction ``steps``."""
-        return _latest(self.checkpoints, "steps", steps)
-
     def seek(self, steps):
         """Replay to just after instruction ``steps`` from the latest checkpoint before it,
         dropping the checkpoints past it."""
-        self._restore(self._base(steps))
+        index = _latest(self.checkpoints, "steps", steps)
+        self._restore(self.checkpoints[index])
         self._to(steps)
-        self.checkpoints = [c for c in self.checkpoints if c.steps <= steps]
+        del self.checkpoints[index + 1 :]
 
     def step_back(self, n=1):
         """Undo the last ``n`` instructions."""
@@ -125,14 +124,18 @@ class Recorder:
         here = self.mpu.steps
         watch = Breakpoints()
         watch.watch(addr, write=True)
-        for cp in reversed([c for c in self.checkpoints if c.steps < here]):
+        end = here
+        for cp in reversed(self.checkpoints):
+            if cp.steps >= here:
+                continue
             self._restore(cp)
             found = None
-            while self._to(here, watch) == "write" and self.mpu.steps < here:
+            while self._to(end, watch) == "write" and self.mpu.steps < here:
                 found = self.mpu.steps, self.mpu.last_stop
             if found is not None:
                 self.seek(found[0])
                 return found[1]
+            end = cp.steps
         self.seek(here)
         return None
 
@@ -263,42 +266,46 @@ class Checkpoints:
                 break
         return self.cycle
 
-    def _base(self, cycle):
-        return _latest(self.saved, "cycle", cycle)
-
     def seek(self, cycle):
         """Replay from the latest checkpoint at or before ``cycle`` to the first instruction
         boundary at or after it, dropping the checkpoints past it; the cycle reached."""
-        m = self._base(cycle).state.clone()
+        index = _latest(self.saved, "cycle", cycle)
+        m = self.saved[index].state.clone()
         self.go(m, cycle)
         self.machine = m
-        self.saved = [c for c in self.saved if c.cycle <= m.cycle]
+        del self.saved[bisect_right(self.saved, m.cycle, lo=index, key=attrgetter("cycle")) :]
         return m.cycle
 
-    def _boundaries(self, m, until):
-        """Step ``m`` an instruction at a time to cycle ``until``, checking checkpoints;
-        each boundary reached."""
-        digests = {c.cycle: c.digest for c in self.saved}
+    def _segments(self):
+        """Checkpoint intervals in reverse order with the expected end digest, if saved."""
+        end, digest = self.cycle, None
+        for cp in reversed(self.saved):
+            if cp.cycle < end:
+                yield cp, end, digest
+            if cp.cycle <= end:
+                end, digest = cp.cycle, cp.digest
+
+    def _boundaries(self, m, until, digest):
+        """Yield instruction boundaries in one segment and verify its saved endpoint."""
         while m.cycle < until:
             before = m.cycle
             self.go(m, before + 1)
             if m.cycle == before:
                 return
-            want = digests.get(m.cycle)
-            if want is not None and want != m.digest():
+            if m.cycle == until and digest is not None and digest != m.digest():
                 raise Nondeterministic("replay differs at cycle %d" % m.cycle)
             yield m.cycle
 
     def step_back(self, n=1):
         """Undo the last ``n`` instructions; the cycle reached."""
-        here = self.cycle
-        for cp in reversed(self.saved):
-            if cp.cycle >= here:
-                continue
-            m = cp.state.clone()
-            marks = [cp.cycle] + list(self._boundaries(m, here))
-            if len(marks) > n:
-                return self.seek(marks[-1 - n])
+        left = n
+        for cp, end, digest in self._segments():
+            capacity = min(left, end - cp.cycle) + 1 if left >= 0 else None
+            marks = deque([cp.cycle], maxlen=capacity)
+            marks.extend(self._boundaries(cp.state.clone(), end, digest))
+            if len(marks) > left:
+                return self.seek(marks[-1 - left])
+            left -= len(marks) - 1
         raise ValueError("fewer than %d instructions since the oldest checkpoint" % n)
 
     def last_change(self, probe):
@@ -306,24 +313,21 @@ class Checkpoints:
         ``probe(machine)``, as a memory read or a register, that the run has since passed;
         the cycle there, or None, leaving the machine here, when none did since the oldest
         checkpoint."""
-        here = self.cycle
-        ends = [c.cycle for c in self.saved[1:]] + [here]
-        segments = [(cp, end) for cp, end in zip(self.saved, ends) if cp.cycle < here]
         shown = tqdm(
-            total=here - segments[0][0].cycle if segments else 0,
+            total=self.cycle - self.start,
             desc="last change",
             unit="cycle",
             disable=not self.progress,
         )
         try:
-            for cp, end in reversed(segments):
+            for cp, end, digest in self._segments():
                 m = cp.state.clone()
                 last, found = probe(m), None
-                for at in self._boundaries(m, min(end, here)):
+                for at in self._boundaries(m, end, digest):
                     value = probe(m)
                     if value != last:
                         found, last = at, value
-                shown.update(min(end, here) - cp.cycle)
+                shown.update(end - cp.cycle)
                 if found is not None:
                     return self.seek(found)
         finally:
