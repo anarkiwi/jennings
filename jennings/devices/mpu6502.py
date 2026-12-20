@@ -11,6 +11,7 @@ from collections import namedtuple
 from cloudchaymber.isa import CYCLES, EXTRA, MODE_TOKEN, OPCODES
 
 from jennings.memory import NativeMemory, ObservableMemory
+from jennings.profile import TraceProfile
 
 # pylint: disable-next=import-error,no-name-in-module
 from jennings._core import Breakpoints, Cancel, Core, Remap
@@ -111,6 +112,10 @@ class Trace:
 
     def __len__(self):
         return len(self.pc)
+
+    def profile(self, sp0, end):
+        """Instruction counts and call costs for this register trace (requires NumPy)."""
+        return TraceProfile(self.pc, self.cycles, self.sp, sp0, end)
 
 
 class Py65:

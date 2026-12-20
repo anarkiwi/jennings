@@ -192,3 +192,22 @@ that places them on its own cycles (vagrant-moses does) or to observe data acces
 native observer does.
 Read and write subscriptions carry over unchanged. `run_to_rts_until(mpu, mem, pc, acc, pcs,
 max_cycles)` becomes `mpu.run_to_rts_until(pc, acc, Breakpoints(pcs), max_cycles)`.
+
+## Trace profiling
+
+Install `jennings[profile]` for NumPy-backed profiling. Save the stack pointer before
+running and the cycle counter on return.
+
+```python
+sp0 = cpu.sp
+reason, trace = cpu.run_until(max_cycles=budget, breaks=breaks, regs=True)
+profile = trace.profile(sp0, cpu.processorCycles)
+counts = profile.hits()
+cycles, calls = profile.subtree({entry})
+```
+
+Each outermost call starts at the entry PC and includes the instruction that raises
+the stack pointer above its entry value. This assumes the stack does not wrap. Open
+calls end at the trace boundary. For runs split at breakpoints, pass the concatenated
+PC, cycle and post-instruction SP columns to
+`jennings.profile.TraceProfile(pc, cycles, sp, sp0, end)`.
