@@ -94,7 +94,7 @@ jobs:
       - name: Test
         run: timeout 2700 docker run --rm --init jennings-native:${{ matrix.python }}
       - name: Runtime imports
-        run: docker build --target runtime --build-arg PYTHON_VERSION=${{ matrix.python }} -f docker/native.Dockerfile .
+        run: docker buildx build --output=type=cacheonly --target runtime --build-arg PYTHON_VERSION=${{ matrix.python }} -f docker/native.Dockerfile .
 
   sdist:
     runs-on: ubuntu-latest

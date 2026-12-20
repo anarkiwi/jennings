@@ -678,3 +678,33 @@ fn a_held_irq_waits_for_cli_and_nmi_edges_are_taken_once() {
     c.step(&mut *m);
     assert_eq!(c.pc, 0x5001);
 }
+
+#[test]
+fn cloned_breakpoints_keep_independent_rules_and_hits() {
+    let mut original = watching(0x20, 0x21, true, Cond::ANY);
+    assert_eq!(run_breaks(&original, None).0, Stop::Read);
+    let copy = original.clone();
+    assert_eq!(copy.hit(), original.hit());
+    original.clear_hit();
+    original.exec_at(0x1000);
+    assert_eq!(run_breaks(&original, None).0, Stop::Pc);
+    assert_eq!(copy.hit().unwrap().addr, 0x20);
+    assert_eq!(run_breaks(&copy, None).0, Stop::Read);
+    assert_eq!(original.hit().unwrap().addr, 0x1000);
+}
+
+#[test]
+fn address_ranges_preserve_their_edges_and_clones() {
+    let original = jennings_core::AddrSet::from_iter([1, 127]);
+    let mut changed = original.clone();
+    for (lo, hi) in [(2, 3), (61, 126), (128, 192), (192, 192), (65530, 70000)] {
+        changed.insert_range(lo, hi);
+    }
+    for a in 0..=u16::MAX {
+        assert_eq!(original.contains(a), matches!(a, 1 | 127));
+        assert_eq!(
+            changed.contains(a),
+            matches!(a, 1..=2 | 61..=125 | 127..=191 | 65530..)
+        );
+    }
+}

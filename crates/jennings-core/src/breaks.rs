@@ -2,6 +2,7 @@
 //! value conditions, checked by the run drivers ([`crate::run_until`], [`crate::run_to_rts`]).
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use crate::bus::Bus;
 use crate::cpu::Cpu;
@@ -11,7 +12,7 @@ use crate::run::AddrSet;
 /// A condition on the byte an access reads or writes.
 ///
 /// It holds when `v & mask == value & mask` (or differs, with `unequal`) and, with `changed`,
-/// a write stores a byte other than the one it replaces.
+/// the written byte differs from the stored byte.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Cond {
     pub mask: u8,
@@ -99,7 +100,7 @@ pub struct Breaks {
     execs: bool,
     reads: AddrSet,
     writes: AddrSet,
-    watches: Vec<Watch>,
+    watches: Arc<Vec<Watch>>,
     hit: [AtomicU64; 2],
 }
 
@@ -149,7 +150,7 @@ impl Breaks {
         if w.write {
             self.writes.insert_range(w.lo as u32, hi);
         }
-        self.watches.push(w);
+        Arc::make_mut(&mut self.watches).push(w);
     }
 
     pub fn watches(&self) -> &[Watch] {

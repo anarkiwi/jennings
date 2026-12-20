@@ -336,3 +336,43 @@ def test_a_checkpoint_at_the_pins_cycle_replaces_it():
     assert [c.cycle for c in cps.saved] == [0]
     cps.run(100)
     assert cps.start == 0 and len(cps.saved) == 2
+
+
+def test_step_back_replays_each_segment_once_and_keeps_the_target_checkpoint():
+    visited = []
+
+    def run(machine, limit):
+        if limit == machine.cycle + 1:
+            visited.append(machine.i)
+        return machine.run(limit)
+
+    cps = Checkpoints(Counter(), every=10, run=run)
+    cps.run(100)
+    target = cps.saved[1]
+    first, end = target.state.i, cps.machine.i
+    visited.clear()
+    assert cps.step_back(end - first) == target.cycle
+    assert cps.machine.digest() == target.digest
+    assert cps.saved[-1] is target
+    assert sorted(visited) == list(range(first, end))
+
+
+def test_step_back_checks_an_earlier_segment_before_rewinding():
+    cps = Checkpoints(Counter(), every=10)
+    end = cps.run(100)
+    cp = cps.saved[2]
+    cp.state.total += 1
+    with pytest.raises(Nondeterministic, match=f"cycle {cps.saved[3].cycle}$"):
+        cps.step_back(cps.machine.i)
+    assert cps.cycle == end
+
+
+def test_last_write_includes_the_instruction_ending_a_segment():
+    rec = Recorder(cpu())
+    rec.run(max_steps=2)
+    target = rec.checkpoint()
+    rec.run(max_steps=2)
+    rec.checkpoint()
+    rec.run(max_steps=1)
+    assert rec.last_write(0x50).value == 1
+    assert rec.steps == target.steps

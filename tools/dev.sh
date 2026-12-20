@@ -1,7 +1,8 @@
 #!/bin/sh
 # Run a command in the dev image over this checkout: a venv with the checkout's
 # native core built in, cargo's home and target in out/ (gitignored).
-#   tools/dev.sh build            maturin develop --release into out/venv
+#   tools/dev.sh build            optimized incremental build into out/venv
+#   tools/dev.sh release          production profile for benchmarks
 #   tools/dev.sh pytest tests -n auto
 #   tools/dev.sh cargo test --workspace
 # DEV_MOUNTS: space-separated host paths (under /scratch) mounted read-only at their own paths.
@@ -27,8 +28,10 @@ exec docker run --rm -i $tty --init -u "$(id -u):$(id -g)" \
 set -e
 [ -x out/venv/bin/python ] || { python -m venv --system-site-packages out/venv; }
 [ -d out/cargo-home ] || { mkdir -p out/cargo-home; cp -r /usr/local/cargo/bin out/cargo-home/ 2>/dev/null || true; }
-if [ "$1" = build ]; then
+if [ "$1" = build ] || [ "$1" = release ]; then
+    profile=local
+    [ "$1" = release ] && profile=release
     shift
-    exec maturin develop --release --locked "$@"
+    exec maturin develop --profile "$profile" --locked "$@"
 fi
 exec "$@"' sh "$@"
