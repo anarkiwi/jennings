@@ -18,7 +18,7 @@ canonical homes; there are no alias modules. The opcode tables and their helpers
 
 ## Dynamic value provenance
 
-`jennings.provenance.Values(history, accesses, ram, external=()).origin(event)`
+`jennings.provenance.Values(history, accesses, ram, external=(), boundaries=()).origin(event)`
 slices backwards from a non-dummy store by zero-based access index. Supply
 complete, ordered structured arrays in one clock domain.
 
@@ -30,11 +30,25 @@ complete, ordered structured arrays in one clock domain.
 * `ram` selects transfers to the same physical RAM by address. Mark ROM,
   device reads and other banks false. Supply intervening writes from
   other sources in `external`, ordered by `cycle` with an `addr` column.
+* `boundaries` gives ordered hosted call start cycles. Register and branch
+  dependencies stop at each entry. RAM definitions can cross entries.
+  Include host RAM edits in `external` and start a fresh trace on reset.
 
 Each key is a definition (history index, register or store slot).
 Its inputs map to earlier definitions or None at the evidence boundary.
 `("read", index)` selects an access and `("O", offset)` a fetched operand.
 An empty result means the store could not be bound to a semantic slot.
-The graph follows explicit values, excluding address calculation and
-control dependence. An implicit stack or status update without a decoded
-definition ends that path. Split traces at resets or host register edits.
+An implicit stack or status update without a decoded definition ends that path.
+
+By default the graph follows explicit values. Two independent options extend
+`origin(event, addressed=True, control=True)`.
+
+* `addressed` includes address operands, index registers, stack pointers
+  and indirect pointer reads for loads and stores.
+* `control` requires `history["pc"]` and the displacement byte of each
+  conditional branch. A `"control"` input points to the active branch's
+  `"PC"` definition, whose inputs explain its flag. Branch scope ends at
+  the immediate postdominator or the hosted call boundary. This is an
+  estimate from the observed PC graph with both conditional successors.
+  Unseen successors are exits. Incomplete paths, shared subroutines and
+  different code at the same PC can affect the inferred join.

@@ -1,9 +1,13 @@
 """Backward value slices over instruction fetches and physical CPU transfers."""
 
-from functools import cache
+from functools import cache, cached_property
 
+import networkx as nx
 import numpy as np
+from cloudchaymber import isa
+from cloudchaymber.flow.graph import branch_target
 from cloudchaymber.flow.semantics import deps
+from tqdm import tqdm
 
 
 @cache
@@ -17,10 +21,71 @@ def _definitions(register):
     return np.array([op in implicit or register in deps(op)[0] for op in range(256)])
 
 
+@cache
+def _addressed(op, output):
+    """Expand address dependencies transitively through indirect loads."""
+    outputs, slots = deps(op)
+    inputs = outputs[output]
+    for _, slot, address in reversed(slots):
+        if slot == output or slot in inputs:
+            inputs = inputs | address
+    return inputs
+
+
+def _joins(history, starts, branches):
+    """Immediate postdominators on observed PC edges with both conditional exits."""
+    pc = history["pc"].astype(np.uint32)
+    pairs = pc[:-1] << 16 | pc[1:]
+    ends = np.unique(np.append(starts, len(pc))) - 1
+    ends = ends[ends >= 0]
+    pairs = np.delete(pairs, ends[:-1])
+    reverse = nx.DiGraph()
+    reverse.add_edges_from((edge & 65535, edge >> 16) for edge in np.unique(pairs).tolist())
+    reverse.add_edges_from((-1, end) for end in np.unique(pc[ends]).tolist())
+    offsets = history["bytes"][:, 1]
+    for key in np.unique((pc[branches] << 8) | offsets[branches]).tolist():
+        src, offset = divmod(key, 256)
+        reverse.add_edge(branch_target(src, offset), src)
+        reverse.add_edge((src + 2) & 65535, src)
+    reverse.add_edges_from((-1, n) for n in list(reverse) if n != -1 and not reverse.in_degree(n))
+    return nx.immediate_dominators(reverse, -1)
+
+
+def _controllers(history, starts):
+    """Active branch at each branch, join or hosted entry."""
+    pc = history["pc"]
+    branches = np.array([isa.is_branch(op) for op in range(256)])[history["bytes"][:, 0]]
+    joins = _joins(history, starts, branches)
+    interesting = np.zeros(65536, bool)
+    for src in np.unique(pc[branches]).tolist():
+        if joins[src] != -1:
+            interesting[joins[src]] = True
+    changes = interesting[pc]
+    changes[1:] |= branches[:-1]
+    changes[0] = True
+    entries = set(starts.tolist())
+    changes[starts[starts < len(pc)]] = True
+    indices = np.flatnonzero(changes)
+    current = np.empty_like(indices)
+    stack = []
+    for k, index in enumerate(tqdm(indices, desc="branch scopes", disable=None)):
+        if index in entries:
+            stack.clear()
+        elif index and branches[index - 1]:
+            join = joins[pc[index - 1]]
+            if stack and stack[-1][0] == join:
+                stack.pop()
+            stack.append((join, index - 1))
+        while stack and stack[-1][0] == pc[index]:
+            stack.pop()
+        current[k] = stack[-1][1] if stack else -1
+    return indices, current
+
+
 class Values:
     """Index a complete ordered trace. See docs/api.md for the column contract."""
 
-    def __init__(self, history, accesses, ram, *, external=()):
+    def __init__(self, history, accesses, ram, *, external=(), boundaries=()):
         self.history, self.accesses = history, accesses
         self.cycles = history["cycle"].astype(np.int64, copy=False)
         self.ops = history["bytes"][:, 0]
@@ -29,6 +94,9 @@ class Values:
             raise ValueError("expected aligned mappings and strictly increasing fetch cycles")
         if np.any(np.diff(accesses["cycle"].astype(np.int64)) < 0):
             raise ValueError("accesses out of order")
+        self.starts = self.cycles.searchsorted(np.asarray(boundaries, dtype=np.int64))
+        if np.any(np.diff(self.starts) < 0):
+            raise ValueError("host boundaries out of order")
         self.registers = {}
         stores = np.flatnonzero(self.ram & accesses["write"])
         self.stores = stores[np.argsort(accesses["addr"][stores], kind="stable")]
@@ -64,7 +132,14 @@ class Values:
             self.registers[register] = np.flatnonzero(_definitions(register)[self.ops])
         writes = self.registers[register]
         pos = writes.searchsorted(index)
-        return int(writes[pos - 1]) if pos else None
+        entry = self.starts.searchsorted(index, "right")
+        if pos and (not entry or writes[pos - 1] >= self.starts[entry - 1]):
+            return int(writes[pos - 1])
+        return None
+
+    @cached_property
+    def _control(self):
+        return _controllers(self.history, self.starts)
 
     def _slots(self, index):
         """Bind semantic load/store slots only when the complete bus shape matches."""
@@ -94,7 +169,7 @@ class Values:
         _, slots = self._slots(i)
         return next(((i, slot) for slot, k in slots.items() if k == event), None)
 
-    def origin(self, event):
+    def origin(self, event, *, addressed=False, control=False):
         """Return definitions reaching one store, keyed by (history index, output)."""
         row = self.accesses[event]
         if not row["write"] or row["dummy"]:
@@ -113,7 +188,14 @@ class Values:
             if output not in outputs:
                 sources[output] = None
                 continue
-            for source in sorted(outputs[output], key=str):
+            if control:
+                changes, active = self._control
+                branch = int(active[changes.searchsorted(i, "right") - 1])
+                if branch >= 0:
+                    sources["control"] = (branch, "PC")
+                    pending.append((branch, "PC"))
+            inputs = _addressed(int(self.ops[i]), output) if addressed else outputs[output]
+            for source in sorted(inputs, key=str):
                 parent = None
                 if isinstance(source, str):
                     prior = self._before(source, i)
