@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "jennings"
-version = "0.57.0"
+version = "0.58.0"
 description = "py65-compatible 6502/6510 MPU and assembler with first-class NMOS illegal-opcode support."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -31,6 +31,7 @@ jennings = "jennings.cli:main"
 jennings-acme = "jennings.acme:main"
 jennings-ca65 = "jennings.ca65.__main__:main"
 jennings-kickass = "jennings.kickass.__main__:main"
+jennings-dasm = "jennings.dasm:main"
 
 [project.urls]
 Homepage = "https://github.com/anarkiwi/jennings"
