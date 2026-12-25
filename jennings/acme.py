@@ -10,9 +10,9 @@ import operator
 import re
 import sys
 
-from cloudchaymber.isa import ILLEGAL_OPCODES, MODE_TOKEN, OPCODES
+from cloudchaymber.isa import ILLEGAL_OPCODES
 
-from jennings.assembler import encoding
+from jennings.assembler import ENCODING
 
 __all__ = ["Acme", "AcmeError", "assemble", "main", "mnemonics", "read_symbol_list"]
 
@@ -88,8 +88,7 @@ _ACME_ONLY = frozenset(
 def _table(legal_only):
     """``{mnemonic: {syntax: {size: opcode}}}`` of ACME's 6502 or NMOS 6510 instruction set."""
     table = {}
-    entries = [(m, MODE_TOKEN[md]) for m, md in (OPCODES[op] for op in range(256))]
-    for (mnemonic, mode), op in encoding(entries).items():
+    for (mnemonic, mode), op in ENCODING.items():
         if not (legal_only and op in ILLEGAL_OPCODES):
             syntax, size = _SYNTAX[mode]
             table.setdefault(mnemonic.lower(), {}).setdefault(syntax, {})[size] = op

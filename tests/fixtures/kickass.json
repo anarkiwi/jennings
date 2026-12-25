@@ -1,0 +1,2412 @@
+{
+ "expression 1+2*3-4/2": [
+  "0000",
+  {},
+  [
+   "5"
+  ]
+ ],
+ "expression 2+3<<1": [
+  "0000",
+  {},
+  [
+   "10"
+  ]
+ ],
+ "expression 10-2-3": [
+  "0000",
+  {},
+  [
+   "5"
+  ]
+ ],
+ "expression 100/5/2": [
+  "0000",
+  {},
+  [
+   "10"
+  ]
+ ],
+ "expression 7/2": [
+  "0000",
+  {},
+  [
+   "3.5"
+  ]
+ ],
+ "expression 1/3": [
+  "0000",
+  {},
+  [
+   "0.3333333333333333"
+  ]
+ ],
+ "expression 0.1+0.2": [
+  "0000",
+  {},
+  [
+   "0.30000000000000004"
+  ]
+ ],
+ "expression 1/0": [
+  "0000",
+  {},
+  [
+   "Infinity"
+  ]
+ ],
+ "expression 0/0": [
+  "0000",
+  {},
+  [
+   "NaN"
+  ]
+ ],
+ "expression -1/0": [
+  "0000",
+  {},
+  [
+   "-Infinity"
+  ]
+ ],
+ "expression 1.5&3": [
+  "0000",
+  {},
+  [
+   "1"
+  ]
+ ],
+ "expression $ffffffff&-1": [
+  "0000",
+  {},
+  [
+   "4.294967295E9"
+  ]
+ ],
+ "expression 1<<32": [
+  "0000",
+  {},
+  [
+   "4.294967296E9"
+  ]
+ ],
+ "expression 1<<64": [
+  "0000",
+  {},
+  [
+   "1"
+  ]
+ ],
+ "expression 1<<-1": [
+  "0000",
+  {},
+  [
+   "-9.223372036854776E18"
+  ]
+ ],
+ "expression -7>>1": [
+  "0000",
+  {},
+  [
+   "-4"
+  ]
+ ],
+ "expression ~5": [
+  "0000",
+  {},
+  [
+   "-6"
+  ]
+ ],
+ "expression ~5000000000": [
+  "0000",
+  {},
+  [
+   "-5.000000001E9"
+  ]
+ ],
+ "expression 6|1^1": [
+  "0000",
+  {},
+  [
+   "6"
+  ]
+ ],
+ "expression 6^7|1": [
+  "0000",
+  {},
+  [
+   "1"
+  ]
+ ],
+ "expression 1^3&2": [
+  "0000",
+  {},
+  [
+   "3"
+  ]
+ ],
+ "expression 1000000": [
+  "0000",
+  {},
+  [
+   "1000000"
+  ]
+ ],
+ "expression 12345678": [
+  "0000",
+  {},
+  [
+   "12345678"
+  ]
+ ],
+ "expression 123456789012": [
+  "0000",
+  {},
+  [
+   "1.23456789012E11"
+  ]
+ ],
+ "expression 2147483648": [
+  "0000",
+  {},
+  [
+   "2.147483648E9"
+  ]
+ ],
+ "expression -2147483648": [
+  "0000",
+  {},
+  [
+   "-2147483648"
+  ]
+ ],
+ "expression 0.0001": [
+  "0000",
+  {},
+  [
+   "1.0E-4"
+  ]
+ ],
+ "expression 0.00012345": [
+  "0000",
+  {},
+  [
+   "1.2345E-4"
+  ]
+ ],
+ "expression 10000000.5": [
+  "0000",
+  {},
+  [
+   "1.00000005E7"
+  ]
+ ],
+ "expression $ffffffffffffffff": [
+  "0000",
+  {},
+  [
+   "-1"
+  ]
+ ],
+ "expression 1_000": [
+  "0000",
+  {},
+  [
+   "1000"
+  ]
+ ],
+ "expression %101": [
+  "0000",
+  {},
+  [
+   "5"
+  ]
+ ],
+ "expression <$1234": [
+  "0000",
+  {},
+  [
+   "52"
+  ]
+ ],
+ "expression >$1234": [
+  "0000",
+  {},
+  [
+   "18"
+  ]
+ ],
+ "expression <$1234+$ff": [
+  "0000",
+  {},
+  [
+   "51"
+  ]
+ ],
+ "expression >$1234+$ff": [
+  "0000",
+  {},
+  [
+   "19"
+  ]
+ ],
+ "expression <$1234<<2": [
+  "0000",
+  {},
+  [
+   "208"
+  ]
+ ],
+ "expression 2*<$1234": [
+  "0000",
+  {},
+  [
+   "104"
+  ]
+ ],
+ "expression -<$1234+1": [
+  "0000",
+  {},
+  [
+   "-53"
+  ]
+ ],
+ "expression <$1234|$100": [
+  "0000",
+  {},
+  [
+   "52"
+  ]
+ ],
+ "expression >-1": [
+  "0000",
+  {},
+  [
+   "255"
+  ]
+ ],
+ "expression 1<2==true": [
+  "0000",
+  {},
+  [
+   "true"
+  ]
+ ],
+ "expression true||false&&false": [
+  "0000",
+  {},
+  [
+   "true"
+  ]
+ ],
+ "expression true?1:false?2:3": [
+  "0000",
+  {},
+  [
+   "1"
+  ]
+ ],
+ "expression 1 == 1 ? \"a\" : \"b\" + \"c\"": [
+  "0000",
+  {},
+  [
+   "a"
+  ]
+ ],
+ "expression !(1<2)||true": [
+  "0000",
+  {},
+  [
+   "true"
+  ]
+ ],
+ "expression \"a\"+1+2": [
+  "0000",
+  {},
+  [
+   "a12"
+  ]
+ ],
+ "expression \"a\"+(1+2)": [
+  "0000",
+  {},
+  [
+   "a3"
+  ]
+ ],
+ "expression \"a\"+1*2": [
+  "0000",
+  {},
+  [
+   "a2"
+  ]
+ ],
+ "expression \"a\"+true+null+'b'": [
+  "0000",
+  {},
+  [
+   "atrueNullb"
+  ]
+ ],
+ "expression \"1\"==1": [
+  "0000",
+  {},
+  [
+   "true"
+  ]
+ ],
+ "expression 1==\"1\"": [
+  "0000",
+  {},
+  [
+   "false"
+  ]
+ ],
+ "expression true==1": [
+  "0000",
+  {},
+  [
+   "false"
+  ]
+ ],
+ "expression null==null": [
+  "0000",
+  {},
+  [
+   "true"
+  ]
+ ],
+ "expression null!=null": [
+  "0000",
+  {},
+  [
+   "false"
+  ]
+ ],
+ "expression 'a'": [
+  "0000",
+  {},
+  [
+   "a"
+  ]
+ ],
+ "expression 'a'+1": [
+  "0000",
+  {},
+  [
+   "2"
+  ]
+ ],
+ "expression 'a'+'b'": [
+  "0000",
+  {},
+  [
+   "3"
+  ]
+ ],
+ "expression '\\''": [
+  "0000",
+  {},
+  [
+   "'"
+  ]
+ ],
+ "expression '\\\\'": [
+  "0000",
+  {},
+  [
+   "\\"
+  ]
+ ],
+ "expression \"a\\b\"": [
+  "0000",
+  {},
+  [
+   "a\\b"
+  ]
+ ],
+ "expression @\"a\\\"b\\\\\"": [
+  "0000",
+  {},
+  [
+   "a\"b\\"
+  ]
+ ],
+ "expression \"abc\".charAt(1)+1": [
+  "0000",
+  {},
+  [
+   "3"
+  ]
+ ],
+ "expression \"abc\".substring(1,2)": [
+  "0000",
+  {},
+  [
+   "b"
+  ]
+ ],
+ "expression \"abc\".size()": [
+  "0000",
+  {},
+  [
+   "3"
+  ]
+ ],
+ "expression \"ab\".toUpperCase()": [
+  "0000",
+  {},
+  [
+   "AB"
+  ]
+ ],
+ "expression \"35\".asNumber()+1": [
+  "0000",
+  {},
+  [
+   "36"
+  ]
+ ],
+ "expression \"ff\".asNumber(16)": [
+  "0000",
+  {},
+  [
+   "255"
+  ]
+ ],
+ "expression \"true\".asBoolean()": [
+  "0000",
+  {},
+  [
+   "true"
+  ]
+ ],
+ "expression 1234.string().charAt(2)": [
+  "0000",
+  {},
+  [
+   "3"
+  ]
+ ],
+ "expression [1+2]*3": [
+  "0000",
+  {},
+  [
+   "9"
+  ]
+ ],
+ "expression PI": [
+  "0000",
+  {},
+  [
+   "3.141592653589793"
+  ]
+ ],
+ "expression sin(1)": [
+  "0000",
+  {},
+  [
+   "0.8414709848078965"
+  ]
+ ],
+ "expression round(2.5)": [
+  "0000",
+  {},
+  [
+   "3"
+  ]
+ ],
+ "expression round(-2.5)": [
+  "0000",
+  {},
+  [
+   "-2"
+  ]
+ ],
+ "expression mod(-7,3)": [
+  "0000",
+  {},
+  [
+   "-1"
+  ]
+ ],
+ "expression mod(7.9,3)": [
+  "0000",
+  {},
+  [
+   "1"
+  ]
+ ],
+ "expression max(1,2)+min(1,2)": [
+  "0000",
+  {},
+  [
+   "3"
+  ]
+ ],
+ "expression floor(-1.5)": [
+  "0000",
+  {},
+  [
+   "-2"
+  ]
+ ],
+ "expression sqrt(-1)": [
+  "0000",
+  {},
+  [
+   "NaN"
+  ]
+ ],
+ "expression cbrt(1/0)": [
+  "0000",
+  {},
+  [
+   "Infinity"
+  ]
+ ],
+ "expression cbrt(2)": [
+  "0000",
+  {},
+  [
+   "1.2599210498948732"
+  ]
+ ],
+ "expression exp(1000)": [
+  "0000",
+  {},
+  [
+   "Infinity"
+  ]
+ ],
+ "expression round(1/0)": [
+  "0000",
+  {},
+  [
+   "9.223372036854776E18"
+  ]
+ ],
+ "expression round(-1/0)": [
+  "0000",
+  {},
+  [
+   "-9.223372036854776E18"
+  ]
+ ],
+ "expression -1/0*0": [
+  "0000",
+  {},
+  [
+   "NaN"
+  ]
+ ],
+ "expression max(1,0/0)": [
+  "0000",
+  {},
+  [
+   "NaN"
+  ]
+ ],
+ "expression 0/0==0/0": [
+  "0000",
+  {},
+  [
+   "false"
+  ]
+ ],
+ "expression log(0)": [
+  "0000",
+  {},
+  [
+   "-Infinity"
+  ]
+ ],
+ "expression pow(2,3)": [
+  "0000",
+  {},
+  [
+   "8"
+  ]
+ ],
+ "expression hypot(3,4)": [
+  "0000",
+  {},
+  [
+   "5"
+  ]
+ ],
+ "expression IEEEremainder(5,3)": [
+  "0000",
+  {},
+  [
+   "-1"
+  ]
+ ],
+ "expression toDegrees(PI)": [
+  "0000",
+  {},
+  [
+   "180"
+  ]
+ ],
+ "expression signum(-3)": [
+  "0000",
+  {},
+  [
+   "-1"
+  ]
+ ],
+ "expression toHexString(-1)": [
+  "0000",
+  {},
+  [
+   "ffffffffffffffff"
+  ]
+ ],
+ "expression toHexString(1.5)": [
+  "0000",
+  {},
+  [
+   "1"
+  ]
+ ],
+ "expression toHexString(255,4)": [
+  "0000",
+  {},
+  [
+   "00ff"
+  ]
+ ],
+ "expression toIntString(5,4)": [
+  "0000",
+  {},
+  [
+   "5"
+  ]
+ ],
+ "expression toBinaryString(5,8)": [
+  "0000",
+  {},
+  [
+   "00000101"
+  ]
+ ],
+ "expression toOctalString(8,4)": [
+  "0000",
+  {},
+  [
+   "0010"
+  ]
+ ],
+ "expression List().add(3,1,2).sort()": [
+  "0000",
+  {},
+  [
+   "[1,2,3]"
+  ]
+ ],
+ "expression List().add(1,\"b\",'c').reverse()": [
+  "0000",
+  {},
+  [
+   "[c,b,1]"
+  ]
+ ],
+ "expression List().add(1,2).remove(0).add(5).set(0,\"x\")": [
+  "0000",
+  {},
+  [
+   "[x,5]"
+  ]
+ ],
+ "expression List(2).get(1)": [
+  "0000",
+  {},
+  [
+   "Null"
+  ]
+ ],
+ "expression List().add(1).addAll(List().add(2)).size()": [
+  "0000",
+  {},
+  [
+   "2"
+  ]
+ ],
+ "expression Hashtable().put(\"b\",2,\"a\",3,1,4,\"zz\",5).keys()": [
+  "0000",
+  {},
+  [
+   "[zz,a,1,b]"
+  ]
+ ],
+ "expression Hashtable().put(1,2).get(\"1\")": [
+  "0000",
+  {},
+  [
+   "2"
+  ]
+ ],
+ "expression Hashtable().put(1,2).get(5)": [
+  "0000",
+  {},
+  [
+   "Null"
+  ]
+ ],
+ "expression Hashtable().put(1,2).containsKey(1)": [
+  "0000",
+  {},
+  [
+   "true"
+  ]
+ ],
+ "expression Hashtable().put(1,2).remove(1)": [
+  "0000",
+  {},
+  [
+   "2"
+  ]
+ ],
+ "expression CmdArgument(AT_IMMEDIATE,5)": [
+  "0000",
+  {},
+  [
+   "Argument<IMMEDIATE>"
+  ]
+ ],
+ "expression CmdArgument(AT_INDIRECT,5).getType()": [
+  "0000",
+  {},
+  [
+   "-4"
+  ]
+ ],
+ "expression \"\"+AT_ABSOLUTE+AT_ABSOLUTEX+AT_ABSOLUTEY+AT_IZEROPAGEX+AT_IZEROPAGEY+AT_NONE": [
+  "0000",
+  {},
+  [
+   "-1-2-3560"
+  ]
+ ],
+ "expression LDA_IMM+RTS+BNE_REL+asmCommandSize(LDA_ABS)": [
+  "0000",
+  {},
+  [
+   "476"
+  ]
+ ],
+ "expression LIGHT_GREY": [
+  "0000",
+  {},
+  [
+   "15"
+  ]
+ ],
+ "expression cmdLineVars.get(\"x\").asNumber()+1": [
+  "0000",
+  {},
+  [
+   "28"
+  ]
+ ],
+ "expression getNamespace()": [
+  "0000",
+  {},
+  [
+   "<RootNS>"
+  ]
+ ],
+ "expression true||foo": "src.asm:1: Unknown symbol 'foo'",
+ "expression <$1234==52": "src.asm:1: Unknown function : <",
+ "expression 1+\"a\"": "src.asm:1: Can't get a double representation from a value of type String",
+ "expression 1|2==2": "src.asm:1: Can't get a double representation from a value of type boolean",
+ "expression \"a\"*2": "src.asm:1: Unknown function : *",
+ "expression \"a\"<\"b\"": "src.asm:1: Unknown function : <",
+ "expression true+1": "src.asm:1: Unknown function : +",
+ "expression -true": "src.asm:1: Unknown function : -",
+ "expression 1?2:3": "src.asm:1: Can't get a boolean representation from a value of type number",
+ "expression 1||true": "src.asm:1: Can't get a boolean representation from a value of type number",
+ "expression 1&&true": "src.asm:1: Can't get a boolean representation from a value of type number",
+ "expression +1": "src.asm:1: Syntax error",
+ "expression 1--1": "src.asm:1: Syntax error",
+ "expression .5": "src.asm:1: Syntax error",
+ "expression 5.": "src.asm:1: Syntax error",
+ "expression $": "src.asm:1: Syntax error",
+ "expression $1.5": "src.asm:1: Syntax error",
+ "expression 0x10": "src.asm:1: Syntax error",
+ "expression 1e3": "src.asm:1: Syntax error",
+ "expression %2": "src.asm:1: Syntax error",
+ "expression 1_": "src.asm:1: Syntax error",
+ "expression \"ab": "src.asm:1: Unterminated string",
+ "expression @\"\\q\"": "src.asm:1: Unknown escape code",
+ "expression 'ab'": "src.asm:1: Syntax error",
+ "expression foo": "src.asm:1: Unknown symbol 'foo'",
+ "expression foo(1)": "src.asm:1: Unknown function 'foo'",
+ "expression sin()": "src.asm:1: Invalid number of arguments for function 'sin'",
+ "expression mod(7,0)": "src.asm:1: The second argument of the mod function can't be zero",
+ "expression \"abc\".charAt(5)": "src.asm:1: Index out of bounds: 5",
+ "expression \"abc\".substring(1,5)": "src.asm:1: End index out of bounds: 5",
+ "expression \"3x\".asNumber()": "src.asm:1: Not a valid number : 3x",
+ "expression \"a\".foo()": "src.asm:1: Unknown function : foo",
+ "expression \"a\".size(5)": "src.asm:1: Invalid number of arguments : size",
+ "expression 5[0]": "src.asm:1: [] operator not defined on value",
+ "expression asmCommandSize(LDA_IMM)": [
+  "0000",
+  {},
+  [
+   "2"
+  ]
+ ],
+ "expression asmCommandSize(2)": [
+  "0000",
+  {},
+  [
+   "-1"
+  ]
+ ],
+ "expression 100000*100000": [
+  "0000",
+  {},
+  [
+   "1.0E10"
+  ]
+ ],
+ "expression 10000000000*1000000000000": [
+  "0000",
+  {},
+  [
+   "1.0E22"
+  ]
+ ],
+ "expression 1000000/10000000000000000000000": [
+  "0000",
+  {},
+  [
+   "1.0E-16"
+  ]
+ ],
+ "expression $11112222333344445": "src.asm:1: Invalid hex string",
+ "expression Hashtable().put(\"a1\",1,\"b2\",1,\"c3\",1,\"d4\",1,\"e5\",1,\"f6\",1,\"g7\",1,\"h8\",1,\"i9\",1,\"j10\",1,\"k11\",1,\"l12\",1,\"m13\",1).keys()": [
+  "0000",
+  {},
+  [
+   "[j10,k11,l12,m13,a1,b2,c3,d4,e5,f6,g7,h8,i9]"
+  ]
+ ],
+ "expression List().addAll(5)": "src.asm:1: Can't get a list from value of type number",
+ "expression \"zz\".asNumber(16)": "src.asm:1: Not a valid number : zz",
+ "expression \"zz\".asNumber(36)": [
+  "0000",
+  {},
+  [
+   "1295"
+  ]
+ ],
+ "expression \"0x10\".asNumber(16)": "src.asm:1: Not a valid number : 0x10",
+ "expression \"0b1\".asNumber(16)": [
+  "0000",
+  {},
+  [
+   "177"
+  ]
+ ],
+ "expression \"0b1\".asNumber(2)": "src.asm:1: Not a valid number : 0b1",
+ "expression \"+f\".asNumber(16)": [
+  "0000",
+  {},
+  [
+   "15"
+  ]
+ ],
+ "expression \"\".asNumber(16)": "src.asm:1: Not a valid number : ",
+ "expression \"\".asNumber()": "src.asm:1: Not a valid number : ",
+ "expression \"-\".asNumber(16)": "src.asm:1: Not a valid number : -",
+ "expression \"1_0\".asNumber(16)": "src.asm:1: Not a valid number : 1_0",
+ "expression \"1\".asNumber(1)": "src.asm:1: Not a valid number : 1",
+ "expression \"1\".asNumber(99)": "src.asm:1: Not a valid number : 1",
+ "expression \"12\".asNumber(10)": [
+  "0000",
+  {},
+  [
+   "12"
+  ]
+ ],
+ "expression \"1.5\".asNumber(10)": [
+  "0000",
+  {},
+  [
+   "1.5"
+  ]
+ ],
+ "expression \"ffffffffff\".asNumber(16)": [
+  "0000",
+  {},
+  [
+   "1.099511627775E12"
+  ]
+ ],
+ "expression \"-80000000\".asNumber(16)": [
+  "0000",
+  {},
+  [
+   "-2147483648"
+  ]
+ ],
+ "expression \"80000000\".asNumber(16)": [
+  "0000",
+  {},
+  [
+   "2.147483648E9"
+  ]
+ ],
+ "expression !5": "src.asm:1: Unknown function : !",
+ "expression !\"a\"": "src.asm:1: Unknown function : !",
+ "expression 'a' == \"a\"": [
+  "0000",
+  {},
+  [
+   "true"
+  ]
+ ],
+ "expression 'a' == \"b\"": [
+  "0000",
+  {},
+  [
+   "false"
+  ]
+ ],
+ "expression 'a' != \"a\"": [
+  "0000",
+  {},
+  [
+   "false"
+  ]
+ ],
+ "expression Hashtable().put(1,2)": [
+  "0000",
+  {},
+  [
+   "Hashtable"
+  ]
+ ],
+ "expression \"f f\".asNumber(16)": "src.asm:1: Not a valid number : f f",
+ "expression \"-f\".asNumber(16)": [
+  "0000",
+  {},
+  [
+   "-15"
+  ]
+ ],
+ "expression (5).string(1)": "src.asm:1: Invalid number of arguments : string",
+ "expression (5).number(1)": "src.asm:1: Invalid number of arguments : number",
+ "expression (5).charAt(0)": "src.asm:1: Unknown function : charAt",
+ "expression 5 == \"5\"": [
+  "0000",
+  {},
+  [
+   "false"
+  ]
+ ],
+ "expression 5 == true": [
+  "0000",
+  {},
+  [
+   "false"
+  ]
+ ],
+ "expression \"3.5\".asNumber()": [
+  "0000",
+  {},
+  [
+   "3.5"
+  ]
+ ],
+ "expression \" 5 \".asNumber()": [
+  "0000",
+  {},
+  [
+   "5"
+  ]
+ ],
+ "expression \"1e3\".asNumber()": [
+  "0000",
+  {},
+  [
+   "1000"
+  ]
+ ],
+ "expression \"-5\".asNumber()": [
+  "0000",
+  {},
+  [
+   "-5"
+  ]
+ ],
+ "expression (0/0)/0": [
+  "0000",
+  {},
+  [
+   "NaN"
+  ]
+ ],
+ "expression toIntString(-5,4)": [
+  "0000",
+  {},
+  [
+   "-5"
+  ]
+ ],
+ "expression true != null": [
+  "0000",
+  {},
+  [
+   "true"
+  ]
+ ],
+ "expression \"abc\".charAt(0,1)": "src.asm:1: Invalid number of arguments : charAt",
+ "expression \"abc\".charAt()": "src.asm:1: Invalid number of arguments : charAt",
+ "expression true && 1": "src.asm:1: Can't get a boolean representation from a value of type number",
+ "expression false || 1": "src.asm:1: Can't get a boolean representation from a value of type number",
+ "expression getNamespace(1)": "src.asm:1: Invalid number of arguments for function 'getNamespace'",
+ "expression \"a\".x": "src.asm:1: Variable 'x' not present on value of type 'String'",
+ "expression 5.x": "src.asm:1: Variable 'x' not present on value of type 'number'",
+ "expression (late).x": "src.asm:1: Unknown symbol 'late'",
+ "expression (1+2": "src.asm:1: Missing end token",
+ "expression \"a\" == 'a'": [
+  "0000",
+  {},
+  [
+   "true"
+  ]
+ ],
+ "expression 'a' == 1": [
+  "0000",
+  {},
+  [
+   "true"
+  ]
+ ],
+ "expression true == 5": [
+  "0000",
+  {},
+  [
+   "false"
+  ]
+ ],
+ "expression \"a\" != 5": [
+  "0000",
+  {},
+  [
+   "true"
+  ]
+ ],
+ "expression null == 5": [
+  "0000",
+  {},
+  [
+   "false"
+  ]
+ ],
+ "expression 1 == true": [
+  "0000",
+  {},
+  [
+   "false"
+  ]
+ ],
+ "expression List() == List()": [
+  "0000",
+  {},
+  [
+   "false"
+  ]
+ ],
+ "expression toHexString(\"a\")": "src.asm:1: Can't get a double representation from a value of type String",
+ "expression List().get(0)": "src.asm:1: Index out of bound : 0",
+ "expression List().add(1).lock().add(2)": "src.asm:1: You can't modify a locked value",
+ "expression Hashtable().put(1)": "src.asm:1: Missing value in key-value pair for hash table",
+ "expression 1 2": "src.asm:1: Syntax error",
+ "expression (1": "src.asm:1: Missing end token",
+ "encodings": [
+  "0020617a20415a405b5d7e0a0d09ff615b415a20c1da405b5d7e5c5f8d0d09ff41db011a20415a001b1d7e1c1fcd8d09ff015b617a20415a405b5d7e5c5f8d0d09ff615b617a20011a001b1d7e1c1fcd8d09ff611b5e",
+  {},
+  []
+ ],
+ "blocks": [
+  "00104c0010000000000000c000c1ea00000001",
+  {
+   "start": 4096,
+   "after": 49408,
+   "table": 49152
+  },
+  []
+ ],
+ "overlap": "Error: In segment 'Default' the memoryblock 'Unnamed' ($1000-$1001) overlaps 'Unnamed' ($1001-$1001)",
+ "default block": [
+  "0020ea0120",
+  {},
+  []
+ ],
+ "empty": [
+  "0000",
+  {},
+  []
+ ],
+ "forward origin": [
+  "00154c0015",
+  {
+   "a": 5376,
+   "late": 5376,
+   "after": 5376
+  },
+  []
+ ],
+ "sizes": [
+  "0020a512b512a112b112b612991200ad1200bd1200a534a534ad3400bd34009634b134a934ad3400a5ffa505a513b526a5124c12006c12004c1200ad4523a934a9ff0a0612a912b112bd1200d0fe",
+  {
+   "later": 52,
+   "zp": 18
+  },
+  []
+ ],
+ "undocumented": [
+  "00201b12009712ab05ab05b70593059f34129e05009c0500eb04bb0500bb05000b032b034b014b016b01cb01cb018b018b019b05009b0500c705c705e705e705f30527056705470504051c34128005ea",
+  {},
+  []
+ ],
+ "documented": [
+  "0020a90501",
+  {},
+  []
+ ],
+ "sized indirect": [
+  "0020a105a134a105b105a905",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "no undocumented": "src.asm:2: Pseudo command 'slo' not defined",
+ "zero page labels": [
+  "0020b91000ad1000b6104c1000a510b511ad1100a110ad1000a511",
+  {
+   "first": 16,
+   "n": null,
+   "n.second": 17
+  },
+  []
+ ],
+ "multi labels": [
+  "0020d0fed000d0fed0f8d0fed0f4d003ad0e20ea",
+  {},
+  []
+ ],
+ "argument labels": [
+  "0020a2058e0120bd3412b11206200920",
+  {
+   "a": 8198,
+   "b": 8201,
+   "tmp": 8193
+  },
+  []
+ ],
+ "scopes": [
+  "0020ad0620ad0720ea4c0020ea062007200a201000eaea132014203412",
+  {
+   "q": 16,
+   "outer": 8192,
+   "outer.q": 8198,
+   "outer.inner": 8199,
+   "outer.inner.c": 8199,
+   "up": 8202,
+   "after": 8211,
+   "after.x": 8211,
+   "value": 4660,
+   "value.y": 8212
+  },
+  []
+ ],
+ "no scope": "src.asm:3: Variable 'b' not present on value of type 'LabelValue'",
+ "loop labels": [
+  "00200c200d200f201120132000ea01eaeaeaeaeaeaea",
+  {
+   "call": 8208,
+   "test": 8206,
+   "test.z": 8207,
+   "loop": 8202,
+   "cmd": 8210
+  },
+  []
+ ],
+ "namespaces": [
+  "002005ea8d20d08d21d04c01204c0b20",
+  {
+   "vic": null,
+   "vic.border": 53280,
+   "vic.sub": null,
+   "vic.sub.here": 8193,
+   "vic.ground": 53281,
+   "rest": null,
+   "rest.tail": 8203,
+   "lib": null
+  },
+  [
+   "vic",
+   "vic.sub",
+   "root",
+   "root"
+  ]
+ ],
+ "namespace constant": "src.asm:2: Variable 'c' not present on value of type 'Namespace'",
+ "variables": [
+  "00200506050505070700090104133705ad0600",
+  {
+   "late": 5
+  },
+  [
+   "Null",
+   "5"
+  ]
+ ],
+ "data": [
+  "002000ff01ff004523ffff01000520052089674523ffffffff0001020000010102010204ff00000101000102000102bd2720bd2a2000000000000000000000000000010000013502010001",
+  {
+   "table": 8231
+  },
+  []
+ ],
+ "cubes": [
+  "0000",
+  {},
+  [
+   "-9",
+   "-8",
+   "-7",
+   "-6",
+   "-5",
+   "-4",
+   "-3",
+   "-2",
+   "-1",
+   "0",
+   "1",
+   "2",
+   "3",
+   "4",
+   "5",
+   "6",
+   "7",
+   "8",
+   "9",
+   "10",
+   "11",
+   "12",
+   "13",
+   "14",
+   "15",
+   "16",
+   "17",
+   "18",
+   "19",
+   "20",
+   "21",
+   "22",
+   "23",
+   "24",
+   "25",
+   "26",
+   "27",
+   "28",
+   "29",
+   "30",
+   "31",
+   "32",
+   "33",
+   "34",
+   "35",
+   "36",
+   "37",
+   "38",
+   "39",
+   "40",
+   "41",
+   "42",
+   "43",
+   "44",
+   "45",
+   "46",
+   "47",
+   "48",
+   "49",
+   "50",
+   "51",
+   "52",
+   "53",
+   "54",
+   "55",
+   "56",
+   "57",
+   "58",
+   "59",
+   "60",
+   "61",
+   "62",
+   "63",
+   "64",
+   "65",
+   "66",
+   "67",
+   "68",
+   "69",
+   "70",
+   "71",
+   "72",
+   "73",
+   "74",
+   "75",
+   "76",
+   "77",
+   "78",
+   "79",
+   "80",
+   "81",
+   "82",
+   "83",
+   "84",
+   "85",
+   "86",
+   "87",
+   "88",
+   "89",
+   "90",
+   "91",
+   "92",
+   "93",
+   "94",
+   "95",
+   "96",
+   "97",
+   "98"
+  ]
+ ],
+ "conditions": [
+  "0020a901a902a904a9066060",
+  {},
+  []
+ ],
+ "loops": [
+  "0020050505032005200720092000010201",
+  {},
+  []
+ ],
+ "functions": [
+  "0020061078030a020303",
+  {
+   "late": 9
+  },
+  [
+   "Null",
+   "[0,1,2]"
+  ]
+ ],
+ "macros": [
+  "0020a9018520d0faa9028d0500d0f9a9038504d0fa0620ea00010203",
+  {
+   "late": 5,
+   "x": 8198
+  },
+  []
+ ],
+ "macro scope": [
+  "002006",
+  {
+   "q": 6
+  },
+  []
+ ],
+ "pseudo commands": [
+  "0020a9348520a9128521bd34129130bd35129131ad34128d0010ad35128d011000010405",
+  {
+   "late": 4660
+  },
+  []
+ ],
+ "locked values": [
+  "0020060105",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "unlocked value": "src.asm:2: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (src.asm:1) with the .define directive or .lock() method before assigning it.",
+ "pseudopc": [
+  "01104c02200000004c08204c0a10022008204c0030",
+  {
+   "a": 8194,
+   "b": 8200,
+   "c": 4106,
+   "d": 12288,
+   "late": 12288
+  },
+  []
+ ],
+ "braces on their own line": [
+  "00200500eaea0206",
+  {
+   "n": null
+  },
+  []
+ ],
+ "far pseudopc": [
+  "002045230100ffffff7f",
+  {
+   "a": 74565,
+   "b": 2147483647
+  },
+  []
+ ],
+ "nested pseudopc": "src.asm:1: You can't nest pseudo pc directives",
+ "block in pseudopc": "src.asm:2: You can't start a new memoryblock in pseudo pc mode",
+ "preprocessor": [
+  "0020010508",
+  {},
+  []
+ ],
+ "imports": [
+  "00200908080307ad04208d34120861416242634362426343624263410242",
+  {
+   "lib": null,
+   "lib.value": 8196,
+   "seen": 3
+  },
+  []
+ ],
+ "missing import": "src.asm:1: Can't open file: missing.asm",
+ "short import": "src.asm:1: File is too short for the desired length",
+ "basic upstart": [
+  "01080b080a009e3230363200000000ee20d04c0e08",
+  {
+   "start": 2062
+  },
+  []
+ ],
+ "basic upstart at": [
+  "01080b080a009e3230363400000000000060",
+  {},
+  []
+ ],
+ "unresolvable upstart": "src.asm:1: Value can't be resolved",
+ "separators": [
+  "0020eaeaeaeaa902",
+  {
+   "a": 8192,
+   "b": 8192
+  },
+  []
+ ],
+ "ignored": [
+  "0020ea",
+  {},
+  []
+ ],
+ "printed": [
+  "0000",
+  {},
+  [
+   "x=2",
+   "two",
+   "lines"
+  ]
+ ],
+ "errorif": "src.asm:2: late",
+ "generated": [
+  "0008a205ad3400bd34128510b334e6140f3412f043c0014c5d081309042332203031323334353637383901020304050630313233343536373839010203040506303132333435363738390102030405060100020201000202caa90010fb60604c00c0",
+  {
+   "KEY_A": 1,
+   "dj_cell": 52,
+   "entry": 2048,
+   "other": 19,
+   "other.slot": 19,
+   "dj_table": 4660,
+   "dj_copy": 49152,
+   "record": 16,
+   "record.slot": 16,
+   "smc": 2140,
+   "paint": 2134,
+   "paint.smc": 2135,
+   "paint.l_1": 2134,
+   "l_1": 2050
+  },
+  []
+ ],
+ "again a: .for (var i = 0; i < 2; i++) { x: nop }\n .word a[late - 5].x": [
+  "0020eaea0020",
+  {
+   "a": 8192,
+   "late": 5
+  },
+  []
+ ],
+ "again  .byte Hashtable().put(5, 7).get(late)": [
+  "002007",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "again  .byte Hashtable().put(5, 7).containsKey(late) ? 1 : 2": "src.asm:1: The condition must be able to evaluate in first parse",
+ "again .var v = 1\n.eval <v = 7\n .byte v, <v += $1ff, v": [
+  "0020070606",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "again *=late\na: .lohifill 2, 'b' + i": [
+  "050002030000",
+  {
+   "a": 5,
+   "late": 5
+  },
+  []
+ ],
+ "again *=late\n lda a:#'b'\n sta a": [
+  "0500a9428d0600",
+  {
+   "a": 6,
+   "late": 5
+  },
+  []
+ ],
+ "again  lda x.hi\nx: .lohifill 2, late": [
+  "0020ad052005050000",
+  {
+   "late": 5,
+   "x": 8195
+  },
+  []
+ ],
+ "again  lda w[1].x\n.var k = 0\nw: .while (k < 2) { x: .eval k++ }": [
+  "0020ad0320",
+  {
+   "late": 5,
+   "w": 8195
+  },
+  []
+ ],
+ "again  .align late\na: .word a\n .byte late": [
+  "0020000000032005",
+  {
+   "a": 8195,
+   "late": 5
+  },
+  []
+ ],
+ "again *=late2\n.pseudopc 5 { nop }\na: .word a\n.label late2 = $1000": [
+  "0010ea0110",
+  {
+   "a": 4097,
+   "late2": 4096,
+   "late": 5
+  },
+  []
+ ],
+ "again *=late2\n bne $1010\n.label late2 = $1000": [
+  "0010d00e",
+  {
+   "late2": 4096,
+   "late": 5
+  },
+  []
+ ],
+ "again  .print late > 4 && true": [
+  "0000",
+  {
+   "late": 5
+  },
+  [
+   "true"
+  ]
+ ],
+ "again  .print late > 9 || false": [
+  "0000",
+  {
+   "late": 5
+  },
+  [
+   "false"
+  ]
+ ],
+ "again  .print true && late > 4": [
+  "0000",
+  {
+   "late": 5
+  },
+  [
+   "true"
+  ]
+ ],
+ "again  .print false || late > 4": [
+  "0000",
+  {
+   "late": 5
+  },
+  [
+   "true"
+  ]
+ ],
+ "again  .word a[late - 5].x\na: .for (var i = 0; i < 2; i++) { x: nop }": [
+  "00200220eaea",
+  {
+   "a": 8194,
+   "late": 5
+  },
+  []
+ ],
+ "again  .word a[1].x\na: .for (var i = 0; i < 2; i++) { x: nop }": [
+  "00200320eaea",
+  {
+   "a": 8194,
+   "late": 5
+  },
+  []
+ ],
+ "again  .byte max(1, late), max(late, 1), CmdArgument(AT_ABSOLUTE, late).getType()": [
+  "00200505ff",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "again  .print List().add(1).get(late - 5)": [
+  "0000",
+  {
+   "late": 5
+  },
+  [
+   "1"
+  ]
+ ],
+ "again  .print Hashtable().put(5, 7).get(late)": [
+  "0000",
+  {
+   "late": 5
+  },
+  [
+   "7"
+  ]
+ ],
+ "again  .print Hashtable().put(5, 7).containsKey(late)": [
+  "0000",
+  {
+   "late": 5
+  },
+  [
+   "true"
+  ]
+ ],
+ "again  .print 'a' == late": [
+  "0000",
+  {
+   "late": 5
+  },
+  [
+   "false"
+  ]
+ ],
+ "again  .print \"a\" + late": [
+  "0000",
+  {
+   "late": 5
+  },
+  [
+   "a5"
+  ]
+ ],
+ "again  .print -late + ~late": [
+  "0000",
+  {
+   "late": 5
+  },
+  [
+   "-11"
+  ]
+ ],
+ "again  .print \"abc\".charAt(late - 5)": [
+  "0000",
+  {
+   "late": 5
+  },
+  [
+   "a"
+  ]
+ ],
+ "again  .byte 'b'\n .byte 'b', late\n .byte 'b'": [
+  "002002420502",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "again .if ('b' == 2) { lda late } else { nop }": [
+  "0020ad0500",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "again .for (var i = 'b'; i < 'e'; i++) { .byte i, 'b'\n .byte late }": [
+  "0020020205030205040205",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "again  m('b' + late, 'b')\n .byte 'c'\n.macro m(k, j) { .byte k, j, 'b'\n .byte j, 'b' }": [
+  "0020470242020203",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "again .pseudopc 2 { .byte 'b'\n .byte late, 'b', *\n .fill 2, 'b' + * }": [
+  "0020020542030808",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "again .pseudopc 'Z' { nop }\n .byte late": "src.asm:1: Memory address may not be negative!",
+ "again .pseudopc 'Z' { nop }": [
+  "0020ea",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "again .namespace q { .byte 'b', late\n .byte 'b' }\n.zp { .byte 'b', late\n .byte 'b' }": [
+  "0020420502420502",
+  {
+   "q": null,
+   "late": 5
+  },
+  []
+ ],
+ "again .var q = 'b' + late * 0\n .byte q\n.label z = 'b' + late * 0\n .byte z": [
+  "00204242",
+  {
+   "late": 5,
+   "z": 66
+  },
+  []
+ ],
+ "again  .text late + \"a\"\n .align 16\na: nop\n .word a": "src.asm:1: Can't get a double representation from a value of type String",
+ "again *=late2\n .align 16\na: bne a\n .byte late > 4 && true ? 1 : 0\n.label late2 = $1001": "src.asm:4: The condition must be able to evaluate in first parse",
+ "again .pseudopc late { nop }\na: .byte 'a' & a": [
+  "0020ea01",
+  {
+   "a": 8193,
+   "late": 5
+  },
+  []
+ ],
+ "again .pseudopc $20 { .text \"x\" + late }\na: .byte 'a' & a": [
+  "0020583500",
+  {
+   "a": 8194,
+   "late": 5
+  },
+  []
+ ],
+ "again  .byte \"abc\".charAt(late - 4), (late).string().size(), late.number(), \"abc\".substring(late - 5, 2).size()": [
+  "002042010502",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "again  .byte late < 6 || true ? 1 : 0": "src.asm:1: The condition must be able to evaluate in first parse",
+ "held  .byte held.get(0), late": "src.asm:3: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (src.asm:1) with the .define directive or .lock() method before assigning it.",
+ "held  .byte made.get(0) + late": [
+  "002006",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "held .const copy = held\n .byte copy.get(0) + late": [
+  "002006",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "held .var copy = made\n .byte copy.get(0) + late": "src.asm:4: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (src.asm:3) with the .define directive or .lock() method before assigning it.",
+ "held .eval held.lock()\n .byte held.get(0) + late": "src.asm:4: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (src.asm:1) with the .define directive or .lock() method before assigning it.",
+ "held .eval held = held.lock()\n .byte held.get(0) + late": [
+  "002006",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "held .if (held.size() == 1) { lda late }": [
+  "0020ad0500",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "held .pseudopc held.get(0) { nop }\n .byte late": "src.asm:3: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (src.asm:1) with the .define directive or .lock() method before assigning it.",
+ "held .pseudopc held.get(0) { nop }": [
+  "0020ea",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "held  m(held, late)\n.macro m(a, b) { .byte b }": [
+  "002005",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "held  m(held, 5)\n.macro m(a, b) { .byte a.get(0) + late }": "src.asm:4: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (src.asm:1) with the .define directive or .lock() method before assigning it.",
+ "held  m(made, 5)\n.macro m(a, b) { .byte a.get(0) + late }": [
+  "002006",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "held  m(held.get(0), 5)\n.macro m(a, b) { .byte a + late }": [
+  "002006",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "held  m(5)\n.macro m(a) { .eval a = List().add(5)\n .byte a.get(0) + late }": "src.asm:5: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (src.asm:4) with the .define directive or .lock() method before assigning it.",
+ "held  p #held.get(0) : #late\n.pseudocommand p a : b { lda a\n lda b }": [
+  "0020a901a905",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "held  .byte f(held) + late\n.function f(a) { .return a.get(0) }": "src.asm:4: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (src.asm:1) with the .define directive or .lock() method before assigning it.",
+ "held  .byte f(made) + late\n.function f(a) { .var k = a\n .return k.get(0) }": [
+  "002006",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "held .for (var i = held.get(0), var j = late; i < 3; i++) lda late": [
+  "0020ad0500ad0500",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "held .for (var i = 0; i < held.size(); i++) lda late": [
+  "0020ad0500",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "held .errorif late == 6, \"x\" + held": [
+  "0000",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "held .var h = Hashtable().put(0, 5)\n .byte h.get(0) + late": "src.asm:4: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (src.asm:3) with the .define directive or .lock() method before assigning it.",
+ "held  .byte Hashtable().put(0, 5).containsKey(late)": "src.asm:3: Can't get a double representation from a value of type boolean",
+ "held  .byte Hashtable().put(5, 7).get(late), made.get(late - 5)": [
+  "00200701",
+  {
+   "late": 5
+  },
+  []
+ ],
+ "layout .namespace n { a: }\n{ x: nop }\n .word n.a": [
+  "0020ea0020",
+  {
+   "n": null,
+   "n.a": 8192
+  },
+  []
+ ],
+ "layout .pseudopc 5 { a: }\n{ a: nop }\n .word a": [
+  "0020ea0500",
+  {
+   "a": 5
+  },
+  []
+ ],
+ "layout .pseudocommand p { nop }\n p 5": [
+  "0020ea",
+  {},
+  []
+ ],
+ "layout  .lohifill 2, i * 300": [
+  "0020002c0001",
+  {},
+  []
+ ],
+ "layout  .lohifill 1, 5000000000": [
+  "0020ffff",
+  {},
+  []
+ ],
+ "layout a: .lohifill 2, [i]\n .byte a.hi - a.lo": [
+  "00200001000002",
+  {
+   "a": 8192
+  },
+  []
+ ],
+ "layout  lda (5)+y,x\n lda (5),x\n lda (5),Y\n lda (5),y\n.label y = 1": [
+  "0020bd0600b505b105b105",
+  {
+   "y": 1
+  },
+  []
+ ],
+ "layout a:\n\nb:\n{ x: nop }\n .word b.x": [
+  "0020ea0020",
+  {
+   "a": 8192,
+   "b": 8192,
+   "b.x": 8192
+  },
+  []
+ ],
+ "layout a: nop\n{ x: nop }": [
+  "0020eaea",
+  {
+   "a": 8192
+  },
+  []
+ ],
+ "layout a: ;\n{ x: nop }": [
+  "0020ea",
+  {
+   "a": 8192
+  },
+  []
+ ],
+ "layout .label a = 5; { x: nop }\n .word a.x": [
+  "0020ea0020",
+  {
+   "a": 5,
+   "a.x": 8192
+  },
+  []
+ ],
+ "layout .label a = 5;\n\n{ x: nop }\n .word a.x": [
+  "0020ea0020",
+  {
+   "a": 5,
+   "a.x": 8192
+  },
+  []
+ ],
+ "layout  .memblock 5+1\n nop": [
+  "0020ea",
+  {},
+  []
+ ],
+ "layout #if NOT\n don't ) ]\n#endif\n nop": [
+  "0020ea",
+  {},
+  []
+ ],
+ "layout #if NOT\n .byte (1\n#endif\n nop\n nop": [
+  "0020eaea",
+  {},
+  []
+ ],
+ "layout .macro m() { .byte v }\n.namespace n { .macro m() { { .byte v } }\n m() }\n.var v = 5": "src.asm:2: Can't get a double representation from a value of type Null",
+ "layout .namespace n { .macro m() { { .byte v } } }\n.var v = 5": [
+  "0000",
+  {
+   "n": null
+  },
+  []
+ ],
+ "layout .label q = 1\n.function f() { .return 1 }\n.namespace n { .label q = 2\n.function f() { .return 2 }\n .byte q, @q, f(), @f() }": [
+  "002002010201",
+  {
+   "q": 1,
+   "n": null,
+   "n.q": 2
+  },
+  []
+ ],
+ "layout  lda #(5)\n lda #(5)+1": [
+  "0020a905a906",
+  {},
+  []
+ ],
+ "layout .pseudocommand p a : b { .byte a.getValue(), b.getValue() }\n p (true ? 1 : 2) : 3": [
+  "00200103",
+  {},
+  []
+ ],
+ "layout #if GIVEN || NOT\n .byte 1\n#elif GIVEN\n .byte 2\n#else\n .byte 3\n#endif": [
+  "002001",
+  {},
+  []
+ ],
+ "layout #if NOT || GIVEN\n .byte 1\n#elif GIVEN\n .byte 2\n#else\n .byte 3\n#endif": [
+  "002001",
+  {},
+  []
+ ],
+ "layout #if GIVEN && NOT\n .byte 1\n#elif GIVEN\n .byte 2\n#else\n .byte 3\n#endif": [
+  "002002",
+  {},
+  []
+ ],
+ "layout #if NOT && GIVEN\n .byte 1\n#elif GIVEN\n .byte 2\n#else\n .byte 3\n#endif": [
+  "002002",
+  {},
+  []
+ ],
+ "layout #if GIVEN && GIVEN\n .byte 1\n#elif GIVEN\n .byte 2\n#else\n .byte 3\n#endif": [
+  "002001",
+  {},
+  []
+ ],
+ "layout #if NOT||NOT\n .byte 1\n#elif GIVEN\n .byte 2\n#else\n .byte 3\n#endif": [
+  "002002",
+  {},
+  []
+ ],
+ "layout #if !GIVEN\n .byte 1\n#elif GIVEN\n .byte 2\n#else\n .byte 3\n#endif": [
+  "002002",
+  {},
+  []
+ ],
+ "layout #if !NOT && GIVEN\n .byte 1\n#elif GIVEN\n .byte 2\n#else\n .byte 3\n#endif": [
+  "002001",
+  {},
+  []
+ ],
+ "layout #if NOT && NOT || GIVEN\n .byte 1\n#elif GIVEN\n .byte 2\n#else\n .byte 3\n#endif": [
+  "002001",
+  {},
+  []
+ ],
+ "layout #if GIVEN || NOT && NOT\n .byte 1\n#elif GIVEN\n .byte 2\n#else\n .byte 3\n#endif": [
+  "002001",
+  {},
+  []
+ ],
+ "layout #if (GIVEN || NOT) && NOT\n .byte 1\n#elif GIVEN\n .byte 2\n#else\n .byte 3\n#endif": [
+  "002002",
+  {},
+  []
+ ],
+ "layout #if NOT\n#if GIVEN\n .byte 1\n#elif GIVEN\n .byte 2\n#else\n .byte 3\n#endif\n#if NOT\n .byte 4\n#else\n .byte 5\n#endif\n .byte 6\n#endif\n .byte 7": [
+  "002007",
+  {},
+  []
+ ],
+ "layout #if NOT\n .byte 1\n#elif NOT\n .byte 2\n#elif GIVEN\n .byte 3\n#elif GIVEN\n .byte 4\n#endif": [
+  "002003",
+  {},
+  []
+ ],
+ "layout  m()\n n()\n.macro m() { .eval v = 5 }\n.macro n() { .byte v }\n.var v = 6\n .byte v": [
+  "00200506",
+  {},
+  []
+ ],
+ "layout .for (var i = 0; i < 2; i++) { .const @x = i\n .byte x }": [
+  "00200001",
+  {},
+  []
+ ],
+ "layout .function\n\nf\n(a)\n{ .return 1 }\n .byte f(5)": [
+  "002001",
+  {},
+  []
+ ],
+ "layout .macro\nm\n()\nnop\n m()": [
+  "0020ea",
+  {},
+  []
+ ],
+ "layout .pseudocommand\np\na\n:\nb\n{ .byte 1 }\n p 5 : 6": [
+  "002001",
+  {},
+  []
+ ],
+ "layout .pseudocommand nop { .byte 1 }\n :nop": [
+  "002001",
+  {},
+  []
+ ],
+ "layout .namespace\nn\n{ nop }": [
+  "0020ea",
+  {
+   "n": null
+  },
+  []
+ ],
+ "layout .define\nq,\nr\n{ .var q = 1\n.var r = 5 }\n .byte q, r": [
+  "00200105",
+  {},
+  []
+ ],
+ "layout .while\n(false)\nnop": [
+  "0000",
+  {},
+  []
+ ],
+ "layout .enum\n{ A\n=\n5\n+ // five\n1, B }\n .byte A, B": [
+  "00200600",
+  {},
+  []
+ ],
+ "layout .filenamespace\nr\n nop": [
+  "0020ea",
+  {
+   "r": null
+  },
+  []
+ ],
+ "layout .byte (5\n+1), [2\n+3]": [
+  "00200605",
+  {},
+  []
+ ],
+ "layout .if (true)\n\nnop\n\nelse\n\nnop": [
+  "0020ea",
+  {},
+  []
+ ],
+ "layout a:\n:p 5\n.pseudocommand p a { b: nop }\n .word a.b": [
+  "0020ea0020",
+  {
+   "a": 8192
+  },
+  []
+ ],
+ "layout .if (false) { .var v = 5\n.eval v = v + 1 }": [
+  "0000",
+  {},
+  []
+ ],
+ "layout .macro m() { .byte v }\n.var v = 5\n m()": [
+  "002005",
+  {},
+  []
+ ],
+ "layout .byte 1\n#if NOT\n#define A\n#import \"missing.asm\"\n#endif\n#if A\n.byte 2\n#endif": [
+  "002001",
+  {},
+  []
+ ],
+ "layout *=late\na: bne a\n.label late = $1000": [
+  "0010d0fe",
+  {
+   "a": 4096,
+   "late": 4096
+  },
+  []
+ ],
+ "rejected x: .lohifill 2, i\n.label b = b": "src.asm:2: Value can't be resolved",
+ "rejected  .byte @v\n.var v = 5": "src.asm:1: Reference to not yet defined symbol 'v'",
+ "rejected .if (false) { .byte @v }\n.var v = 5": "src.asm:1: Reference to not yet defined symbol 'v'",
+ "rejected  bne #*": "src.asm:1: invalid adressingmode. 'bne' doesn't support IMMEDIATE mode",
+ "rejected  bne (*),y": "src.asm:1: invalid adressingmode. 'bne' doesn't support IZEROPAGEY mode",
+ "rejected .var 5 = 6": "src.asm:1: Invalid token",
+ "rejected .pseudopc 5 { a: }\n{ x: nop }\n .word a.x": "src.asm:3: Variable 'x' not present on value of type 'LabelValue'",
+ "rejected .label a = 5;;\n\n{ x: nop }\n .word a.x": "src.asm:4: Variable 'x' not present on value of type 'LabelValue'",
+ "rejected .label a = 5 nop": "src.asm:1: Syntax error",
+ "rejected .pseudocommand p { nop }\n p 5 : 6": "src.asm:2: Too many arguments for pseudo command",
+ "rejected a: b: { x: nop }\n .word a.x": "src.asm:2: Variable 'x' not present on value of type 'LabelValue'",
+ "rejected  .lohifill 1, [1, 2]": "src.asm:1: Syntax error",
+ "rejected  lda (5,x),y": "src.asm:1: Syntax error",
+ "rejected .define l { .var l = List() }\n.eval l.add(1)": "src.asm:2: You can't modify a locked value",
+ "rejected .function f() { *=$1000 }": "src.asm:1: Invalid token",
+ "rejected .function f() { !: }": "src.asm:1: Invalid token",
+ "rejected .function f() { @x: }": "src.asm:1: Invalid token",
+ "rejected ) x: nop": "src.asm:1: Missing start token",
+ "rejected  .encoding 5": "src.asm:1: Invalid encoding: 5",
+ "rejected  m()\n.macro m() { .byte v }\n.var v = 5\n .byte late\n.label late = 5": "src.asm:2: Can't get a double representation from a value of type Null",
+ "rejected a: nop\n.label b = b": "src.asm:2: Value can't be resolved",
+ "rejected .eval a.b = 5\na: { b: nop }": "src.asm:1: Cannot write to a constant",
+ "rejected #if NOT\n \"abc\n#endif": "src.asm:2: Unterminated string",
+ "rejected  .memblock late\n.label late = 5": "src.asm:1: Name must be evaluated in first pass",
+ "rejected *=$1000 5\n nop": "src.asm:1: Syntax error",
+ "rejected #if A &\n#endif": "src.asm:1: Syntax error",
+ "rejected #if 1\n#endif": "src.asm:1: Syntax error",
+ "rejected #if A\n#endif A": "src.asm:2: Invalid argument. #endif takes 0 argument.",
+ "rejected #if A\n#else A\n#endif": "src.asm:2: Invalid argument. #else takes 0 argument.",
+ "rejected #import GIVEN \"twice.asm\"": "src.asm:1: Invalid argument. #import takes 1 argument.",
+ "rejected .var true = 5": "src.asm:1: Invalid token",
+ "rejected .eval 5 = 6": "src.asm:1: Syntax error",
+ "rejected .pseudocommand p a : b { nop }\n p true ? 1 : 2": "src.asm:2: Syntax error",
+ "rejected b: nop\n .word b[0]": "src.asm:2: [] operator not defined on value",
+ "rejected  .word b[0]\nb: nop": "src.asm:1: [] operator not defined on value",
+ "rejected  .word b.x\nb: nop": "src.asm:1: Variable 'x' not present on value of type 'LabelValue'",
+ "rejected .if (true) ;": "src.asm:1: If without body",
+ "rejected .if (true) }": "src.asm:1: Missing start token",
+ "rejected  lda": "src.asm:1: invalid adressingmode. 'lda' doesn't support NONE mode",
+ "rejected  rts 5": "src.asm:1: invalid adressingmode. 'rts' doesn't support ABSOLUTE mode",
+ "rejected  sta #5": "src.asm:1: invalid adressingmode. 'sta' doesn't support IMMEDIATE mode",
+ "rejected  lda.foo 5": "src.asm:1: Unknown extension: foo",
+ "rejected  lda.imm": "Cannot invoke \"java.lang.Integer.intValue()\" because \"<local6>\" is null",
+ "rejected  lda.abs (5,x)": "src.asm:1: invalid adressingmode. 'lda' doesn't support INDIRECTX mode",
+ "rejected  lda.zp (5),y": "src.asm:1: Cannot force zeropage mode on an argument of type indirectZeropageY",
+ "rejected  bne #5": "src.asm:1: invalid adressingmode. 'bne' doesn't support IMMEDIATE mode",
+ "rejected  bne": "src.asm:1: invalid adressingmode. 'bne' doesn't support NONE mode",
+ "rejected  lda.zp #5": "src.asm:1: Cannot force zeropage mode on an argument of type immediate",
+ "rejected  lda.zp $5,y": "src.asm:1: 'lda' does not support mode 'zeropageY'",
+ "rejected  bne.abs *": "src.asm:1: invalid adressingmode. 'bne' doesn't support ABSOLUTE mode",
+ "rejected  jmp.z 5": "src.asm:1: 'jmp' does not support mode 'zeropage'",
+ "rejected  stx $1234,y": "src.asm:1: invalid adressingmode. 'stx' doesn't support ABSOLUTEY mode",
+ "rejected  stx late,y\n.label late = 5": "src.asm:1: invalid adressingmode. 'stx' doesn't support ABSOLUTEY mode",
+ "rejected  lda ($123,x)": "src.asm:1: invalid adressingmode. 'lda' doesn't support INDIRECTX mode",
+ "rejected  lda (late,x)\n.label late = 5": "src.asm:1: invalid adressingmode. 'lda' doesn't support INDIRECTX mode",
+ "rejected  lda (5)": "src.asm:1: invalid adressingmode. 'lda' doesn't support INDIRECT mode",
+ "rejected  lda (5,y)": "src.asm:1: Syntax error",
+ "rejected  lda [5,x]": "src.asm:1: Syntax error",
+ "rejected  lda 5,z": "src.asm:1: Unknown symbol 'z'",
+ "rejected  lda asl a": "src.asm:1: Syntax error",
+ "rejected  asl a": "src.asm:1: Unknown symbol 'a'",
+ "rejected  lda \"a\"": "src.asm:1: The value of a Command Argument Value must be an integer. This expression returns a value of type 'String'",
+ "rejected  LDA #5": "src.asm:1: Pseudo command 'LDA' not defined",
+ "rejected  jam": "src.asm:1: Pseudo command 'jam' not defined",
+ "rejected  bne *+130": "src.asm:1: relative address is illegal (jump distance is too far: 128).",
+ "rejected  bne *-127": "src.asm:1: relative address is illegal (jump distance is too far: -129).",
+ "rejected  foo #5": "src.asm:1: Pseudo command 'foo' not defined",
+ "rejected  foo(5)": "src.asm:1: Macro command 'foo' not defined",
+ "rejected  lda foo": "src.asm:1: Unknown symbol 'foo'",
+ "rejected .if (false) { lda foo }": "src.asm:1: Unknown symbol 'foo'",
+ "rejected .macro m() { foo() }": "src.asm:1: Macro command 'foo' not defined",
+ "rejected .function f() { .return foo() }": "src.asm:1: Unknown function 'foo'",
+ "rejected  .byte 1,": "src.asm:1: Syntax error",
+ "rejected  .byte 1 .byte 2": "src.asm:1: Syntax error",
+ "rejected  .byte true": "src.asm:1: Can't get a double representation from a value of type boolean",
+ "rejected  .byte \"a\"": "src.asm:1: Can't get a double representation from a value of type String",
+ "rejected  .word null": "src.asm:1: Can't get a double representation from a value of type Null",
+ "rejected  .text \"a\", 5": "src.asm:1: Syntax error",
+ "rejected  .fill 3": "src.asm:1: Comma seperator expected",
+ "rejected  .fill -1, 5": "src.asm:1: The size of a fill directive can't be negative. Size=-1",
+ "rejected  .fill late, 5\n.label late = 5": "src.asm:1: You must be able to determine the size argument en first pass",
+ "rejected  .fill 2, 1, 2": "src.asm:1: Syntax error",
+ "rejected  .fill 2, [i+1]*2": "src.asm:1: Unexpected token",
+ "rejected  .align 0": "src.asm:1: Page size must be positive.",
+ "rejected *=-1\n nop": "src.asm:1: Memory address may not be negative!",
+ "rejected *=$1000, \"a\"\n nop": "src.asm:1: Syntax error",
+ "rejected *=$1000 virtual \"a\"\n nop": "src.asm:1: Syntax error",
+ "rejected .cpu _6502nope": "src.asm:1: Invalid cpu name.",
+ "rejected .encoding \"ASCII\"": "src.asm:1: Invalid encoding: ASCII",
+ "rejected .foo": "src.asm:1: Invalid directive",
+ "rejected .CPU _6502": "src.asm:1: Invalid directive",
+ "rejected a : nop": "src.asm:1: Unknown symbol 'nop'",
+ "rejected a: nop\na: nop": "src.asm:2: The symbol 'a' is already defined",
+ "rejected a: nop\n.label a = 5": "src.asm:2: The symbol 'a' is already defined",
+ "rejected .var a = 5\n.var a = 6": "src.asm:2: The symbol 'a' is already defined",
+ "rejected .const a = 5\n.eval a = 6": "src.asm:2: Cannot write to a constant",
+ "rejected .label a = 5\n.eval a = 6": "src.asm:2: Cannot write to a constant",
+ "rejected .eval PI = 5": "src.asm:1: Cannot write to a constant",
+ "rejected .eval b = 5": "src.asm:1: Unknown symbol 'b'",
+ "rejected .const a": "src.asm:1: Unexpected end of source",
+ "rejected .label a = b\n.label b = a": "src.asm:1: Value can't be resolved",
+ "rejected .label a = true": "src.asm:1: The value of a label is expected to be a number value. This expression returns a value of type 'boolean'",
+ "rejected  lda x\n.var x = 5": "src.asm:1: Reference to not yet defined symbol 'x'",
+ "rejected .var q = 1\n{ lda q\n.var q = 2 }": "src.asm:2: Reference to not yet defined symbol 'q'",
+ "rejected .byte 5++": "src.asm:1: Syntax error",
+ "rejected .var x = 1, y = 2": "src.asm:1: Syntax error",
+ "rejected .namespace n { a: nop }\n.namespace n { a: nop }": "src.asm:2: The symbol 'a' is already defined",
+ "rejected .namespace n { }\n.byte n": "src.asm:2: Can't get a double representation from a value of type Namespace",
+ "rejected { .namespace n { } }": "src.asm:1: Can't define a new namespace here. You have to be in the scope of a parent namespace (Not inside .if, .for, .function, etc.).",
+ "rejected { .function f() { } }": "src.asm:1: Can't define a function here. Define it in the direct scope of the current namespace, not inside constructs like {}, .if, .for, etc.",
+ "rejected .function f() { }\n.function f() { }": "src.asm:2: The function 'f' is already defined.",
+ "rejected .macro m() { }\n.macro m(a) { }": "src.asm:2: The macro 'm'  is already defined",
+ "rejected .macro m(a) { }\n m()": "src.asm:2: Invalid number of arguments for macro",
+ "rejected .macro m(a) { a: nop }\n m(1)": "src.asm:1: The symbol 'a' is already defined",
+ "rejected .function f(a, a) { }": "src.asm:1: The symbol 'a' is already defined.",
+ "rejected .function f() { lda #5 }": "src.asm:1: Invalid token",
+ "rejected .function f() { .byte 5 }": "src.asm:1: Invalid directive",
+ "rejected .function f() { .return }": "src.asm:1: Syntax error",
+ "rejected .pseudocommand p a { }\n p #1 : #2": "src.asm:2: Too many arguments for pseudo command",
+ "rejected .pseudocommand p a { lda a+1 }\n p 5": "src.asm:1: Unknown function : +",
+ "rejected .pseudocommand p a { lda #a }\n p 5": "src.asm:1: The value of a Command Argument Value must be an integer. This expression returns a value of type '65xxArgumentValue'",
+ "rejected .pseudocommand p { }\n p()": "src.asm:2: Macro command 'p' not defined",
+ "rejected .return 5": "src.asm:1: Invalid directive",
+ "rejected .define a { nop }": "src.asm:1: Invalid token",
+ "rejected .define a { .var b = 5 }": "src.asm:1: Define directive doesn't define 'a'",
+ "rejected .if (5) nop": "src.asm:1: Can't get a boolean representation from a value of type number",
+ "rejected .if (late == 5) nop\n.label late = 5": "src.asm:1: The condition must be able to evaluate in first parse",
+ "rejected .if (true) lda #5 else lda #6": "src.asm:1: Syntax error",
+ "rejected .if 1 == 1 nop": "src.asm:1: Invalid token",
+ "rejected .for (var i = 0; i < 2; i++) ;": "src.asm:1: Directive missing body",
+ "rejected .for (var i = 0; ; i++) nop": "src.asm:1: Syntax error",
+ "rejected .for (var i = 0; i < 2; i++) nop\n .byte i": "src.asm:2: Unknown symbol 'i'",
+ "rejected .while (late < 5) nop\n.label late = 5": "src.asm:1: Can't evaluate condition in first pass",
+ "rejected  .text late > 5 ? 1 : 2\n.label late = 5": "src.asm:1: The condition must be able to evaluate in first parse",
+ "rejected  bne !-": "src.asm:1: Unknown symbol '!-'",
+ "rejected { !: }\n bne !-": "src.asm:2: Unknown symbol '!-'",
+ "rejected  .word a[5].x\na: .for (var i = 0; i < 2; i++) { x: nop }": "src.asm:1: Index out of range: 5",
+ "rejected .var l = List()\n .byte l[1]": "src.asm:2: [] operator not defined on value",
+ "rejected a: { }\n .byte a.b": "src.asm:2: Variable 'b' not present on value of type 'LabelValue'",
+ "rejected .var a = 5\n .byte a.b": "src.asm:2: Variable 'b' not present on value of type 'number'",
+ "rejected { nop": "src.asm:1: Missing end token",
+ "rejected  nop }": "src.asm:1: Missing start token",
+ "rejected .error \"no\"": "src.asm:1: no",
+ "rejected #endif": "src.asm:1: Endif without if to end",
+ "rejected #if A\n#else\n#else\n#endif": "src.asm:3: Else without if",
+ "rejected #if A == 1\n#endif": "src.asm:1: Syntax error",
+ "rejected #if true\n#endif": "src.asm:1: Syntax error",
+ "rejected #foo": "src.asm:1: Unknown preprocessor directive #foo",
+ "rejected #define": "src.asm:1: Too few arguments. This directive takes 1 argument.",
+ "rejected #define A B": "src.asm:1: Invalid argument. #define takes 1 argument.",
+ "rejected #else": "src.asm:1: Else without if",
+ "rejected #import \"twice.asm\" nop": "src.asm:1: Invalid argument. #import takes 1 argument.",
+ "rejected  .import foo \"data.bin\"": "src.asm:1: Invalid argument",
+ "rejected  .import binary \"missing.bin\"": "src.asm:1: Can't open file 'missing.bin'",
+ "rejected  .import binary \"data.bin\", -1": "src.asm:1: Offset can't be negative",
+ "rejected .zp nop": "src.asm:1: Invalid token",
+ "rejected .pseudopc 5 nop": "src.asm:1: Syntax error",
+ "rejected .pseudopc 1<<40 { nop\na: }": "Error: Made no progress and can't solve the program.. You should have gotten an error. Contact the author!",
+ "rejected  \\": "src.asm:1: Invalid token",
+ "rejected  5": "src.asm:1: Invalid token",
+ "rejected  (": "src.asm:1: Missing end token",
+ "rejected  lda (5": "src.asm:1: Missing end token",
+ "rejected .function f() { m() }": "src.asm:1: Invalid token",
+ "rejected .function f() { .return\n5 }": "src.asm:1: Syntax error",
+ "rejected .return": "src.asm:1: Invalid directive",
+ "rejected .text\n\"a\"": "src.asm:1: Syntax error",
+ "rejected  .byte 1,\n2": "src.asm:1: Syntax error",
+ "rejected .var\na = 5": "src.asm:1: Unexpected end of line",
+ "rejected .enum { }": "src.asm:1: Unexpected end of source",
+ "rejected .enum { A, }": "src.asm:1: Unexpected end of source",
+ "rejected .enum { A B }": "src.asm:1: Invalid token",
+ "rejected .define p .var p = 5": "src.asm:1: Invalid token",
+ "rejected .pseudocommand p a nop": "src.asm:1: Invalid token",
+ "rejected .pseudocommand p a b { nop }": "src.asm:1: Invalid token",
+ "rejected .if (false) { .var v = v }": "src.asm:1: Reference to not yet defined symbol 'v'",
+ "rejected .if (false) { .byte v }\n.var v = 5": "src.asm:1: Reference to not yet defined symbol 'v'",
+ "rejected .function f() { .var v = v }": "src.asm:1: Reference to not yet defined symbol 'v'",
+ "rejected  m()\n.macro m() { .byte v }\n.var v = 5": "src.asm:2: Can't get a double representation from a value of type Null",
+ "rejected a: nop\n.namespace a { }": "src.asm:2: Can't define namespace 'a'. The symbol of that name is already defined.",
+ "rejected #if (A\n#endif": "src.asm:1: Syntax error",
+ "rejected #if A B\n#endif": "src.asm:1: Syntax error",
+ "rejected #import twice.asm": "src.asm:1: Invalid argument. #import takes 1 argument.",
+ "rejected #import \"broken.asm\"": "broken.asm:2: Unknown preprocessor directive #foo",
+ "rejected  .import binary \"data.bin\", 1, 2, 3": "src.asm:1: Invalid number of arguments.",
+ "rejected /* open": "src.asm:1: Unterminated comment"
+}

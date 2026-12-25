@@ -2,14 +2,13 @@
 
 from collections import ChainMap, defaultdict
 from pathlib import Path
-from cloudchaymber.isa import ILLEGAL_OPCODES, MODE_TOKEN, OPCODES
+from cloudchaymber.isa import ILLEGAL_OPCODES
 from tqdm import tqdm
-from jennings.assembler import encoding
+from jennings.assembler import ENCODING
 
 from .expressions import expression, group, reference, resolve, split, tokens
 from .linker import Segment, align, link, parse_config
 
-_OPS = encoding([(mn, MODE_TOKEN[mode]) for mn, mode in map(OPCODES.__getitem__, range(256))])
 _SIZES = {
     ".byte": 1,
     ".word": 2,
@@ -89,10 +88,10 @@ def _literal(token):
 
 def _address(op, args):
     if not args:
-        return ("imp" if (op, "imp") in _OPS else "acc"), []
+        return ("imp" if (op, "imp") in ENCODING else "acc"), []
     if args[0] == "#":
         return "imm", args[1:]
-    if (op, "rel") in _OPS:
+    if (op, "rel") in ENCODING:
         return "rel", args
     if len(args) == 1 and args[0].upper() == "A":
         return "acc", []
@@ -278,9 +277,11 @@ class Unit:
         if mode in ("abs", "abx", "aby"):
             zp = {"abs": "zpg", "abx": "zpx", "aby": "zpy"}[mode]
             short = isinstance(value, int) and 0 <= value < 256
-            if (op, zp) in _OPS and (short or operand[0] in self.direct or (op, mode) not in _OPS):
+            if (op, zp) in ENCODING and (
+                short or operand[0] in self.direct or (op, mode) not in ENCODING
+            ):
                 mode = zp
-        opcode = _OPS.get((op, mode))
+        opcode = ENCODING.get((op, mode))
         if opcode is None or (not self.symbols[".cpu"] and opcode in ILLEGAL_OPCODES):
             raise ValueError(f"unknown instruction {op} {mode}")
         before = self.pc()
