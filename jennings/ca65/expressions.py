@@ -13,7 +13,7 @@ _PRECEDENCE = {
     for level, ops in enumerate(("||", "&&", "= <> < > <= >=", "+ - |", "* / .mod & ^ << >>"), 1)
     for token in ops.split()
 }
-_BINARY = {
+BINARY = {
     "+": operator.add,
     "-": operator.sub,
     "*": operator.mul,
@@ -33,7 +33,7 @@ _BINARY = {
     "&&": lambda a, b: bool(a and b),
     "||": lambda a, b: bool(a or b),
 }
-_UNARY = {
+UNARY = {
     "+": operator.pos,
     "-": operator.neg,
     "~": operator.invert,
@@ -129,8 +129,8 @@ def expression(items, symbols, pc=None):
 
     def parse(level):
         item = take()
-        if item in _UNARY:
-            left = operation(_UNARY[item], parse(0 if item == "!" else 6))
+        if item in UNARY:
+            left = operation(UNARY[item], parse(0 if item == "!" else 6))
         elif item in ("(", ".min"):
             if item == ".min" and take() != "(":
                 raise ValueError("expected (")
@@ -159,7 +159,7 @@ def expression(items, symbols, pc=None):
             left = reference(symbols, item)
         while _PRECEDENCE.get(token, -1) >= level:
             op = take()
-            left = operation(_BINARY[op], left, parse(_PRECEDENCE[op] + 1))
+            left = operation(BINARY[op], left, parse(_PRECEDENCE[op] + 1))
         return left
 
     value = parse(0)
