@@ -359,7 +359,8 @@ again: bne again
   sta target
 }
 """
-_PIECES = re.compile(r'@?"[^"\n]*"|\$\w+|\w+|\s+|[-+&|=<>!]+|.')
+# A loop's head is one piece, so that every program ends.
+_PIECES = re.compile(r'\.for \(.*\+\+\)|@?"[^"\n]*"|\$\w+|\w+|\s+|[-+&|=<>!]+|.')
 _JUNK = ["", " ", "\n", ";", ":", ",", "(", ")", "[", "]", "{", "}", "+", "-", "!", ".", "#", "@"]
 _JUNK += [
     "*",
