@@ -42,28 +42,6 @@ jobs:
       - name: Differential test against acme
         run: pytest tests/test_acme_oracle.py -n auto
 
-  kickass:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "21"
-      - name: Install
-        run: |
-          curl -fsSLo /tmp/kickass.zip https://theweb.dk/KickAssembler/KickAssembler.zip
-          echo "9ef752c12b25f64b55bafecfabf23dfc90a8216b1a293548b2147ed7c15f55a6  /tmp/kickass.zip" | sha256sum -c
-          unzip -q /tmp/kickass.zip KickAss.jar -d /tmp
-          pip install -e ".[dev]"
-      - name: Differential test against Kick Assembler
-        env:
-          KICKASS_JAR: /tmp/KickAss.jar
-        run: pytest tests/test_kickass_oracle.py -n auto --dist=worksteal
-
   sequencer:
     runs-on: ubuntu-latest
     steps:

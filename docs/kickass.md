@@ -92,5 +92,5 @@ It needs a JDK (`--java` or `KICKASS_JAVA` names another command to run it); one
 assembles a batch of sources.
 Sources jennings calls unsupported are left out unless `--unsupported` is given.
 `tests/test_kickass.py` checks the recorded results without Java;
-`tests/test_kickass_oracle.py` runs the jar `KICKASS_JAR` names, as the CI `kickass` job
-does with a download pinned by its hash. The jar is not part of this repository.
+`tests/test_kickass_oracle.py` compares them with the jar `KICKASS_JAR` names, and is skipped
+without it: run it after changing the cases. The jar is not part of this repository.
