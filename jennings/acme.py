@@ -9,6 +9,7 @@ import argparse
 import operator
 import re
 import sys
+from bisect import bisect_left
 
 from cloudchaymber.isa import ILLEGAL_OPCODES
 
@@ -212,14 +213,19 @@ class Acme:
 
     ``cpu`` is the default ``!cpu``; ``fmt`` the output format (``plain``, ``apple``,
     or ``None``: plain unless ``!to`` picks one); ``outname`` the ``-o``
-    file name, which makes ``!to`` only warn, as in ACME."""
+    file name, which makes ``!to`` only warn, as in ACME. With ``sites`` true,
+    ``self.sites`` is ``{pc: (line, bytes)}`` of each instruction the last pass run
+    assembled from the first source, ``line`` the 1-based line of its mnemonic (in the
+    macro body for an instruction a macro call assembles); otherwise it is ``None``."""
 
-    def __init__(self, sources, cpu="6502", fmt=None, outname=None):
+    def __init__(self, sources, cpu="6502", fmt=None, outname=None, sites=False):
         if fmt not in (None,) + _FORMATS:
             raise AcmeError("Unknown output format: %s" % fmt)
         self.default_cpu = self._cpu(cpu)
         self.fmt, self.outname = fmt, outname
         self.streams = [(name, _lex(text)) for name, text in sources]
+        self.sites, self.listed = {} if sites else None, False
+        self.sols = [m.start() for m in re.finditer(SOL, self.streams[0][1])] if sites else None
         self.forest, self.symbol_table, self.macros = [None] * 256, {}, {}
         self.mem = bytearray(0x10000)
         self.passno, self.complain, self.depth, self.open = 0, False, 0, 0
@@ -245,8 +251,10 @@ class Acme:
         self.pc, self.pc_defined, self.add, self.wi, self.out_on = 0, False, 0, 0, False
         self.lo, self.hi, self.undef, self.counters = 0xFFFF, 0, 0, {}
         self.cpu, self.scope_max, self.scope = self.default_cpu, 2, 2
-        for self.name, self.s in self.streams:
-            self.i = -1
+        if self.sols is not None:
+            self.sites.clear()
+        for index, (self.name, self.s) in enumerate(self.streams):
+            self.i, self.listed = -1, self.sols is not None and not index
             try:
                 self._block()
                 if self.c != EOF:
@@ -671,7 +679,11 @@ class Acme:
             word = self._keyword()
             table = self.cpu.get(word.lower()) if len(word) == 3 else None
             if table:
+                pc, start, at = self.pc, self.wi, self.i
                 self._instruction(table)
+                if self.listed:
+                    line = bisect_left(self.sols, at) + 1
+                    self.sites[pc] = line, bytes(self.mem[start : self.wi])
                 return labelled
             if word.lower() in ("dop", "top") and self.cpu is _CPUS["6510"]:
                 raise AcmeError("Unsupported: mnemonic %s." % word)

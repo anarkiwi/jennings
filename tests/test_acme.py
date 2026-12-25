@@ -3,11 +3,12 @@
 import os
 import subprocess
 import sys
+from bisect import bisect_left
 
 import pytest
 
 from acme_cases import ERRORS, EXPECTED, SOURCES, UNSUPPORTED
-from jennings.acme import Acme, AcmeError, assemble, main, mnemonics, read_symbol_list
+from jennings.acme import SOL, Acme, AcmeError, assemble, main, mnemonics, read_symbol_list
 
 
 @pytest.mark.parametrize("name", sorted(SOURCES))
@@ -98,6 +99,81 @@ def test_passes():
     assert acme.passno == 4 and acme.output() == b"\x01"
     acme = Acme([("s", "*=0\nc = b\nb = a\na = 1\n!by c\n")]).run()
     assert acme.passno == 3
+
+
+class _Listing(Acme):
+    """Reference for ``Acme(sites=True)``: the sites of each pass taken at the private hooks."""
+
+    def __init__(self, sources):
+        super().__init__(sources, cpu="6510")
+        self.lines = [i for i, char in enumerate(self.streams[0][1]) if char == SOL]
+        self.sites = {}
+
+    def _pass(self):
+        self.sites.clear()
+        super()._pass()
+
+    def _instruction(self, modes):
+        pc, offset, line = self.pc, self.wi, bisect_left(self.lines, self.i) + 1
+        super()._instruction(modes)
+        self.sites[pc] = line, bytes(self.mem[offset : self.wi])
+
+
+_SITES = """; three lines of
+; comment
+
+*=$1000
+!macro store .v {
+    lda #.v
+    sta $d020 : inx
+}
+start
+    +store 1
+    jmp end
+    !byte 1, 2
+    +store 2
+    lax table,y
+    bne start
+end rts
+table !word start
+"""
+
+
+def test_sites():
+    """Instruction sites of the final pass: macro bodies by their own lines, data left out."""
+    acme = Acme([("a.asm", _SITES)], cpu="6510", sites=True).run()
+    assert acme.passno > 1
+    assert acme.sites == {
+        0x1000: (6, b"\xa9\x01"),
+        0x1002: (7, b"\x8d\x20\xd0"),
+        0x1005: (7, b"\xe8"),
+        0x1006: (11, b"\x4c\x16\x10"),
+        0x100B: (6, b"\xa9\x02"),
+        0x100D: (7, b"\x8d\x20\xd0"),
+        0x1010: (7, b"\xe8"),
+        0x1011: (14, b"\xbf\x17\x10"),
+        0x1014: (15, b"\xd0\xea"),
+        0x1016: (16, b"\x60"),
+    }
+    assert acme.sites == _Listing([("a.asm", _SITES)]).run().sites
+    assert acme.output() == Acme([("a.asm", _SITES)], cpu="6510").run().output()
+
+
+@pytest.mark.parametrize("name", sorted(SOURCES))
+def test_sites_match_private_hooks(name):
+    """Every test source yields the sites a subclass records at ``_pass``/``_instruction``."""
+    sources = [("src.asm", SOURCES[name])]
+    assert Acme(sources, cpu="6510", sites=True).run().sites == _Listing(sources).run().sites
+
+
+def test_sites_first_source_only():
+    """Sites are off by default and cover only the first of several sources."""
+    sources = [("a.asm", "*=$1000\n nop\n jmp b\n"), ("b.asm", "b rts\n")]
+    assert Acme(sources).run().sites is None
+    assert Acme(sources, sites=True).run().sites == {
+        0x1000: (2, b"\xea"),
+        0x1001: (3, b"\x4c\x04\x10"),
+    }
 
 
 def test_cli(tmp_path, monkeypatch, capsys):
