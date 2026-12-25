@@ -36,6 +36,7 @@ Assembler(MPU()).assemble_program("loop: DEX; BNE loop", 0x1000)  # (b"\xca\xd0\
 | `jennings.machine` | device models answering a run's reads on their bus cycles, through a C ABI ([docs/devices.md](docs/devices.md)) |
 | `jennings.ca65` | C64 ca65 assembly and ld65-style segment linking with `jennings-ca65` ([docs/ca65.md](docs/ca65.md)) |
 | `jennings.acme` | ACME 0.97 sources assembled byte-identically, and `jennings-acme` ([docs/acme.md](docs/acme.md)) |
+| `jennings.kickass` | Kick Assembler 5 sources assembled byte-identically, and `jennings-kickass` ([docs/kickass.md](docs/kickass.md)) |
 
 Top-level names import lazily from `jennings` ([docs/api.md](docs/api.md)). The ISA (opcode,
 mode, length, cycle and penalty tables, opcode classes, the addresses an instruction touches)

@@ -1,7 +1,8 @@
 # Command line
 
 `jennings` (or `python -m jennings`) dumps, searches, assembles and runs 6502 images
-without writing a script. Full ACME sources go to `jennings-acme` ([acme.md](acme.md)).
+without writing a script. Full ACME sources go to `jennings-acme` ([acme.md](acme.md)),
+Kick Assembler ones to `jennings-kickass` ([kickass.md](kickass.md)).
 Listings, cross-references, disassembly at search matches and ACME source from an image are
 [dejennings](https://github.com/anarkiwi/dejennings)'.
 

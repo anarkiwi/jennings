@@ -6,7 +6,7 @@ jennings every illegal mnemonic (SLO, LAX, ISC, ...) assembles like a legal one.
 
 import re
 
-from cloudchaymber.isa import ILLEGAL_OPCODES
+from cloudchaymber.isa import ILLEGAL_OPCODES, MODE_TOKEN, OPCODES
 
 from jennings.utils.addressing import AddressParser
 
@@ -20,6 +20,9 @@ def encoding(table):
         if cur is None or (cur in ILLEGAL_OPCODES and op not in ILLEGAL_OPCODES):
             encode[entry] = op
     return encode
+
+
+ENCODING = encoding([(mn, MODE_TOKEN[mode]) for mn, mode in map(OPCODES.__getitem__, range(256))])
 
 
 class Assembler:
