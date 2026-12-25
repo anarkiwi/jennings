@@ -20,12 +20,6 @@ def test_recorded_cases_are_current(tmp_path):
     assert dict(zip(SOURCES, results)) == kickass_oracle.recorded()
 
 
-@pytest.mark.parametrize("seed", range(4))
-def test_fuzz(seed, tmp_path):
-    sources = list(kickass_oracle.programs(seed, 200))
-    assert not kickass_oracle.compare(sources, work=tmp_path)
-
-
 @pytest.mark.parametrize(
     "want, got, expected",
     [

@@ -84,12 +84,12 @@ and compares the `.prg`, the labels, the printed lines and the rejections:
 
 ```bash
 export KICKASS_JAR=/path/to/KickAss.jar         # default build/KickAss.jar
-python tools/kickass_oracle.py SOURCE... [--cases] [--fuzz 1000 --seed 0] [--keep DIR]
+python tools/kickass_oracle.py SOURCE... [--cases] [--keep DIR]
 python tools/kickass_oracle.py --record         # tests/fixtures/kickass.json from the test cases
 ```
 
 It needs a JDK (`--java` or `KICKASS_JAVA` names another command to run it); one JVM
-assembles a batch of sources. `--fuzz` adds random programs, a third of them damaged.
+assembles a batch of sources.
 Sources jennings calls unsupported are left out unless `--unsupported` is given.
 `tests/test_kickass.py` checks the recorded results without Java;
 `tests/test_kickass_oracle.py` runs the jar `KICKASS_JAR` names, as the CI `kickass` job
