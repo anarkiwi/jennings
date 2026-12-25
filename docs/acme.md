@@ -23,6 +23,19 @@ read_symbol_list(acme.symbol_list())   # {name: value} of a symbol list: defined
 assembled in order every pass, as ACME does with several files. Errors raise
 `AcmeError("name:line: message")` with ACME's message text.
 
+`Acme(..., sites=True)` also keeps where each instruction came from, for mapping
+addresses to source lines:
+
+```python
+acme = Acme([("prog.asm", text)], cpu="6510", sites=True).run()
+acme.sites           # {pc: (line, instruction bytes)} of the first source
+```
+
+`sites` holds the last pass run, so after `run()` the final one. `line` is the 1-based
+line of the mnemonic; an instruction a macro call assembles has the line in the macro
+body, and its entry is that of the last call assembling at that `pc`. Data and the
+other sources have no entries. Without the flag `sites` is `None`.
+
 ```
 jennings-acme [-f plain|apple] [-l LABELS] [-o OUT] [--cpu CPU] SOURCE...
 python -m jennings.acme ...
