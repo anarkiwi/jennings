@@ -23,6 +23,11 @@ jobs:
         run: black --check jennings/ tests/ tools/
       - name: Lint
         run: pylint jennings/
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/pysayme
+          key: pysayme-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
+          restore-keys: pysayme-${{ runner.os }}-
       - name: Duplicates
         run: pysayme check --behaviour
 

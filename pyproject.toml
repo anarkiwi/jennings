@@ -24,7 +24,7 @@ dependencies = ["cloudchaymber>=0.16.0", "networkx", "numpy", "tqdm>=4.60"]
 
 [project.optional-dependencies]
 profile = ["numpy"]
-dev = ["pytest", "pytest-xdist", "pytest-cov", "coverage>=7.4", "build", "black", "pylint", "py65", "numpy", "pysayme>=0.6.0"]
+dev = ["pytest", "pytest-xdist", "pytest-cov", "coverage>=7.4", "build", "black", "pylint", "py65", "numpy", "pysayme>=0.15"]
 
 [project.scripts]
 jennings = "jennings.cli:main"
@@ -52,6 +52,7 @@ roots = ["jennings", "tests", "tools"]
 behaviour = true
 strict-reasons = true
 strict-roots = true
+vectorize = true
 
 [tool.pysayme.exclude]
 "out/**" = "local build and run output, gitignored"
