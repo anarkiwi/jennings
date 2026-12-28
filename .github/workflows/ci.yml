@@ -118,3 +118,13 @@ jobs:
           python -m venv /tmp/venv
           /tmp/venv/bin/pip install dist/*.tar.gz
           cd /tmp && /tmp/venv/bin/python "$GITHUB_WORKSPACE/tools/imports_alone.py" jennings py65
+
+  ci:
+    if: always()
+    needs: [test, acme, sequencer, rust, native, sdist]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
