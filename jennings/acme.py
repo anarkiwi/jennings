@@ -11,7 +11,7 @@ import re
 import sys
 from bisect import bisect_left
 
-from cloudchaymber.isa import ILLEGAL_OPCODES
+from deity_informant_6502.isa import ILLEGAL_OPCODES
 
 from jennings.assembler import ENCODING
 

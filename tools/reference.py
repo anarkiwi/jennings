@@ -1,8 +1,8 @@
 """The P-Code reference MPU the native core is checked against: the py65 surface over
-:class:`~cloudchaymber.vm.PcodeVM` on any indexable memory, every access made one by one."""
+:class:`~deity_informant_6502.vm.PcodeVM` on any indexable memory, every access made one by one."""
 
-from cloudchaymber.isa import lift
-from cloudchaymber.vm import JAM, PcodeVM
+from deity_informant_6502.isa import lift
+from deity_informant_6502.vm import JAM, PcodeVM
 from jennings.devices.mpu6502 import Py65
 
 __all__ = ["PcodeMPU"]
@@ -13,7 +13,7 @@ _FC, _FZ, _FI, _FD, _FB, _FV, _FN = 8, 9, 10, 11, 12, 13, 14
 
 
 class PcodeMPU(Py65):
-    """The py65 ``MPU`` surface over :class:`~cloudchaymber.vm.PcodeVM` on any indexable memory,
+    """The py65 ``MPU`` surface over ``PcodeVM`` on any indexable memory,
     whose accesses (and an ``ObservableMemory``'s observers) the engine makes one by one."""
 
     VM = PcodeVM

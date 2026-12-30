@@ -1,20 +1,15 @@
 """Devices answering a proof's reads (docs/devices.md): their bus cycles, contracts and the
 generated timing table."""
 
-import sys
-from pathlib import Path
-
 import numpy as np
 import pytest
 
-from cloudchaymber.isa import CYCLES, OPCODES, RMW_MNEMONICS, STORE_MNEMONICS
+from deity_informant_6502.isa import CYCLES, OPCODES, RMW_MNEMONICS, STORE_MNEMONICS
 from helpers import check_flags_a_stale_file, check_regeneration_is_a_noop, image
+import gen_timing
 from jennings import machine as M
 from jennings.devices.mpu6502 import MPU
 from jennings.memory import NativeMemory
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
-import gen_timing  # pylint: disable=wrong-import-position
 
 PLAY = 0x1000
 

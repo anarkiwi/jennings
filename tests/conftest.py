@@ -4,23 +4,24 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+for directory in (ROOT, ROOT / "tools"):
+    if str(directory) not in sys.path:
+        sys.path.insert(0, str(directory))
 
 import pytest  # noqa: E402  pylint: disable=wrong-import-position
 
-from jennings.memory import NativeMemory, ObservableMemory  # noqa: E402
+from jennings.memory import NativeMemory, ObservableMemory  # pylint: disable=wrong-import-position
 
 BACKENDS = ["buffer", "native"]
 
 
-@pytest.fixture(params=BACKENDS)
-def backend(request):
+@pytest.fixture(name="backend", params=BACKENDS)
+def memory_backend(request):
     return request.param
 
 
 def _factory(backend, python):
-    """``make(data=None)`` building ``NativeMemory`` for the native backend, else ``python(data)``."""
+    """Build native memory or call the Python memory factory."""
 
     def make(data=None):
         if backend == "native":

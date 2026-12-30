@@ -7,7 +7,14 @@
 import importlib
 from collections import namedtuple
 
-from cloudchaymber.isa import CYCLES, EXTRA, OPCODES, READ_MNEMONICS, RMW_MNEMONICS, STORE_MNEMONICS
+from deity_informant_6502.isa import (
+    CYCLES,
+    EXTRA,
+    OPCODES,
+    READ_MNEMONICS,
+    RMW_MNEMONICS,
+    STORE_MNEMONICS,
+)
 
 #: The flag of a dummy access the 6510 makes.
 DUMMY = 1

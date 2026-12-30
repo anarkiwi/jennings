@@ -6,7 +6,7 @@ jennings every illegal mnemonic (SLO, LAX, ISC, ...) assembles like a legal one.
 
 import re
 
-from cloudchaymber.isa import ILLEGAL_OPCODES, MODE_TOKEN, OPCODES
+from deity_informant_6502.isa import ILLEGAL_OPCODES, MODE_TOKEN, OPCODES
 
 from jennings.utils.addressing import AddressParser
 

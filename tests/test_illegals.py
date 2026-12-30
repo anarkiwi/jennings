@@ -8,9 +8,9 @@ known-answer, plus a coverage sweep that every one of the 105 illegals runs.
 import numpy as np
 import pytest
 
-from cloudchaymber.isa import ILLEGAL_OPCODES
-from jennings.devices.mpu6502 import MPU
+from deity_informant_6502.isa import ILLEGAL_OPCODES
 from helpers import load_regs, mk_p, regs
+from jennings.devices.mpu6502 import MPU
 
 py65 = pytest.importorskip("py65.devices.mpu6502")
 

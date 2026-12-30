@@ -1,6 +1,6 @@
 [package]
 name = "jennings-core"
-description = "NMOS 6510 core with opcode semantics generated from cloudchaymber's P-Code"
+description = "NMOS 6510 core with opcode semantics generated from deity-informant-6502's P-Code"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,15 +1,16 @@
 """jennings.MPU vs py65 across every legal opcode: the façade-wiring proof.
 
-Randomise A/X/Y/SP/P (D forced 0: decimal mode has its own tests, test_decimal) and all of memory, single-step both cores from a fixed PC, and
+Randomise A/X/Y/SP/P (D forced 0: decimal mode has its own tests, test_decimal) and all of memory,
+single-step both cores from a fixed PC, and
 compare state, memory, next PC, and cycles. Illegals live in test_illegals.
 """
 
 import numpy as np
 import pytest
 
-from cloudchaymber.isa import MODE_LEN, OPCODES
-from jennings.devices.mpu6502 import MPU
+from deity_informant_6502.isa import MODE_LEN, OPCODES
 from helpers import load_regs, mk_p, regs
+from jennings.devices.mpu6502 import MPU
 from jennings.memory import NativeMemory, ObservableMemory
 
 py65 = pytest.importorskip("py65.devices.mpu6502")

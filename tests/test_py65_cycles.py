@@ -4,7 +4,7 @@ reads with and without a page cross, interrupts, and the running count over a pr
 import numpy as np
 import pytest
 
-from cloudchaymber.isa import OPCODES
+from deity_informant_6502.isa import OPCODES
 from jennings.assembler import Assembler
 from jennings.devices.mpu6502 import MPU
 from jennings.memory import NativeMemory

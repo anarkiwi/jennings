@@ -8,7 +8,7 @@ release the GIL. Drop-in for ``py65.devices.mpu6502.MPU``; its memory is a
 
 from collections import namedtuple
 
-from cloudchaymber.isa import CYCLES, EXTRA, MODE_TOKEN, OPCODES
+from deity_informant_6502.isa import CYCLES, EXTRA, MODE_TOKEN, OPCODES
 
 from jennings.memory import NativeMemory, ObservableMemory
 from jennings.profile import TraceProfile
