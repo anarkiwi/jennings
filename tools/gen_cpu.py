@@ -46,6 +46,7 @@ class _Op:
     """One opcode's template and the bindings that turn it into Rust."""
 
     def __init__(self, op):
+        self.magic = 0
         self.op = op
         self.mn, self.mode = OPS[op]
         self.t = template(op)

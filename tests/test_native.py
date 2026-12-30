@@ -1,22 +1,18 @@
 """The native core's Python surface: NativeMemory, drivers, observers, threads."""
 
 import random
-import sys
 import threading
 import timeit
-from pathlib import Path
 
 import numpy as np
 import pytest
 
 from deity_informant_6502.isa import pointer_bytes
 from deity_informant_6502.vm import PcodeVM
+import difftest
+from reference import PcodeMPU
 from jennings.devices.mpu6502 import MPU, Breakpoints, NativeMPU, Remap
 from jennings.memory import NativeMemory
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
-import difftest  # pylint: disable=wrong-import-position
-from reference import PcodeMPU  # pylint: disable=wrong-import-position
 
 STACK_OPS = {0x08, 0x28, 0x48, 0x68}
 
@@ -256,8 +252,6 @@ def _observed_python(data, steps):
 
     vm = Observed(b"")
     vm.mem, vm.dummies = mpu._vm.mem, False
-    if hasattr(vm, "volatile"):
-        vm.volatile = False
     mpu._vm = vm
     mpu.pc = 0x0800
     out = []
@@ -523,7 +517,7 @@ def test_observe_stack_and_last_load_none():
     mpu = MPU(memory=mem, pc=0x1000)
     for _ in range(6):
         mpu.step()
-    assert got == [] and mem.last_load is None
+    assert not got and mem.last_load is None
     mem.observe_data_access(
         lambda a: got.append(("r", a)), lambda a, v: got.append(("w", a)), stack=True
     )
@@ -665,7 +659,10 @@ def test_observe_data_access_one_sided_and_stack_cleared():
 
 def test_observe_data_access_cost_is_independent_of_the_address_space():
     """Arming and clearing cost about as much as a one-address subscription, not a 64K sweep."""
-    mem, cb = NativeMemory(), lambda *a: None
+    mem = NativeMemory()
+
+    def cb(*_args):
+        return None
 
     def best(fn):
         return min(timeit.repeat(fn, number=50, repeat=7))

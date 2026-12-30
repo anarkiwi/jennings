@@ -9,8 +9,8 @@ import numpy as np
 import pytest
 
 from deity_informant_6502.isa import MODE_LEN, OPCODES
-from jennings.devices.mpu6502 import MPU
 from helpers import load_regs, mk_p, regs
+from jennings.devices.mpu6502 import MPU
 from jennings.memory import NativeMemory, ObservableMemory
 
 py65 = pytest.importorskip("py65.devices.mpu6502")
