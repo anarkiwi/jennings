@@ -9,8 +9,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from cloudchaymber.isa import pointer_bytes
-from cloudchaymber.vm import PcodeVM
+from deity_informant_6502.isa import pointer_bytes
+from deity_informant_6502.vm import PcodeVM
 from jennings.devices.mpu6502 import MPU, Breakpoints, NativeMPU, Remap
 from jennings.memory import NativeMemory
 

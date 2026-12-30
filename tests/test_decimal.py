@@ -1,4 +1,4 @@
-"""ADC, SBC, ARR, RRA and ISC on the Python and native MPU, against cloudchaymber's ALU model
+"""ADC, SBC, ARR, RRA and ISC on the Python and native MPU, against deity_informant_6502's ALU model
 (Bruce Clark's reference).
 
 Every accumulator, operand and carry, with the decimal flag set (invalid BCD included) and clear.
@@ -6,7 +6,7 @@ Every accumulator, operand and carry, with the decimal flag set (invalid BCD inc
 
 import pytest
 
-from cloudchaymber import alu as ref
+from deity_informant_6502 import alu as ref
 from jennings.devices.mpu6502 import MPU
 from jennings.memory import NativeMemory
 

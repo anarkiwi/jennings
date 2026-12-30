@@ -1,8 +1,8 @@
 """The addresses an instruction touches, by the ISA, are the native core's accesses."""
 
 import numpy as np
-from cloudchaymber import isa
-from cloudchaymber.isa import OPCODES
+from deity_informant_6502 import isa
+from deity_informant_6502.isa import OPCODES
 from jennings.devices.mpu6502 import MPU
 from jennings.memory import NativeMemory
 

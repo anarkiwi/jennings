@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from cloudchaymber.isa import length
+from deity_informant_6502.isa import length
 from kickass_cases import FILES, SOURCES, UNSUPPORTED
 
 from jennings.kickass import Kick, KickError, assemble

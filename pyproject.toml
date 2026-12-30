@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "jennings"
-version = "0.58.0"
+version = "0.59.0"
 description = "py65-compatible 6502/6510 MPU and assembler with first-class NMOS illegal-opcode support."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -20,7 +20,7 @@ classifiers = [
     "Topic :: Software Development :: Assemblers",
     "Topic :: System :: Emulators",
 ]
-dependencies = ["cloudchaymber>=0.16.0", "networkx", "numpy", "tqdm>=4.60"]
+dependencies = ["deity-informant-6502>=0.2.0,<0.3", "deity-informant-analysis[nmos]>=0.2.0,<0.3", "networkx", "numpy", "tqdm>=4.60"]
 
 [project.optional-dependencies]
 profile = ["numpy"]

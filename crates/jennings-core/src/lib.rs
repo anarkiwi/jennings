@@ -1,4 +1,4 @@
-//! NMOS 6510 core whose opcode semantics are generated from cloudchaymber's P-Code.
+//! NMOS 6510 core whose opcode semantics are generated from deity-informant-6502's P-Code.
 //!
 //! [`Cpu::step`] runs one instruction on any [`Bus`]; [`FlatMemory`] is a banked bus over the
 //! address space with watch sets; [`run`] holds the run-until drivers and [`breaks`] their breakpoints; [`device`] puts devices

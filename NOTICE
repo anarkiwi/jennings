@@ -8,7 +8,7 @@ py65 (https://github.com/mnaberez/py65, BSD-3-Clause, Copyright Mike Naberezny
 and contributors). No py65 source code is included or derived; jennings only
 reproduces the observable API so callers can migrate by changing imports.
 
-The native core's opcode semantics are generated from cloudchaymber's P-Code
-(https://github.com/anarkiwi/cloudchaymber, Apache-2.0), which implements 6510
+The native core's opcode semantics are generated from deity-informant-6502's P-Code
+(https://github.com/anarkiwi/deity-informant-6502, Apache-2.0), which implements 6510
 semantics — including the illegal opcodes — per "No More Secrets — NMOS 6510
 Unintended Opcodes".

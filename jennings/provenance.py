@@ -4,9 +4,9 @@ from functools import cache, cached_property
 
 import networkx as nx
 import numpy as np
-from cloudchaymber import isa
-from cloudchaymber.flow.graph import branch_target
-from cloudchaymber.flow.semantics import deps
+from deity_informant_6502 import isa
+from deity_informant_analysis.flow.graph import branch_target
+from deity_informant_analysis.flow.semantics import deps
 from tqdm import tqdm
 
 

@@ -10,7 +10,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from cloudchaymber.isa import MODE_LEN, OPCODES
+from deity_informant_6502.isa import MODE_LEN, OPCODES
 
 from jennings.assembler import encoding
 from jennings.ca65.expressions import BINARY, UNARY, group, split

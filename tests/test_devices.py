@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from cloudchaymber.isa import CYCLES, OPCODES, RMW_MNEMONICS, STORE_MNEMONICS
+from deity_informant_6502.isa import CYCLES, OPCODES, RMW_MNEMONICS, STORE_MNEMONICS
 from helpers import check_flags_a_stale_file, check_regeneration_is_a_noop, image
 from jennings import machine as M
 from jennings.devices.mpu6502 import MPU

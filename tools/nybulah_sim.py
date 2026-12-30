@@ -14,7 +14,7 @@ import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
 
-from cloudchaymber.isa import MODE_LEN, OPCODES
+from deity_informant_6502.isa import MODE_LEN, OPCODES
 from py65.devices import mpu6502 as py65_mpu
 from tqdm import tqdm
 

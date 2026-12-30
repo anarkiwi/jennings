@@ -51,4 +51,4 @@ RUN pip install --no-cache-dir --no-deps /wheels/*.whl
 COPY tests tests
 COPY tools tools
 COPY crates/jennings-core/src/cpu_gen.rs crates/jennings-core/src/timing_gen.rs crates/jennings-core/src/
-CMD ["sh", "-c", "pytest tests -n auto -q -o faulthandler_timeout=900 --cov=jennings --cov-fail-under=85 && python tools/gen_cpu.py --check && python tools/gen_timing.py --check"]
+CMD ["sh", "-c", "pytest tests -n auto --dist=worksteal -q -o faulthandler_timeout=900 --cov=jennings --cov-fail-under=85 && python tools/gen_cpu.py --check && python tools/gen_timing.py --check"]

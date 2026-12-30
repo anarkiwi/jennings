@@ -2,7 +2,7 @@
 
 from collections import ChainMap, defaultdict
 from pathlib import Path
-from cloudchaymber.isa import ILLEGAL_OPCODES
+from deity_informant_6502.isa import ILLEGAL_OPCODES
 from tqdm import tqdm
 from jennings.assembler import ENCODING
 
